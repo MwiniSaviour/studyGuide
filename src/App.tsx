@@ -1126,8 +1126,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   const [quickPassage, setQuickPassage] = useState<QuickPassage | null>(null);
 
-  const askAbout = (text: string, pageNumber: number) => {
-    setAiContext({ text, page: pageNumber });
+  const askAbout = (text: string | undefined, pageNumber: number | undefined) => {
+    setAiContext({ text: typeof text === "string" ? text : "", page: Number.isFinite(pageNumber) ? pageNumber! : 1 });
     setAiOpen(true);
     setHistoryOpen(false);
     document.getSelection()?.removeAllRanges();

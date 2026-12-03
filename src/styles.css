@@ -697,7 +697,6 @@ kbd {
   background: var(--accent-soft);
 }
 .reader-player {
-  --reader-glass: color-mix(in srgb, var(--surface) 56%, transparent);
   position: fixed;
   left: 50%;
   bottom: 68px;
@@ -710,18 +709,14 @@ kbd {
   border: 1px solid color-mix(in srgb, var(--line-strong) 76%, transparent);
   border-radius: 16px;
   color: var(--text);
-  background: linear-gradient(150deg,
-    color-mix(in srgb, var(--surface) 66%, transparent),
-    var(--reader-glass));
-  -webkit-backdrop-filter: blur(22px) saturate(1.55);
-  backdrop-filter: blur(22px) saturate(1.55);
+  /* Opaque: a blurred layer over the PDF canvas can render black in Chromium/WebView. */
+  background: var(--surface);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.52),
     0 2px 9px rgba(20, 18, 14, 0.06),
     0 20px 48px -18px rgba(20, 18, 14, 0.3);
 }
 [data-theme="dark"] .reader-player {
-  --reader-glass: color-mix(in srgb, var(--surface) 62%, transparent);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 0 0 1px rgba(255, 255, 255, 0.03),
@@ -740,7 +735,6 @@ kbd {
   --accent: #f0664f;
   --accent-soft: rgba(255, 138, 112, 0.2);
   --accent-text: #ff9b86;
-  --reader-glass: color-mix(in srgb, #1b1b1d 60%, transparent);
   color-scheme: dark;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
@@ -3237,4 +3231,43 @@ body:has(.signature-field-picker) .signature-suggestion { display: none; }
 }
 .app[data-focus] .exit-focus {
   top: 12px;
+}
+
+.reader-crash {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.reader-crash > div {
+  width: min(420px, 100%);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.reader-crash h1 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 620;
+}
+
+.reader-crash p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.reader-crash-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 18px;
 }

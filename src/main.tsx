@@ -1,6 +1,7 @@
 import { installMobileDesktop } from "./mobile";
 import { createRoot } from "react-dom/client";
 import { DocumentTabs, type ReaderFrame } from "./documentTabs";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { takeUpgradeNotes } from "./releaseNotes";
 import "pdfjs-dist/web/pdf_viewer.css";
 import "./styles.css";
@@ -26,7 +27,7 @@ if (reader) {
     const app = createRoot(root);
     frame.disposeReader = () => app.unmount();
     const upgradeNotes = desktop && reader.tabs.active === reader.key ? takeUpgradeNotes() : [];
-    app.render(<App tabs={reader.tabs} tabKey={reader.key} upgradeNotes={upgradeNotes} />);
+    app.render(<ErrorBoundary onError={() => reader.tabs.markReady(reader.key)}><App tabs={reader.tabs} tabKey={reader.key} upgradeNotes={upgradeNotes} /></ErrorBoundary>);
   });
 } else {
   void new DocumentTabs(root).start();

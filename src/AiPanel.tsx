@@ -100,6 +100,10 @@ function NewConversationDialog({ onCancel, onConfirm }: { onCancel: () => void; 
   </div>;
 }
 
+function contextText(context: AiContext | null | undefined) {
+  return typeof context?.text === "string" ? context.text : "";
+}
+
 function Conversation({ messages, busy, docName, context, onGoToPage, provider, onSignIn, onSuggestion, suggestions }: {
   messages: Message[];
   busy: string | null;
@@ -126,7 +130,7 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
       <div key={i} className={`msg ${m.role}`}>
         {m.role === "user" ? (
           <>
-            {m.context && <blockquote>p. {m.context.page}: {m.context.text.length > 220 ? m.context.text.slice(0, 220) + "…" : m.context.text}</blockquote>}
+            {m.context && <blockquote>p. {m.context.page}: {contextText(m.context).length > 220 ? contextText(m.context).slice(0, 220) + "…" : contextText(m.context)}</blockquote>}
             <p>{m.content}</p>
           </>
         ) : m.error ? (
@@ -804,7 +808,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         )}
         {context && (
           <div className="context-chip">
-            <span>p. {context.page}: “{context.text.length > 90 ? context.text.slice(0, 90) + "…" : context.text}”</span>
+            <span>p. {context.page}: “{contextText(context).length > 90 ? contextText(context).slice(0, 90) + "…" : contextText(context)}”</span>
             <button onClick={onClearContext} aria-label="Ask about the whole document instead" title="Ask about the whole document instead">
               <Icon name="close" size={12} />
             </button>

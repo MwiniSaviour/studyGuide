@@ -25,6 +25,7 @@ interface Tab {
   dirty: boolean;
   frame?: ReaderFrame;
   reader?: Reader;
+  ready?: boolean;
   source?: OpenSource;
   closing?: boolean;
 }
@@ -36,6 +37,7 @@ export class DocumentTabs {
   private sequence = 0;
   private listeners = new Set<() => void>();
   private revision = 0;
+  private shown = 0;
   private linkHintSeen = false;
   active = 0;
   keyboardFocus?: number;
@@ -74,24 +76,33 @@ export class DocumentTabs {
     if (key !== this.active && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     this.active = key;
     this.keyboardFocus = focusTab ? key : undefined;
-    for (const tab of this.entries) if (tab.frame) {
-      tab.frame.inert = tab !== next;
-      tab.frame.classList.toggle("active", tab === next);
-    }
     if (!next.frame) {
       const frame: ReaderFrame = document.createElement("iframe");
       frame.readerContext = { tabs: this, key };
-      frame.className = "document-reader active";
+      // Keep the old frame on screen until the new app has painted. An iframe marked visible
+      // before its src loads shows about:blank, which reads as a dark flash.
+      frame.className = "document-reader";
       frame.title = next.name || "Library";
       frame.name = "studyguide-reader-" + key;
       frame.allowFullscreen = true;
       frame.src = new URL("index.html?reader", location.href).href;
       next.frame = frame;
+      next.ready = false;
       this.root.append(frame);
     }
-    next.frame.focus({ preventScroll: true });
+    if (next.ready) this.show(key);
     setActiveDocument(next.contentId ?? null);
     this.changed();
+  }
+  private show(key: number) {
+    const next = this.entry(key);
+    if (!next?.frame || !next.ready) return;
+    for (const tab of this.entries) if (tab.frame) {
+      tab.frame.inert = tab !== next;
+      tab.frame.classList.toggle("active", tab === next);
+    }
+    this.shown = key;
+    next.frame.focus({ preventScroll: true });
   }
   library() {
     const blank = this.entries.find(tab => !tab.name && !tab.closing) ?? this.create();
@@ -119,7 +130,16 @@ export class DocumentTabs {
   }
   bind(key: number, reader: Reader) {
     const tab = this.entry(key);
-    if (tab) { tab.reader = reader; this.deliver(tab); }
+    if (!tab) return;
+    tab.reader = reader;
+    this.deliver(tab);
+    this.markReady(key);
+  }
+  markReady(key: number) {
+    const tab = this.entry(key);
+    if (!tab) return;
+    tab.ready = true;
+    if (this.active === key) this.show(key);
   }
   finishConversion(key: number, source: OpenSource) {
     const tab = this.entry(key);
@@ -170,6 +190,10 @@ export class DocumentTabs {
     this.entries.splice(index, 1);
     tab.frame?.disposeReader?.();
     tab.frame?.remove();
+    if (this.shown === key) {
+      const current = this.entry(this.active);
+      if (current?.ready) this.show(current.key);
+    }
     if (key === this.active) {
       const next = this.entries.slice(index).find(item => !item.closing) ?? this.entries.findLast(item => !item.closing);
       this.select((next ?? this.create()).key);
