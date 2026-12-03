@@ -12,6 +12,8 @@ import { AnnotationEditorParamsType, AnnotationEditorType } from "pdfjs-dist";
 import { loadPdf, copyPdfPages, thumbnailDataUrl, type PDFDocumentProxy } from "./pdf";
 import { contentKey, getRecent, MAX_RECENT_FILE_BYTES, onStoredDataCleared, removeRecent, saveRecent, updateLastPage } from "./recent";
 import { readPdfBlob, readPdfResponse } from "./pdfInput";
+import { getCourseDocument, saveCourseDocument, saveCourseFile } from "./courseFiles";
+import { filesIn, pickCourseFolder, type FolderNode, type FolderSelection } from "./folderImport";
 import { draftChanged, type DraftPage, type PageDraft } from "./organize";
 import { FIT_SCALES, readView, writeView, type ReadingView } from "./session";
 import { readSetting, writeSetting } from "./preferences";
@@ -36,11 +38,12 @@ import { IS_MAC, keys } from "./platform";
 import { AiPanel, forgetClearedChats, type AiContext } from "./AiPanel";
 import { StudyLibrary } from "./StudyLibrary";
 import {
-  documentReadingPace,
   getStudyActivities,
   recordStudyActivity,
   updateStudyWorkspace,
   type StudyActivity,
+  type CourseTreeFile,
+  type CourseTreeNode,
   type StudyCourse,
   type StudyDocument,
 } from "./study";
@@ -60,6 +63,9 @@ import { ChangelogDialog } from "./ChangelogDialog";
 import { PrintDialog } from "./PrintDialog";
 import type { Release } from "./releaseNotes";
 import { detectSignatureTargets, enableSignatureEditing, placeSignature, rememberSignature, uncoveredTargets, type SignatureImage, type SignatureTarget } from "./signatures";
+import { documentText } from "./documentText";
+import { ReadingProgress } from "./ReadingProgress";
+import { DEFAULT_TARGET_WPM, normalizeTargetWpm, pageWordCounts, readingStats, targetMinutes, wordsRemaining } from "./readingTarget";
 import { keepDrawingPointer } from "./drawing";
 import { useOcrSearchRefresh } from "./hooks/ocr";
 import { OcrSession, copyWithText, savedMessage } from "./lib/ocr";
@@ -215,6 +221,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const [page, setPage] = useState(1);
   const readingPages = useRef(new Set<number>());
   const [studyActivities, setStudyActivities] = useState<StudyActivity[]>([]);
+  const [pageWords, setPageWords] = useState<number[]>([]);
+  const [targetWpm, setTargetWpm] = useState(() => normalizeTargetWpm(readSetting("studyguide:target-wpm") ?? DEFAULT_TARGET_WPM));
   const [textStatus, setTextStatus] = useState<string | null>(null);
   const [scanLanguages, setScanLanguages] = useState(() => scanLanguagesFrom(readSetting("studyguide:scan-language")));
   const [pageInput, setPageInput] = useState("1");
@@ -341,6 +349,16 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       .catch(() => { if (!cancelled) setError("Couldn't load reading analytics. Reopen the document and try again."); });
     return () => { cancelled = true; };
   }, [doc?.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPageWords([]);
+    if (!doc) return;
+    void documentText(doc.pdf).then(({ text }) => {
+      if (!cancelled) setPageWords(pageWordCounts(text, doc.pdf.numPages));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [doc?.id, ocrVersion]);
 
   useLayoutEffect(() => {
     if (active && window.studyGuideDesktop && !focus && !dialog && !signing && !pending && !imageView) {
@@ -751,6 +769,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   const attachToCourse = useCallback(async (courseId: string, document: StudyDocument) => {
     try {
+      await saveCourseDocument(document.id);
       await updateStudyWorkspace(workspace => ({
         ...workspace,
         courses: workspace.courses.map(course => course.id !== courseId ||
@@ -1616,14 +1635,57 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   const openCourseDocument = useCallback((document: StudyDocument) => {
     if (doc?.id === document.id) return;
-    void getRecent(document.id).then(file => {
+    void getCourseDocument(document.id).then(file => {
       if (!file) {
-        setError(`${document.name} is no longer in Recent. Open the original file to restore it.`);
+        setError(`${document.name} is no longer on this device. Import it again to restore it.`);
         return;
       }
       tabs.open([{ kind: "blob", name: file.name, blob: file.data, recentId: file.id }]);
-    }).catch(() => setError(`Couldn't open ${document.name}. Try opening it from Recent.`));
+    }).catch(() => setError(`Couldn't open ${document.name}. Try importing it again.`));
   }, [doc?.id, tabs]);
+
+  const importFolderToCourse = useCallback(async (courseId: string, selection: FolderSelection, selected: Set<string>) => {
+    const files = filesIn(selection.tree, selected);
+    const ids = new Map<string, string>();
+    const documents: StudyDocument[] = [];
+    const signal = new AbortController().signal;
+    for (const item of files) {
+      try {
+        const data = await readPdfBlob(item.file, signal);
+        const id = await contentKey(data);
+        const pdf = await loadPdf(data, signal);
+        if (!await saveCourseFile({ id, name: item.name, size: data.byteLength, pages: pdf.numPages, addedAt: Date.now(), data: item.file })) continue;
+        ids.set(item.path, id);
+        documents.push({ id, name: item.name });
+      } catch { /* a damaged file is reported as skipped */ }
+    }
+    if (!documents.length) return { imported: 0, skipped: files.length };
+    const toTree = (nodes: FolderNode[]): CourseTreeNode[] => {
+      const result: CourseTreeNode[] = [];
+      for (const node of nodes) {
+        if (node.kind === "folder") {
+          const children = toTree(node.children);
+          if (children.length) result.push({ kind: "folder", id: node.id, name: node.name, path: node.path, children });
+        } else {
+          const documentId = ids.get(node.path);
+          if (documentId) result.push({ kind: "file", id: node.id, name: node.name, path: node.path, documentId });
+        }
+      }
+      return result;
+    };
+    await updateStudyWorkspace(workspace => ({
+      ...workspace,
+      courses: workspace.courses.map(course => course.id === courseId ? {
+        ...course,
+        documents: [...course.documents, ...documents.filter(doc => !course.documents.some(saved => saved.id === doc.id))],
+        folder: { name: selection.name, tree: toTree(selection.tree) },
+      } : course),
+    }));
+    const channel = new BroadcastChannel("studyguide:study-changed");
+    channel.postMessage({});
+    channel.close();
+    return { imported: documents.length, skipped: files.length - documents.length };
+  }, []);
 
   const selectStudyCourse = useCallback((course: StudyCourse | null) => setStudyCourse(course), []);
   const toggleStudyMode = () => {
@@ -1632,12 +1694,18 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     setSidebarTab(entering ? "courses" : "pages");
     setAiOpen(entering);
   };
-  const averageMinutesPerPage = useMemo(() => doc ? documentReadingPace(studyActivities, doc.id) : null,
-    [studyActivities, doc?.id]);
+  const reading = useMemo(() => doc ? readingStats(studyActivities, doc.id, pageWords) : null,
+    [studyActivities, doc?.id, pageWords]);
+  const hasReading = reading?.avgMinutesPerPage != null;
+  const standardMinutesRemaining = useMemo(() => targetMinutes(wordsRemaining(pageWords, page), targetWpm),
+    [pageWords, page, targetWpm]);
+  const averageMinutesPerPage = hasReading ? reading!.avgMinutesPerPage
+    : reading?.avgWordsPerPage ? Math.round(reading.avgWordsPerPage / targetWpm * 10) / 10 : null;
+  const readingWpm = reading?.readingWpm ?? null;
   const remainingPages = Math.max(0, numPages - page);
-  const estimatedMinutesRemaining = averageMinutesPerPage === null ? null
-    : remainingPages === 0 ? 0
-      : Math.max(1, Math.round(remainingPages * averageMinutesPerPage));
+  const estimatedMinutesRemaining = remainingPages === 0 ? 0
+    : hasReading ? Math.max(1, Math.round(remainingPages * reading!.avgMinutesPerPage!))
+      : standardMinutesRemaining;
 
   return (
     <div
@@ -1761,7 +1829,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             tab={sidebarTab}
             onTab={setSidebarTab}
             courses={<StudyLibrary currentDocument={{ id: doc.id, name: doc.name }} canSaveCurrent={persistRef.current}
-              onOpenDocument={openCourseDocument} onOpenLink={openCourseLink} onCourseChange={selectStudyCourse} />}
+              onOpenDocument={openCourseDocument} onOpenLink={openCourseLink} onCourseChange={selectStudyCourse}
+              onPickFolder={pickCourseFolder} onImportFolder={importFolderToCourse} />}
             noteCount={markup.marks.filter((m) => m.type === "highlight").length}
             notes={
               <NotesPanel
@@ -1780,23 +1849,10 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         )}
 
         <main className="stage">
-          {doc && numPages > 0 && (
-            <div className="reading-progress" role="group" aria-label="Document reading progress">
-              <span className="reading-progress-position">Page <strong>{page}</strong> of {numPages}</span>
-              <span className="reading-progress-divider" aria-hidden="true" />
-              <span className="reading-progress-estimate">
-                {estimatedMinutesRemaining === null
-                  ? "Estimate available after 3 pages and 5 minutes"
-                  : estimatedMinutesRemaining === 0
-                    ? "On the last page"
-                    : `Est. ${estimatedMinutesRemaining} min to finish`}
-              </span>
-              {averageMinutesPerPage !== null && <>
-                <span className="reading-progress-divider" aria-hidden="true" />
-                <span className="reading-progress-average">Avg. {averageMinutesPerPage.toFixed(1)} min/page</span>
-              </>}
-            </div>
-          )}
+          {doc && numPages > 0 && <ReadingProgress page={page} numPages={numPages}
+            estimatedMinutes={estimatedMinutesRemaining} avgMinutesPerPage={averageMinutesPerPage}
+            readingWpm={readingWpm} targetWpm={targetWpm} standardMinutes={standardMinutesRemaining}
+            baseline={!hasReading} />}
           <div ref={containerRef} className="viewer-container" tabIndex={-1}
             data-reading-progress={doc && numPages > 0 || undefined}
             onInput={event => {
@@ -2030,6 +2086,11 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           setWheelPaging(next);
           try { localStorage.setItem("studyguide:wheel-paging", next ? "1" : "0"); }
           catch { flash("Page scrolling changed, but couldn't save the preference."); }
+        }}
+        targetWpm={targetWpm} onTargetWpm={next => {
+          const saved = normalizeTargetWpm(next);
+          setTargetWpm(saved);
+          if (!writeSetting("studyguide:target-wpm", String(saved))) flash("Target reading rate changed, but couldn't save the preference.");
         }}
         onOpenChangelog={() => setDialog("changelog")} onClose={() => setDialog(null)} />}
       {/* Closing goes back to Settings, where the changelog is opened from. */}

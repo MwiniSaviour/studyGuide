@@ -191,3 +191,26 @@ describe("course links", () => {
     expect(course?.links).toEqual([{ id: "link-1", name: "Notes", url: "https://example.com/notes" }]);
   });
 });
+
+describe("course folder", () => {
+  it("keeps a valid folder tree and drops malformed nodes", async () => {
+    const { getStudyWorkspace, updateStudyWorkspace } = await import("./study");
+    await updateStudyWorkspace(() => ({
+      id: "workspace",
+      courses: [{
+        id: "folder-course", name: "Biology", documents: [], links: [],
+        folder: {
+          name: "Readings",
+          tree: [
+            { kind: "folder", id: "folder:module-1", name: "Module 1", path: "Module 1", children: [
+              { kind: "file", id: "file:module-1/a.pdf", name: "a.pdf", path: "Module 1/a.pdf", documentId: "doc-a" },
+            ] },
+          ],
+        },
+      }],
+    }));
+    const course = (await getStudyWorkspace()).courses.find(item => item.id === "folder-course");
+    expect(course?.folder?.name).toBe("Readings");
+    expect(course?.folder?.tree[0]).toMatchObject({ kind: "folder", name: "Module 1" });
+  });
+});

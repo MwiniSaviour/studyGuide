@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clearRecent, listRecent, type RecentFile } from "./recent";
+import { saveCourseDocument } from "./courseFiles";
 import { Icon } from "./icons";
 import { formatBytes } from "./Dialogs";
 import { updateSummary } from "./updates";
@@ -461,6 +462,7 @@ export function Welcome({
 
   const addRecentToCourse = async (courseId: string, file: RecentFile) => {
     const document = { id: file.id, name: file.name };
+    await saveCourseDocument(file.id);
     if (await persistCourses(current => current.map(course => course.id !== courseId ||
       course.documents.some(item => item.id === document.id) ? course :
       { ...course, documents: [...course.documents, document] }))) setExpanded(courseId);

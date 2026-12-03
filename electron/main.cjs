@@ -25,6 +25,7 @@ const TEST_HIDDEN = !app.isPackaged && process.env.STUDYGUIDE_TEST_HIDDEN === "1
 if (TEST_HIDDEN && process.platform === "darwin") app.setActivationPolicy("accessory");
 
 const DIST = path.join(__dirname, "..", "dist");
+const MAX_RECENT_FILE_BYTES = 50 * 1024 * 1024;
 // Development only (e.g. http://localhost:5173); ignored by installed builds.
 const DEV_URL = !app.isPackaged && process.env.STUDYGUIDE_DEV_URL ? new URL(process.env.STUDYGUIDE_DEV_URL).origin : null;
 const isAppUrl = (url) => {
@@ -608,6 +609,29 @@ if (!app.requestSingleInstanceLock()) {
     handle("studyguide:open-document", (_event, file) => {
       if (typeof file !== "string" || !WORD_FILE.test(file) || !path.isAbsolute(file)) throw new Error("Not a Word document");
       return openWord(file, (msg) => logConvert(`${file}: ${msg}`));
+    });
+    // Course folders are read here so the page only receives the PDF bytes it will actually import.
+    handle("studyguide:pick-course-folder", async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openDirectory"], title: "Choose a course folder" });
+      if (canceled || !filePaths[0]) return null;
+      const root = filePaths[0];
+      const files = [];
+      let bytes = 0;
+      const walk = async (dir, prefix) => {
+        for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
+          if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+          const full = path.join(dir, entry.name);
+          const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) { await walk(full, relative); continue; }
+          if (!entry.isFile() || !/\.pdf$/i.test(entry.name)) continue;
+          const stat = await fs.promises.stat(full);
+          if (stat.size > MAX_RECENT_FILE_BYTES || bytes + stat.size > 200 * 1024 * 1024 || files.length >= 200) continue;
+          bytes += stat.size;
+          files.push({ name: entry.name, path: relative, data: await fs.promises.readFile(full) });
+        }
+      };
+      await walk(root, "");
+      return { name: path.basename(root), files };
     });
     // PDF links open directly; webpages are converted to a PDF first. An address on this computer or the local
     // network opens only once the user agrees (cancelling resolves to { cancelled: true }).

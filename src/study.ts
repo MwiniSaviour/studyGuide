@@ -11,11 +11,35 @@ export interface StudyLink {
   url: string;
 }
 
+export interface CourseTreeFile {
+  kind: "file";
+  id: string;
+  name: string;
+  path: string;
+  documentId: string;
+}
+
+export interface CourseTreeFolder {
+  kind: "folder";
+  id: string;
+  name: string;
+  path: string;
+  children: CourseTreeNode[];
+}
+
+export type CourseTreeNode = CourseTreeFolder | CourseTreeFile;
+
+export interface CourseFolder {
+  name: string;
+  tree: CourseTreeNode[];
+}
+
 export interface StudyCourse {
   id: string;
   name: string;
   documents: StudyDocument[];
   links: StudyLink[];
+  folder?: CourseFolder;
 }
 
 /** Only web addresses can be opened inside the reader; other schemes are refused. */
@@ -258,6 +282,26 @@ export const emptyDocumentStudy = (docId: string): DocumentStudy => ({
   lastAttempt: null,
 });
 
+function sanitizeTree(value: unknown, depth = 0): CourseTreeNode[] | null {
+  if (!Array.isArray(value) || depth > 12) return null;
+  const nodes: CourseTreeNode[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") return null;
+    const node = raw as Record<string, unknown>;
+    if (typeof node.id !== "string" || typeof node.name !== "string" || typeof node.path !== "string") return null;
+    if (node.kind === "folder") {
+      const children = sanitizeTree(node.children, depth + 1);
+      if (!children) return null;
+      nodes.push({ kind: "folder", id: node.id, name: node.name, path: node.path, children });
+    } else if (node.kind === "file") {
+      if (typeof node.documentId !== "string") return null;
+      nodes.push({ kind: "file", id: node.id, name: node.name, path: node.path, documentId: node.documentId });
+    } else return null;
+    if (nodes.length > 500) return null;
+  }
+  return nodes;
+}
+
 export async function getStudyWorkspace() {
   const saved = await getStudyRecord<StudyWorkspace>("workspace");
   if (!saved || !Array.isArray(saved.courses)) return EMPTY_WORKSPACE;
@@ -272,6 +316,11 @@ export async function getStudyWorkspace() {
         links: Array.isArray(course.links) ? course.links.filter((link): link is StudyLink =>
           !!link && typeof link.id === "string" && typeof link.name === "string" &&
           typeof link.url === "string" && normalizeCourseUrl(link.url) !== null) : [],
+        ...(course.folder && typeof course.folder.name === "string" ?
+          (() => {
+            const tree = sanitizeTree(course.folder!.tree);
+            return tree ? { folder: { name: course.folder!.name, tree } } : {};
+          })() : {}),
       })),
   };
 }

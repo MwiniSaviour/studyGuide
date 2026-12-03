@@ -1,7 +1,17 @@
 import { useEffect, useState } from "react";
-import { getRecent, listRecent } from "./recent";
+import { listRecent } from "./recent";
 import { Icon } from "./icons";
-import { getStudyWorkspace, normalizeCourseUrl, updateStudyWorkspace, type StudyCourse, type StudyDocument } from "./study";
+import { getStudyWorkspace, normalizeCourseUrl, updateStudyWorkspace, type CourseTreeNode, type StudyCourse, type StudyDocument } from "./study";
+import type { FolderNode, FolderSelection } from "./folderImport";
+import { CourseTree, FolderReview } from "./CourseExplorer";
+
+function fileIds(nodes: FolderNode[]): string[] {
+  return nodes.flatMap(node => node.kind === "file" ? [node.id] : fileIds(node.children));
+}
+
+function treeDocumentIds(nodes: CourseTreeNode[]): Set<string> {
+  return new Set(nodes.flatMap(node => node.kind === "file" ? [node.documentId] : [...treeDocumentIds(node.children)]));
+}
 
 interface Props {
   currentDocument: StudyDocument;
@@ -9,9 +19,11 @@ interface Props {
   onOpenDocument: (document: StudyDocument) => void;
   onOpenLink: (url: string, courseId: string) => void;
   onCourseChange: (course: StudyCourse | null) => void;
+  onPickFolder: () => Promise<FolderSelection | null>;
+  onImportFolder: (courseId: string, selection: FolderSelection, selected: Set<string>) => Promise<{ imported: number; skipped: number }>;
 }
 
-export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, onOpenLink, onCourseChange }: Props) {
+export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, onOpenLink, onCourseChange, onPickFolder, onImportFolder }: Props) {
   const [courses, setCourses] = useState<StudyCourse[]>([]);
   const [recent, setRecent] = useState<StudyDocument[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -25,6 +37,11 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
   const [linkName, setLinkName] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
   const [linkError, setLinkError] = useState("");
+  const [pendingFolder, setPendingFolder] = useState<{ courseId: string; selection: FolderSelection } | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
+  const [openFolders, setOpenFolders] = useState<Set<string>>(new Set());
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [folderError, setFolderError] = useState("");
 
   const refresh = async () => {
     setLoading(true);
@@ -103,28 +120,59 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
     setLinkUrl("");
   };
 
-  const openDocument = async (document: StudyDocument) => {
-    setRecentError("");
-    if (document.id === currentDocument.id) return;
+  const chooseFolder = async (courseId: string) => {
+    setFolderError("");
+    setFolderBusy(true);
     try {
-      const file = await getRecent(document.id);
-      if (!file) {
-        setRecentError(`${document.name} is no longer in Recent. Open it again from your files to restore it here.`);
-        return;
-      }
-      onOpenDocument(document);
+      const selection = await onPickFolder();
+      if (!selection) return;
+      setPendingFolder({ courseId, selection });
+      setSelectedFiles(new Set(fileIds(selection.tree)));
+      setOpenFolders(new Set(selection.tree.filter(node => node.kind === "folder").map(node => node.id)));
+      setSelectedId(courseId);
+      setExpanded(list => list.includes(courseId) ? list : [...list, courseId]);
     } catch {
-      setRecentError(`Couldn't open ${document.name}. Try opening it from Recent.`);
-    }
+      setFolderError("Couldn't read that folder. Check access and try again.");
+    } finally { setFolderBusy(false); }
+  };
+
+  const commitFolder = async (courseId: string) => {
+    if (!pendingFolder) return;
+    setFolderBusy(true);
+    setFolderError("");
+    try {
+      const result = await onImportFolder(courseId, pendingFolder.selection, selectedFiles);
+      if (result.imported) {
+        setPendingFolder(null);
+        setSelectedFiles(new Set());
+        await refresh();
+      } else setFolderError("No files could be imported from that folder.");
+    } catch { setFolderError("Couldn't add those files. Try again."); }
+    finally { setFolderBusy(false); }
+  };
+
+  const toggleSelected = (id: string) => setSelectedFiles(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  const openDocument = (document: StudyDocument) => {
+    setRecentError("");
+    onOpenDocument(document);
   };
 
   return (
     <div className="study-library">
       <header className="study-library-head">
         <span><Icon name="book" size={15} /> Library (Courses)</span>
-        <button className="pill-btn" aria-label="Create course" title="Create course" onClick={() => setAddingCourse(value => !value)}>
-          <Icon name="plus" size={15} />
-        </button>
+        <span className="study-library-actions">
+          <button className="pill-btn" aria-label="Import folder" title="Import a course folder" disabled={!selectedId || folderBusy}
+            onClick={() => void chooseFolder(selectedId)}><Icon name="folder" size={14} /></button>
+          <button className="pill-btn" aria-label="Create course" title="Create course" onClick={() => setAddingCourse(value => !value)}>
+            <Icon name="plus" size={15} />
+          </button>
+        </span>
       </header>
       {addingCourse && (
         <form className="study-course-form" onSubmit={event => void createCourse(event)}>
@@ -146,6 +194,8 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
           </div>
         ) : courses.map(course => {
           const isExpanded = expanded.includes(course.id);
+          const treeIds = course.folder ? treeDocumentIds(course.folder.tree) : new Set<string>();
+          const reviewing = pendingFolder?.courseId === course.id ? pendingFolder.selection : null;
           return (
             <section className={`study-course ${selectedId === course.id ? "selected" : ""}`} key={course.id}>
               <button className="study-course-title" aria-expanded={isExpanded} onClick={() => {
@@ -159,7 +209,19 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
               </button>
               {isExpanded && (
                 <div className="study-course-documents">
-                  {course.documents.map(document => (
+                  {reviewing && <>
+                    <div className="explorer-caption">Choose files to add</div>
+                    <FolderReview selection={reviewing} selected={selectedFiles} onToggle={toggleSelected} skipped={reviewing.skipped} />
+                    <div className="explorer-actions">
+                      <button className="link small" onClick={() => { setPendingFolder(null); setSelectedFiles(new Set()); }}>Cancel</button>
+                      <button className="btn primary" disabled={folderBusy || !selectedFiles.size}
+                        onClick={() => void commitFolder(course.id)}>Add {selectedFiles.size} file{selectedFiles.size === 1 ? "" : "s"}</button>
+                    </div>
+                    {folderError && <p className="study-library-error" role="alert">{folderError}</p>}
+                  </>}
+                  {!reviewing && course.folder && <CourseTree nodes={course.folder.tree}
+                    documents={new Map(course.documents.map(document => [document.id, document]))} onOpenDocument={openDocument} />}
+                  {!reviewing && course.documents.filter(document => !treeIds.has(document.id)).map(document => (
                     <div className={`study-course-document ${currentDocument.id === document.id ? "current" : ""}`} key={document.id}>
                       <button title={document.name} onClick={() => void openDocument(document)}>
                         <Icon name="file" size={13} /><span>{document.name}</span>
