@@ -1719,6 +1719,17 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     return { imported: documents.length, skipped: files.length - documents.length };
   }, []);
 
+  const updateCourse = useCallback((courseId: string, update: (course: StudyCourse) => StudyCourse) => {
+    void updateStudyWorkspace(workspace => ({
+      ...workspace,
+      courses: workspace.courses.map(course => course.id === courseId ? update(course) : course),
+    })).then(() => {
+      const channel = new BroadcastChannel("studyguide:study-changed");
+      channel.postMessage({});
+      channel.close();
+    }).catch(() => setError("Couldn't save that course change. Try again."));
+  }, []);
+
   const selectStudyCourse = useCallback((course: StudyCourse | null) => setStudyCourse(course), []);
   const toggleStudyMode = () => {
     const entering = !(aiOpen && sidebarTab === "courses");
@@ -2076,10 +2087,14 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         )}
       </div>
 
-      {!doc && <Welcome active={active} onOpenUrl={() => openUrlDialog()} onOpenRecent={file => tabs.open([{ kind: "blob", name: file.name, blob: file.data, recentId: file.id }])}
-        onImportToCourse={(courseId, files) => openFiles(files, courseId)}
-        onImportUrlToCourse={courseId => openUrlDialog("", courseId)}
-        onOpenCourseLink={openCourseLink}
+{!doc && <Welcome active={active} onOpenUrl={() => openUrlDialog()} onOpenRecent={file => tabs.open([{ kind: "blob", name: file.name, blob: file.data, recentId: file.id }])}
+  onOpenCourseDocument={openCourseDocument}
+  onImportToCourse={(courseId, files) => openFiles(files, courseId)}
+  onImportUrlToCourse={courseId => openUrlDialog("", courseId)}
+  onPickFolder={pickCourseFolder}
+  onImportFolder={importFolderToCourse}
+  onUpdateCourse={updateCourse}
+  onOpenCourseLink={openCourseLink}
         onSample={() => tabs.open([{ kind: "sample", name: "studyGuide sample.pdf" }])} loading={loading} />}
 
       {loading && doc && <div className="loading-bar" />}

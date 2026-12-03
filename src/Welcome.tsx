@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clearRecent, listRecent, type RecentFile } from "./recent";
 import { saveCourseDocument } from "./courseFiles";
+import { CourseOrganizer } from "./CourseOrganizer";
+import { FolderReview } from "./CourseExplorer";
+import { folderFiles, type FolderSelection } from "./folderImport";
 import { Icon } from "./icons";
 import { formatBytes } from "./Dialogs";
 import { updateSummary } from "./updates";
@@ -15,6 +18,7 @@ import {
   type DocumentStudy,
   type StudyActivity,
   type StudyCourse,
+  type StudyDocument,
 } from "./study";
 
 function timeAgo(t: number) {
@@ -93,9 +97,13 @@ interface Props {
   active: boolean;
   onOpenUrl: () => void;
   onOpenRecent: (file: RecentFile) => void;
+  onOpenCourseDocument: (document: StudyDocument) => void;
   onImportToCourse: (courseId: string, files: FileList) => void;
   onImportUrlToCourse: (courseId: string) => void;
   onOpenCourseLink: (url: string, courseId: string) => void;
+  onPickFolder: () => Promise<FolderSelection | null>;
+  onImportFolder: (courseId: string, selection: FolderSelection, selected: Set<string>) => Promise<{ imported: number; skipped: number }>;
+  onUpdateCourse: (courseId: string, update: (course: StudyCourse) => StudyCourse) => void;
   onSample: () => void;
   loading: boolean;
 }
@@ -111,8 +119,12 @@ interface CourseCardProps {
   onImportUrl: () => void;
   onAddRecent: (file: RecentFile) => void;
   onOpenRecent: (file: RecentFile) => void;
+  onOpenCourseDocument: (document: StudyDocument) => void;
   onAddLink: (name: string, url: string) => void;
   onOpenLink: (url: string) => void;
+  onPickFolder: () => Promise<FolderSelection | null>;
+  onImportFolder: (selection: FolderSelection, selected: Set<string>) => Promise<{ imported: number; skipped: number }>;
+  onUpdateCourse: (update: (course: StudyCourse) => StudyCourse) => void;
   onRemoveLink: (linkId: string) => void;
   onRemoveDocument: (documentId: string) => void;
   onRename: (name: string) => void;
@@ -130,8 +142,12 @@ function CourseCard({
   onImportUrl,
   onAddRecent,
   onOpenRecent,
+  onOpenCourseDocument,
   onAddLink,
   onOpenLink,
+  onPickFolder,
+  onImportFolder,
+  onUpdateCourse,
   onRemoveLink,
   onRemoveDocument,
   onRename,
@@ -145,6 +161,11 @@ function CourseCard({
   const [linkName, setLinkName] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
   const [linkError, setLinkError] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [pendingFolder, setPendingFolder] = useState<FolderSelection | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
   const filesInCourse = new Set(course.documents.map(document => document.id));
   const availableRecent = recent.filter(file => !filesInCourse.has(file.id));
 
@@ -159,6 +180,38 @@ function CourseCard({
     if (files?.length) onImport(files);
     if (inputRef.current) inputRef.current.value = "";
   };
+
+  const chooseFolder = async () => {
+    setImportOpen(false);
+    setImportError("");
+    setImporting(true);
+    try {
+      const selection = await onPickFolder();
+      if (selection) {
+        setPendingFolder(selection);
+        setSelectedFiles(new Set(folderFiles(selection.tree).map(file => `file:${file.path}`)));
+      }
+    } catch { setImportError("Couldn't read that folder. Check access and try again."); }
+    finally { setImporting(false); }
+  };
+
+  const commitFolder = async () => {
+    if (!pendingFolder) return;
+    setImporting(true);
+    setImportError("");
+    try {
+      const result = await onImportFolder(pendingFolder, selectedFiles);
+      if (result.imported) setPendingFolder(null);
+      else setImportError("No files could be imported from that folder.");
+    } catch { setImportError("Couldn't add those files. Try again."); }
+    finally { setImporting(false); }
+  };
+
+  const toggleFile = (id: string) => setSelectedFiles(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
 
   const submitLink = (event: React.FormEvent) => {
     event.preventDefault();
@@ -240,11 +293,18 @@ function CourseCard({
         <input ref={inputRef} type="file" multiple hidden accept={window.studyGuideDesktop
           ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx"}
           onChange={event => importFiles(event.currentTarget.files)} />
-        <button className="library-import-button" disabled={loading} onClick={() => inputRef.current?.click()}>
-          <Icon name="upload" size={15} />
-          <span>{loading ? "Opening…" : "Import documents"}</span>
-        </button>
-        <span className="library-import-hint">Drop PDFs{window.studyGuideDesktop ? ", Word files, or presentations" : " or PPTX"} here</span>
+        <div className="library-import-menu">
+          <button className="library-import-button" disabled={loading || importing} onClick={() => setImportOpen(value => !value)}>
+            <Icon name="upload" size={15} />
+            <span>{loading || importing ? "Opening…" : "Import"}</span>
+            <Icon name="chevronDown" size={12} />
+          </button>
+          {importOpen && <div className="library-import-options">
+            <button onClick={() => { setImportOpen(false); inputRef.current?.click(); }}><Icon name="file" size={14} /> Files</button>
+            <button onClick={() => void chooseFolder()}><Icon name="folder" size={14} /> Folder</button>
+          </div>}
+        </div>
+        <span className="library-import-hint">Drop files or a folder here</span>
         <button className="library-import-url" disabled={loading} onClick={onImportUrl}>
           <Icon name="link" size={13} /> From URL
         </button>
@@ -252,6 +312,17 @@ function CourseCard({
           <Icon name="plus" size={13} /> Add link
         </button>
       </div>
+
+      {pendingFolder && <>
+        <FolderReview selection={pendingFolder} selected={selectedFiles} onToggle={toggleFile} skipped={pendingFolder.skipped} />
+        <div className="library-import-review">
+          <button className="link" onClick={() => setPendingFolder(null)}>Cancel</button>
+          <button className="library-create-button" disabled={importing || !selectedFiles.size} onClick={() => void commitFolder()}>
+            Add {selectedFiles.size} file{selectedFiles.size === 1 ? "" : "s"}
+          </button>
+        </div>
+      </>}
+      {importError && <p className="library-error" role="alert">{importError}</p>}
 
       {addingLink && (
         <form className="library-add-link" onSubmit={submitLink}>
@@ -271,36 +342,11 @@ function CourseCard({
 
       {expanded && (
         <div className="library-course-detail">
-          {course.documents.length > 0 ? (
-            <div className="library-document-list">
-              {course.documents.map(document => {
-                const file = recent.find(item => item.id === document.id);
-                return (
-                  <div className="library-document-item" key={document.id}>
-                    {file ? (
-                      <button className="library-document-row" onClick={() => onOpenRecent(file)}>
-                        <Icon name="file" size={14} />
-                        <span title={document.name}>{document.name}</span>
-                        <small>{file.lastPage}/{file.pages}</small>
-                      </button>
-                    ) : (
-                      <div className="library-document-row unavailable">
-                        <Icon name="file" size={14} />
-                        <span title={document.name}>{document.name}</span>
-                        <small>Reopen file</small>
-                      </div>
-                    )}
-                    <button className="library-icon-button" title={`Remove ${document.name} from ${course.name}`}
-                      aria-label={`Remove ${document.name}`} onClick={() => onRemoveDocument(document.id)}>
-                      <Icon name="close" size={13} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (course.links?.length ?? 0) === 0 && (
-            <p className="library-course-empty">Import course notes and readings to start studying.</p>
-          )}
+          <CourseOrganizer course={course} recent={recent} onOpenDocument={document => {
+            const file = recent.find(item => item.id === document.id);
+            if (file) onOpenRecent(file);
+            else onOpenCourseDocument(document);
+          }} onRemoveDocument={onRemoveDocument} onAddRecent={onAddRecent} onUpdate={onUpdateCourse} />
           {(course.links ?? []).length > 0 && (
             <div className="library-document-list library-link-list">
               {(course.links ?? []).map(link => (
@@ -346,8 +392,12 @@ export function Welcome({
   active,
   onOpenUrl,
   onOpenRecent,
+  onOpenCourseDocument,
   onImportToCourse,
   onImportUrlToCourse,
+  onPickFolder,
+  onImportFolder,
+  onUpdateCourse,
   onOpenCourseLink,
   onSample,
   loading,
@@ -447,6 +497,10 @@ export function Welcome({
       setError("Couldn't save this course change. Check available storage and try again.");
       return false;
     }
+  };
+
+  const updateCourse = async (courseId: string, update: (course: StudyCourse) => StudyCourse) => {
+    await persistCourses(current => current.map(course => course.id === courseId ? update(course) : course));
   };
 
   const createCourse = async (event: React.FormEvent) => {
@@ -667,10 +721,14 @@ export function Welcome({
                 onToggle={() => setExpanded(current => current === course.id ? null : course.id)}
                 onImport={files => onImportToCourse(course.id, files)}
                 onImportUrl={() => onImportUrlToCourse(course.id)}
-                onAddRecent={file => void addRecentToCourse(course.id, file)}
-                onOpenRecent={onOpenRecent}
-                onAddLink={(name, url) => addLink(course.id, name, url)}
-                onOpenLink={url => onOpenCourseLink(url, course.id)}
+  onAddRecent={file => void addRecentToCourse(course.id, file)}
+  onOpenRecent={onOpenRecent}
+  onOpenCourseDocument={onOpenCourseDocument}
+  onPickFolder={onPickFolder}
+  onImportFolder={(selection, selected) => onImportFolder(course.id, selection, selected)}
+  onUpdateCourse={update => void updateCourse(course.id, update)}
+  onAddLink={(name, url) => addLink(course.id, name, url)}
+  onOpenLink={url => onOpenCourseLink(url, course.id)}
                 onRemoveLink={linkId => removeLink(course.id, linkId)}
                 onRemoveDocument={documentId => removeDocument(course.id, documentId)}
                 onRename={name => renameCourse(course.id, name)}

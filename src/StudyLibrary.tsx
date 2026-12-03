@@ -1,16 +1,13 @@
 import { useEffect, useState } from "react";
-import { listRecent } from "./recent";
+import { listRecent, type RecentFile } from "./recent";
+import { CourseOrganizer } from "./CourseOrganizer";
 import { Icon } from "./icons";
-import { getStudyWorkspace, normalizeCourseUrl, updateStudyWorkspace, type CourseTreeNode, type StudyCourse, type StudyDocument } from "./study";
+import { getStudyWorkspace, normalizeCourseUrl, updateStudyWorkspace, type StudyCourse, type StudyDocument } from "./study";
 import type { FolderNode, FolderSelection } from "./folderImport";
-import { CourseTree, FolderReview } from "./CourseExplorer";
+import { FolderReview } from "./CourseExplorer";
 
 function fileIds(nodes: FolderNode[]): string[] {
   return nodes.flatMap(node => node.kind === "file" ? [node.id] : fileIds(node.children));
-}
-
-function treeDocumentIds(nodes: CourseTreeNode[]): Set<string> {
-  return new Set(nodes.flatMap(node => node.kind === "file" ? [node.documentId] : [...treeDocumentIds(node.children)]));
 }
 
 interface Props {
@@ -25,7 +22,7 @@ interface Props {
 
 export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, onOpenLink, onCourseChange, onPickFolder, onImportFolder }: Props) {
   const [courses, setCourses] = useState<StudyCourse[]>([]);
-  const [recent, setRecent] = useState<StudyDocument[]>([]);
+  const [recent, setRecent] = useState<RecentFile[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [expanded, setExpanded] = useState<string[]>([]);
   const [courseName, setCourseName] = useState("");
@@ -39,7 +36,6 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
   const [linkError, setLinkError] = useState("");
   const [pendingFolder, setPendingFolder] = useState<{ courseId: string; selection: FolderSelection } | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
-  const [openFolders, setOpenFolders] = useState<Set<string>>(new Set());
   const [folderBusy, setFolderBusy] = useState(false);
   const [folderError, setFolderError] = useState("");
 
@@ -51,7 +47,7 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
       setCourses(workspace.courses);
       setSelectedId(current => workspace.courses.some(course => course.id === current)
         ? current : workspace.courses[0]?.id ?? "");
-      setRecent((await listRecent()).map(file => ({ id: file.id, name: file.name })));
+      setRecent(await listRecent());
     } catch {
       setError("Couldn't load saved courses. Check storage access and try again.");
     } finally {
@@ -128,7 +124,6 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
       if (!selection) return;
       setPendingFolder({ courseId, selection });
       setSelectedFiles(new Set(fileIds(selection.tree)));
-      setOpenFolders(new Set(selection.tree.filter(node => node.kind === "folder").map(node => node.id)));
       setSelectedId(courseId);
       setExpanded(list => list.includes(courseId) ? list : [...list, courseId]);
     } catch {
@@ -194,7 +189,6 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
           </div>
         ) : courses.map(course => {
           const isExpanded = expanded.includes(course.id);
-          const treeIds = course.folder ? treeDocumentIds(course.folder.tree) : new Set<string>();
           const reviewing = pendingFolder?.courseId === course.id ? pendingFolder.selection : null;
           return (
             <section className={`study-course ${selectedId === course.id ? "selected" : ""}`} key={course.id}>
@@ -219,20 +213,12 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
                     </div>
                     {folderError && <p className="study-library-error" role="alert">{folderError}</p>}
                   </>}
-                  {!reviewing && course.folder && <CourseTree nodes={course.folder.tree}
-                    documents={new Map(course.documents.map(document => [document.id, document]))} onOpenDocument={openDocument} />}
-                  {!reviewing && course.documents.filter(document => !treeIds.has(document.id)).map(document => (
-                    <div className={`study-course-document ${currentDocument.id === document.id ? "current" : ""}`} key={document.id}>
-                      <button title={document.name} onClick={() => void openDocument(document)}>
-                        <Icon name="file" size={13} /><span>{document.name}</span>
-                      </button>
-                      <button className="study-remove-document" title={`Remove ${document.name} from ${course.name}`} aria-label={`Remove ${document.name}`}
-                        onClick={() => void save(list => list.map(item => item.id === course.id
-                          ? { ...item, documents: item.documents.filter(file => file.id !== document.id) } : item))}>
-                        <Icon name="close" size={12} />
-                      </button>
-                    </div>
-                  ))}
+                  {!reviewing && <CourseOrganizer course={course} recent={recent}
+                    onOpenDocument={openDocument}
+                    onRemoveDocument={documentId => void save(list => list.map(item => item.id === course.id
+                      ? { ...item, documents: item.documents.filter(file => file.id !== documentId) } : item))}
+                    onAddRecent={file => void addDocument(course.id, { id: file.id, name: file.name })}
+                    onUpdate={update => void save(list => list.map(item => item.id === course.id ? update(item) : item))} />}
                   {(course.links ?? []).map(link => (
                     <div className="study-course-document study-course-link" key={link.id}>
                       <button title={link.url} onClick={() => onOpenLink(link.url, course.id)}>
