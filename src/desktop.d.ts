@@ -19,6 +19,7 @@ interface StudyGuideDesktop {
   onMenuCommand(callback: (command: "print") => void): () => void;
   setCanPrint(enabled: boolean): void;
   openDocument(file: File): Promise<{ name: string; data: Uint8Array; note?: string }>;
+  pickCourseFolder(): Promise<{ name: string; files: { name: string; path: string; data: Uint8Array }[] } | null>;
   ready(): Promise<boolean>;
   /** Null when the user declines to open an address on their computer or local network, or the request is stopped. */
   fetchPdf(url: string, id: string): Promise<{ name: string; data: Uint8Array } | null>;
@@ -62,6 +63,9 @@ interface LocalEndpoint { kind: "ollama" | "llama-server"; baseUrl: string }
 interface LocalModel { id: string; name: string; bytes: number; source: "ollama" | "llama-server" }
 interface LocalRuntimeStatus { kind: "ollama" | "llama-server"; baseUrl: string; ok: boolean; models: LocalModel[]; error?: string }
 
+interface VisionDescribeResult { ok: boolean; text?: string; error?: string }
+interface VisionDescribeRequest { baseUrl: string; model: string; image: string; bytes?: number; question?: string }
+
 interface AiMessage {
   role: "user" | "assistant";
   content: string;
@@ -92,6 +96,7 @@ interface StudyGuideAi {
   customEndpoint(action: "save" | "check" | "remove", input?: { baseUrl: string; key: string }): Promise<{ ok: boolean; status?: CustomEndpointStatus; error?: string }>;
   customModels(): Promise<{ ok: boolean; models?: OpenRouterModel[]; error?: string }>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
+  visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
   ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number; document: { name: string; text: string; truncated: boolean; recognized: boolean };
     messages: AiMessage[] }): Promise<boolean>;
   cancel(id: string): Promise<boolean>;

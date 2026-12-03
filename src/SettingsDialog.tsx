@@ -1,7 +1,7 @@
 import { clearRecognizedText } from "./recent";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Modal } from "./Dialogs";
-import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, saveAiPreference, saveLocalEndpoints, saveMode, signInChatGPT, subscribeAiPreferences, USAGE_URL, type AiProvider } from "./ai";
+import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, saveAiPreference, saveLocalEndpoints, saveMode, saveVisionEnabled, saveVisionModel, signInChatGPT, subscribeAiPreferences, USAGE_URL, type AiProvider } from "./ai";
 import { OpenRouterSettings } from "./OpenRouterSettings";
 import { GeminiSettings } from "./GeminiSettings";
 import { CustomEndpointSettings } from "./CustomEndpointSettings";
@@ -22,6 +22,8 @@ interface Props {
   onNight: (on: boolean) => void;
   wheelPaging: boolean;
   onWheelPaging: (on: boolean) => void;
+  targetWpm: number;
+  onTargetWpm: (wpm: number) => void;
   scanLanguages: ScanLanguage[];
   onScanLanguages: (languages: ScanLanguage[]) => void;
   onOpenChangelog: () => void;
@@ -82,6 +84,8 @@ const storedCategories = {
     detail: "This permanently removes the highlights, drawings, text boxes, notes, and bookmarks studyGuide saved on this device. Your PDF files are kept." },
   ai: { label: "Ask AI conversations", action: "Clear chats", question: "Clear all saved chats?",
     detail: "This permanently removes the Ask AI conversations studyGuide saved on this device." },
+  vision: { label: "Visual page notes", action: "Clear visual notes", question: "Clear all saved visual notes?",
+    detail: "This permanently removes the descriptions studyGuide's vision model saved for pages on this device." },
   study: { label: "Courses and study sets", action: "Clear study data", question: "Clear all saved courses and study sets?",
     detail: "This permanently removes your courses, quizzes, flashcards, and summaries saved on this device." },
 } as const;
@@ -131,7 +135,7 @@ function StoredData() {
     <summary ref={summary}><Icon name="chevronRight" size={15} />Stored data</summary>
     {open && <div className="stored-body">
       <p className="stored-hint">Includes documents no longer in Recent.</p>
-      {(["notes", "ai", "study"] as const).map(kind => {
+      {(["notes", "ai", "vision", "study"] as const).map(kind => {
         const { label, action } = storedCategories[kind];
         const count = counts?.[kind];
         return <Row key={kind} label={label} hint={count === undefined ? "…" : `${count} document${count === 1 ? "" : "s"}`}>
@@ -154,7 +158,7 @@ function StoredData() {
   </details>;
 }
 
-export function SettingsDialog({ initialSection = "General", theme, onTheme, night, onNight, wheelPaging, onWheelPaging, scanLanguages, onScanLanguages, onOpenChangelog, onClose }: Props) {
+export function SettingsDialog({ initialSection = "General", theme, onTheme, night, onNight, wheelPaging, onWheelPaging, targetWpm, onTargetWpm, scanLanguages, onScanLanguages, onOpenChangelog, onClose }: Props) {
   const desktop = window.studyGuideDesktop;
   const ai = desktop?.ai;
   const [error, setError] = useState<string | null>(null);
@@ -184,8 +188,18 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
   const [provider, setProvider] = useState(savedProvider);
   const mode = useSyncExternalStore(subscribeAiPreferences, savedMode);
   const [endpointText, setEndpointText] = useState(() => savedLocalEndpoints().map(endpoint => `${endpoint.kind} ${endpoint.baseUrl}`).join("\n"));
+  const [localEndpoints, setLocalEndpoints] = useState(savedLocalEndpoints);
+  const [localStatuses, setLocalStatuses] = useState<LocalRuntimeStatus[]>([]);
+  const visionModel = useSyncExternalStore(subscribeAiPreferences, savedVisionModel);
+  const visionEnabled = useSyncExternalStore(subscribeAiPreferences, savedVisionEnabled);
   const geminiMode = useSyncExternalStore(subscribeAiPreferences, savedGeminiMode);
   const [signingIn, setSigningIn] = useState(false);
+  useEffect(() => {
+    if (section !== "Ask AI" || mode !== "offline" || !ai) return;
+    let current = true;
+    void ai.localStatus(localEndpoints).then(value => { if (current) setLocalStatuses(value); }).catch(() => { if (current) setLocalStatuses([]); });
+    return () => { current = false; };
+  }, [ai, section, mode, localEndpoints]);
   useEffect(() => {
     if (section !== "Ask AI" || mode === "offline") return;
     let current = true;
@@ -218,6 +232,11 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
           <Row label="Scroll one page at a time" hint="Turn a page with each mouse wheel click or trackpad swipe.">
             <Switch label="Scroll one page at a time" checked={wheelPaging} onChange={onWheelPaging} />
           </Row>
+          <Row label="Target reading rate" hint="Words per minute used as your reading goal (200 is the common adult reference).">
+            <input className="settings-number" type="number" min={50} max={1000} step={10} aria-label="Target reading rate" value={targetWpm}
+              onChange={event => { const next = Number(event.target.value); if (Number.isFinite(next) && event.target.value) onTargetWpm(next); }} />
+            <span className="settings-unit">wpm</span>
+          </Row>
           <Row label="Scan languages" hint="Download languages once to recognize scans offline.">
             <ScanLanguagePicker value={scanLanguages} onChange={onScanLanguages} />
           </Row>
@@ -238,9 +257,24 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
                 const endpoints = endpointText.split(/\r?\n/).map(line => line.trim().split(/\s+/)).filter(parts => parts.length === 2)
                   .map(([kind, baseUrl]) => ({ kind: kind as LocalEndpoint["kind"], baseUrl }));
                 saveLocalEndpoints(endpoints);
-                setEndpointText(savedLocalEndpoints().map(endpoint => `${endpoint.kind} ${endpoint.baseUrl}`).join("\n"));
+                const saved = savedLocalEndpoints();
+                setLocalEndpoints(saved);
+                setEndpointText(saved.map(endpoint => `${endpoint.kind} ${endpoint.baseUrl}`).join("\n"));
               }}>Save addresses</button>
             </Row>}
+            {mode === "offline" && <>
+              <Row label="Vision model" hint="A separate multimodal model. Pages are described only when useful; text stays primary.">
+                <select aria-label="Vision model" value={visionModel} onChange={event => saveVisionModel(event.target.value)}>
+                  <option value="">No vision model</option>
+                  {localStatuses.filter(entry => entry.ok).flatMap(entry => entry.models).map(model => (
+                    <option key={`${model.source}:${model.id}`} value={model.id}>{model.name}</option>
+                  ))}
+                </select>
+              </Row>
+              <Row label="Background vision" hint="Describes near-current pages while idle. Pauses for questions, low battery and document switches.">
+                <Switch label="Background vision" checked={visionEnabled} onChange={saveVisionEnabled} />
+              </Row>
+            </>}
             {mode === "online" && <>
             <Row label="Provider">
               <select aria-label="Ask AI provider" className="ai-provider" value={provider} onChange={event => {

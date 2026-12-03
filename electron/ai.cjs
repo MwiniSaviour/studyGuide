@@ -565,6 +565,14 @@ function validRequest(req) {
     && req.document.name.length + req.document.text.length + req.messages.reduce((n, m) => n + m.content.length + (m.context?.text.length ?? 0), 0) < MAX_CHARS;
 }
 
+function validVisionRequest(req) {
+  return req && typeof req.baseUrl === "string" && isLoopback(req.baseUrl)
+    && typeof req.model === "string" && req.model.trim().length > 0 && req.model.length <= 256
+    && typeof req.image === "string" && req.image.startsWith("data:image/") && req.image.length < 8_000_000
+    && (req.question === undefined || (typeof req.question === "string" && req.question.length <= 500))
+    && (req.bytes === undefined || (Number.isFinite(req.bytes) && req.bytes >= 0));
+}
+
 const MAX_ACTIVE = 2;
 
 function register(handle, send, { confirmLocal } = {}) {
@@ -575,6 +583,17 @@ function register(handle, send, { confirmLocal } = {}) {
   handle("studyguide:ai-local-status", async (_event, endpoints) => {
     local = createLocalRuntime({ fetch: (url, options) => net.fetch(url, options), endpoints });
     return local.status();
+  });
+  handle("studyguide:vision-describe", async (_event, req) => {
+    if (!validVisionRequest(req)) throw new Error("Invalid vision request");
+    let text = "";
+    try {
+      await local.describe({ baseUrl: req.baseUrl, model: req.model, bytes: req.bytes, image: req.image, question: req.question },
+        chunk => { text += chunk; }, AbortSignal.timeout(120_000));
+      return { ok: true, text: text.trim().slice(0, 200) };
+    } catch (error) {
+      return { ok: false, error: error.message || "The vision model couldn't describe this page." };
+    }
   });
   handle("studyguide:ai-status", async () => {
     const [chatgpt, claude, agyStatus] = await Promise.all([chatgptStatus(), claudeStatus(), agy.status()]);
@@ -661,4 +680,4 @@ function register(handle, send, { confirmLocal } = {}) {
   handle("studyguide:ai-cancel", (_event, id) => { active.get(id)?.abort(); return true; });
 }
 
-module.exports = { register, validRequest };
+module.exports = { register, validRequest, validVisionRequest };

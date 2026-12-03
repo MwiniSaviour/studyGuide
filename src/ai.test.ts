@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { savedLocalEndpoints, savedMode, saveLocalEndpoints, saveMode } from "./ai";
+import { savedLocalEndpoints, savedMode, savedVisionEnabled, savedVisionModel, saveLocalEndpoints, saveMode, saveVisionEnabled, saveVisionModel } from "./ai";
 
 beforeEach(() => localStorage.clear());
 
@@ -14,6 +14,20 @@ describe("Ask AI mode", () => {
     expect(savedMode()).toBe("online");
     saveMode("offline");
     expect(savedMode()).toBe("offline");
+  });
+});
+
+describe("vision settings", () => {
+  it("defaults to no vision model and background vision off", () => {
+    expect(savedVisionModel()).toBe("");
+    expect(savedVisionEnabled()).toBe(false);
+  });
+
+  it("remembers a chosen vision model and enabling background work", () => {
+    saveVisionModel("SmolVLM2-500M");
+    saveVisionEnabled(true);
+    expect(savedVisionModel()).toBe("SmolVLM2-500M");
+    expect(savedVisionEnabled()).toBe(true);
   });
 });
 

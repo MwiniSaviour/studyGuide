@@ -2203,6 +2203,14 @@ body:has(.signature-field-picker) .signature-suggestion { display: none; }
     padding: 0 10px;
   }
 }
+@media (max-width: 1500px) {
+  .topbar-center .segmented button span {
+    display: none;
+  }
+  .topbar-center .segmented button {
+    padding: 0 9px;
+  }
+}
 @media (max-width: 760px) {
   .doc-title span:first-child,
   .brand-name,

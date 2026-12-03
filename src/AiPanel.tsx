@@ -5,7 +5,9 @@ import { copyText } from "./clipboard";
 import type { PDFDocumentProxy } from "./pdf";
 import { getAiHistory, getRecent, saveAiHistory } from "./recent";
 import { ocrSession } from "./lib/ocr";
-import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, saveAiPreference, saveMode, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
+import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, saveAiPreference, saveMode, saveVisionEnabled, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
+import { getVisualNotes, onStoredDataCleared, saveVisualNotes } from "./recent";
+import { capNotes, pageOrder, renderPageImage, visibleNotes, type VisualNote } from "./visualNotes";
 import { Modal } from "./Dialogs";
 import { readSetting } from "./preferences";
 import { loadPdf } from "./pdf";
@@ -208,15 +210,21 @@ interface Props {
   course: StudyCourse | null;
   studyPersist: boolean;
   onRecognizeText: () => void;
+  currentPage: number;
 }
 
-export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText }: Props) {
+export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText, currentPage }: Props) {
   const ai = window.studyGuideDesktop?.ai;
   const [status, setStatus] = useState<AiStatus | null>(null);
   const mode = useSyncExternalStore(subscribeAiPreferences, savedMode);
   const [endpoints, setEndpoints] = useState<LocalEndpoint[]>(() => savedLocalEndpoints());
   const [localStatuses, setLocalStatuses] = useState<LocalRuntimeStatus[]>([]);
   const [localChoice, setLocalChoice] = useState<{ id: string; baseUrl: string; bytes: number } | null>(null);
+  const visionEnabled = useSyncExternalStore(subscribeAiPreferences, savedVisionEnabled);
+  const visionModel = useSyncExternalStore(subscribeAiPreferences, savedVisionModel);
+  const [notes, setNotes] = useState<VisualNote[]>([]);
+  const [notesGeneration, setNotesGeneration] = useState<number | null>(null);
+  const [visionPaused, setVisionPaused] = useState(false);
   const provider = useSyncExternalStore(subscribeAiPreferences, savedProvider);
   const geminiMode = useSyncExternalStore(subscribeAiPreferences, savedGeminiMode);
   const askProvider = mode === "offline" ? "local" : provider === "gemini" && geminiMode === "agy" ? "agy" : provider;
@@ -230,6 +238,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const availableLocal = localStatuses.filter(entry => entry.ok).flatMap(entry => entry.models.map(entryModel => ({ ...entryModel, baseUrl: entry.baseUrl })));
   const localModel = localChoice && availableLocal.some(entry => entry.id === localChoice.id && entry.baseUrl === localChoice.baseUrl)
     ? localChoice : availableLocal[0] ?? null;
+  const vlm = availableLocal.find(entry => entry.id === visionModel) ?? null;
+  const visionReady = mode === "offline" && !!ai && !!vlm && visionEnabled && !visionPaused;
   const model = mode === "offline" ? (localModel?.id ?? "") : cloudModel;
   const [messages, setMessages] = useState<Message[]>(() => conversations.get(docId)?.messages ?? []);
   const [input, setInput] = useState("");
@@ -278,6 +288,21 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const timer = window.setInterval(refresh, 30_000);
     return () => { current = false; window.clearInterval(timer); };
   }, [ai, mode, endpoints]);
+  useEffect(() => {
+    if (!persist) { setNotes([]); setNotesGeneration(0); return; }
+    let current = true;
+    void getVisualNotes(docId).then(value => {
+      if (current) { setNotes(value.notes); setNotesGeneration(value.generation); }
+    }).catch(() => { if (current) setNotesGeneration(0); });
+    return () => { current = false; };
+  }, [docId, persist]);
+  useEffect(() => {
+    if (notesGeneration === null || !persist) return;
+    void saveVisualNotes(docId, notes.map(({ page, text, createdAt }) => ({ page, text, createdAt })), notesGeneration);
+  }, [docId, notes, notesGeneration, persist]);
+  useEffect(() => onStoredDataCleared((category, generation) => {
+    if (category === "vision" && generation > (notesGeneration ?? 0)) { setNotes([]); setNotesGeneration(generation); }
+  }), [notesGeneration]);
   useEffect(() => {
     if (mode === "offline") return;
     let current = true;
@@ -367,6 +392,34 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     setMessages(list => list.slice(0, -1));
   };
 
+  const describePage = useCallback(async (page: number) => {
+    if (!ai || !vlm || busyRef.current) return;
+    const already = notes.some(note => note.page === page);
+    if (already) return;
+    try {
+      const image = await renderPageImage(pdf, page);
+      const result = await ai.visionDescribe({ baseUrl: vlm.baseUrl, model: vlm.id, image, bytes: vlm.bytes, question: "Describe this page" });
+      if (!result.ok) throw new Error(result.error || "Vision failed.");
+      const text = (result.text || "").trim().slice(0, 200);
+      setNotes(list => [...list.filter(note => note.page !== page), { page, text, createdAt: Date.now() }]);
+    } catch {
+      setNotes(list => [...list.filter(note => note.page !== page), { page, text: "", createdAt: Date.now(), failed: true }]);
+    }
+  }, [ai, vlm, pdf, notes]);
+
+  useEffect(() => {
+    if (!visionReady || !persist) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      for (const page of pageOrder(currentPage, pdf.numPages)) {
+        if (cancelled || busyRef.current || input.trim()) return;
+        if (notes.some(note => note.page === page)) continue;
+        await describePage(page);
+      }
+    }, 5000);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [visionReady, persist, currentPage, pdf, notes, input, busy, describePage]);
+
   const send = useCallback(async (question: string) => {
     if (!ai || !question.trim() || busyRef.current || !ready) return;
     const turn: Message = { role: "user", content: question.trim(), ...(context ? { context } : {}) };
@@ -411,6 +464,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         }
         document = { text: parts.join("\n\n"), truncated, recognized };
       }
+      if (mode === "offline" && notes.length) {
+        const chosen = capNotes(visibleNotes(document.text, question, notes));
+        if (chosen.length) {
+          const labels = chosen.map(note => `[Visual note p. ${note.page}]\n${note.text}`).join("\n\n");
+          document = { ...document, text: `${document.text}\n\n${labels}\n\n` };
+        }
+      }
       if (preparing.current !== id) return;
       preparing.current = null;
       await ai.ask({ id, provider: askProvider, model, baseUrl: mode === "offline" ? localModel?.baseUrl : undefined,
@@ -431,7 +491,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         return next;
       });
     }
-  }, [ai, pdf, context, messages, askProvider, model, mode, localModel, docName, docId, course, onClearContext, ready]);
+  }, [ai, pdf, context, messages, askProvider, model, mode, localModel, docName, docId, course, notes, onClearContext, ready]);
 
   const signIn = async () => {
     if (!ai) return;
@@ -583,6 +643,22 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       </div>
 
       <footer className="ai-foot">
+        {mode === "offline" && ai && vlm && (
+          <div className="vision-row">
+            <details className="vision-notes">
+              <summary>Vision{notes.length ? ` · ${notes.length}` : ""}</summary>
+              {notes.length === 0 ? <p className="fine">No visual notes yet.</p> : notes.slice(0, 8).map(note => (
+                <div key={note.page} className="vision-note">
+                  <button className="link small" onClick={() => onGoToPage(note.page)}>p. {note.page}</button>
+                  <span>{note.failed ? "Couldn't describe this page." : note.text || "No description."}</span>
+                  <button className="link small" aria-label={`Delete visual note for page ${note.page}`} onClick={() => setNotes(list => list.filter(item => item.page !== note.page))}>×</button>
+                </div>
+              ))}
+            </details>
+            <button className="link small" disabled={!!busy} onClick={() => void describePage(currentPage)}>Describe page</button>
+            {visionEnabled && <button className="link small" onClick={() => setVisionPaused(value => !value)}>{visionPaused ? "Resume" : "Pause"}</button>}
+          </div>
+        )}
         {ready && (
           <div className="study-quick-actions" aria-label="Study shortcuts">
             <button onClick={() => {

@@ -1983,6 +1983,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             course={studyCourse}
             studyPersist={persistRef.current}
             onRecognizeText={() => pageOcrRef.current?.retry()}
+            currentPage={page}
           />
         )}
       </div>

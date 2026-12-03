@@ -431,12 +431,13 @@ try {
 
   const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   await page.window.setViewportSize({ width: 420, height: viewport.height });
-  assert.ok(await page.locator(".topbar button").evaluateAll(buttons => buttons.every(button => {
+  const covered = await page.locator(".topbar button").evaluateAll(buttons => buttons.filter(button => {
     const rect = button.getBoundingClientRect();
-    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-  })), "a toolbar button is covered at the minimum width");
+    return !button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }).filter(button => button.getBoundingClientRect().width > 0).map(button => button.getAttribute("aria-label") || button.textContent?.trim() || "unnamed"));
+  assert.deepEqual(covered, [], `toolbar buttons covered at the minimum width: ${covered.join(", ")}`);
   await page.getByRole("button", { name: "Highlight", exact: true }).click();
-  await page.window.setViewportSize(viewport);
+  await page.window.setViewportSize({ width: 1280, height: 900 });
   const textLayer = page.locator('.page[data-page-number="1"] .textLayer.highlighting');
   await textLayer.waitFor();
   await page.getByRole("radio", { name: "Green" }).click();
@@ -470,6 +471,7 @@ try {
   await page.getByRole("button", { name: "Select", pressed: true }).waitFor();
   await textLayer.waitFor({ state: "detached" });
   console.log("ok  Highlight mode marks consecutive selections on release in the chosen color");
+  await page.window.setViewportSize(viewport);
 
   await page.getByTitle("Draw (D)").click();
   const drawingTool = page.getByLabel("Drawing tool");
@@ -820,11 +822,9 @@ try {
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /New tab/ }).click();
   await docs.getByRole("tab", { name: "Library", selected: true }).waitFor();
-  const [scanChooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    page.getByRole("button", { name: /Open a PDF/ }).click(),
-  ]);
-  await scanChooser.setFiles(path.join(root, "scripts", "fixtures", "scanned-sample.pdf"));
+  const scanChoosing = page.waitForEvent("filechooser");
+  await page.keyboard.press("ControlOrMeta+o");
+  await (await scanChoosing).setFiles(path.join(root, "scripts", "fixtures", "scanned-sample.pdf"));
   await page.getByRole("button", { name: "Try again" }).waitFor({ timeout: 60_000 });
   assert.equal(await page.evaluate(() => top.sessionStorage.getItem("studyguide-failed-worker-terminated")), "yes");
   // Search before the scan is read and leave the search open while recognition resumes.
@@ -955,9 +955,9 @@ try {
   writeFileSync(neighbor, Buffer.from(sample));
   const openWordDocument = async (expectedName) => {
     await page.getByTitle("Back to library").click();
-    const chooser = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: /Open a PDF/ }).click();
-    await (await chooser).setFiles(docx);
+    const wordChoosing = page.waitForEvent("filechooser");
+    await page.keyboard.press("ControlOrMeta+o");
+    await (await wordChoosing).setFiles(docx);
     // Stops at a conversion error too, and shows what each converter said.
     const settled = await page.window.waitForFunction((name) => {
       const reader = document.querySelector("iframe.document-reader.active")?.contentDocument;

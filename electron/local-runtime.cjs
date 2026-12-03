@@ -10,6 +10,7 @@ const LAYERS = 32;
 const KV_HEADS = 8;
 const HEAD_DIM = 128;
 const STOPWORDS = new Set(["the", "a", "an", "and", "or", "of", "for", "on", "in", "to", "is", "are", "what", "does", "do", "how", "why", "with", "about", "this", "that", "it", "as", "by"]);
+const VISION_INSTRUCTIONS = "Describe this page's charts, figures, tables and layout in at most 200 characters. Say 'Mostly text' when there is little to describe. Never invent content.";
 
 function isLoopback(baseUrl) {
   if (typeof baseUrl !== "string" || baseUrl.length > 512) return false;
@@ -143,6 +144,23 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }
       });
       if (!response.ok) throw new Error(`The local runtime returned ${response.status}. Check that the model is loaded.`);
       await readAnswer("Local model", response, emit);
+    },
+    async describe({ baseUrl, model, bytes = 0, image, question = "Describe this page" }, emit, signal) {
+      if (!isLoopback(baseUrl)) throw new Error("Vision can only use a loopback address.");
+      if (typeof model !== "string" || !model.trim()) throw new Error("Choose a vision model first.");
+      if (typeof image !== "string" || !image.startsWith("data:image/")) throw new Error("A page image is required.");
+      const budget = localBudget({ model, bytes, contextTokens: 2048, availableBytes: memory });
+      if (!budget.ok) throw new Error(`Not enough memory for ${model}. Choose a smaller vision model.`);
+      const body = JSON.stringify({ model, stream: true, messages: [
+        { role: "system", content: VISION_INSTRUCTIONS },
+        { role: "user", content: [{ type: "text", text: question }, { type: "image_url", image_url: { url: image } }] },
+      ] });
+      const response = await fetchImpl(baseUrl.replace(/\/+$/, "") + "/v1/chat/completions", {
+        method: "POST", body, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      });
+      if (!response.ok) throw new Error(`The vision model returned ${response.status}. Check that it supports images.`);
+      await readAnswer("Vision model", response, emit);
     },
   };
 }

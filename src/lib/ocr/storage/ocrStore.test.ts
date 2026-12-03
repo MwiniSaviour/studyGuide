@@ -256,8 +256,8 @@ describe("language-aware recognized text", () => {
     const { openStudyGuideDatabase, getNotes, getAiHistory, saveAiHistory, saveNotes, clearStoredData } = await import("../../../recent");
     const { saveOcrPage, getOcrPages } = await import("./ocrStore");
     const db = await openStudyGuideDatabase();
-    expect(db.version).toBe(9);
-    expect([...db.objectStoreNames]).toEqual(expect.arrayContaining(["ocr", "study", "sounds", "clearGenerations", "versions", "versionPdfs"]));
+    expect(db.version).toBe(11);
+    expect([...db.objectStoreNames]).toEqual(expect.arrayContaining(["ocr", "study", "sounds", "courseFiles", "clearGenerations", "versions", "versionPdfs"]));
     const before = await getNotes("doc");
     expect(before.value?.note).toBe("keep");
     expect(before.generation).toBe(schema === "main" ? 3 : 0);

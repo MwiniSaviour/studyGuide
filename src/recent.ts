@@ -16,8 +16,10 @@ const STORE = "recent";
 const LEGACY = "recentByName";
 const NOTES = "notes";
 const AI = "ai";
+const VISION = "vision";
 const STUDY = "study";
 const SOUNDS = "sounds";
+export const COURSE_FILES = "courseFiles";
 export const OCR = "ocr";
 const MAX_RECENT = 8;
 /** Bigger files aren't kept in Recent: each entry stores the whole PDF, so a few 300 MB downloads would be gigabytes of copies on disk. */
@@ -27,7 +29,7 @@ let connection: Promise<IDBDatabase> | null = null;
 export function openStudyGuideDatabase(): Promise<IDBDatabase> {
   if (connection) return connection;
   connection = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 9);
+    const req = indexedDB.open(DB_NAME, 11);
     req.onupgradeneeded = event => {
       const database = req.result;
       // Older cards can pair one file's preview and position with another file's bytes.
@@ -37,12 +39,14 @@ export function openStudyGuideDatabase(): Promise<IDBDatabase> {
       }
       if (!database.objectStoreNames.contains(NOTES)) database.createObjectStore(NOTES, { keyPath: "id" });
       if (!database.objectStoreNames.contains(AI)) database.createObjectStore(AI, { keyPath: "id" });
+      if (!database.objectStoreNames.contains(VISION)) database.createObjectStore(VISION, { keyPath: "id" });
       if (!database.objectStoreNames.contains(OCR)) database.createObjectStore(OCR, { keyPath: "id" });
       if (!database.objectStoreNames.contains("versions")) database.createObjectStore("versions", { keyPath: "id" }).createIndex("byFamily", ["family", "number"], { unique: true });
       if (!database.objectStoreNames.contains("versionPdfs")) database.createObjectStore("versionPdfs");
       if (!database.objectStoreNames.contains("clearGenerations")) database.createObjectStore("clearGenerations");
       if (!database.objectStoreNames.contains(STUDY)) database.createObjectStore(STUDY, { keyPath: "id" });
       if (!database.objectStoreNames.contains(SOUNDS)) database.createObjectStore(SOUNDS, { keyPath: "id" });
+      if (!database.objectStoreNames.contains(COURSE_FILES)) database.createObjectStore(COURSE_FILES, { keyPath: "id" });
     };
     req.onsuccess = () => {
       const database = req.result;
@@ -231,7 +235,7 @@ export interface DocNotes {
   updatedAt: number;
 }
 
-export type StoredCategory = typeof NOTES | typeof AI | typeof STUDY;
+export type StoredCategory = typeof NOTES | typeof AI | typeof VISION | typeof STUDY;
 const CLEAR_CHANNEL = "studyguide:stored-data-cleared";
 
 export function onStoredDataCleared(listener: (category: StoredCategory, generation: number) => void) {
@@ -241,8 +245,8 @@ export function onStoredDataCleared(listener: (category: StoredCategory, generat
 }
 
 export async function countStoredData() {
-  const [notes, ai, study] = await Promise.all([NOTES, AI, STUDY].map(store => tx("readonly", s => s.count(), store)));
-  return { notes, ai, study };
+  const [notes, ai, vision, study] = await Promise.all([NOTES, AI, VISION, STUDY].map(store => tx("readonly", s => s.count(), store)));
+  return { notes, ai, vision, study };
 }
 
 // Read the generation in the same transaction as the record. A suspended tab or an old autosave
@@ -270,6 +274,7 @@ export async function clearStoredData(category: StoredCategory) {
   channel.postMessage({ category, generation: generation + 1 });
   channel.close();
   if (category === STUDY) {
+    await tx("readwrite", store => store.clear(), COURSE_FILES);
     const studyChannel = new BroadcastChannel("studyguide:study-changed");
     studyChannel.postMessage({ cleared: true });
     studyChannel.close();
@@ -345,4 +350,17 @@ export async function getAiHistory(id: string) {
 
 export function saveAiHistory(id: string, messages: StoredAiMessage[], generation: number) {
   return saveStored(AI, id, messages.length ? { id, messages, updatedAt: Date.now() } : undefined, generation);
+}
+
+// ── Per-page visual notes ──────────────────────────────────────────────
+
+export interface StoredVisualNotes { notes: { page: number; text: string; createdAt: number }[] }
+
+export async function getVisualNotes(id: string) {
+  const { value, generation } = await readStored<StoredVisualNotes>(VISION, id);
+  return { notes: Array.isArray(value?.notes) ? value.notes : [], generation };
+}
+
+export function saveVisualNotes(id: string, notes: StoredVisualNotes["notes"], generation: number) {
+  return saveStored(VISION, id, notes.length ? { id, notes, updatedAt: Date.now() } : undefined, generation);
 }

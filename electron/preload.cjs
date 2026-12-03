@@ -34,6 +34,10 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
   setCanPrint: (enabled) => ipcRenderer.send("studyguide:can-print", !!enabled),
   /** Returns the converted PDF to the tab that opened the Word document. */
   openDocument: (file) => ipcRenderer.invoke("studyguide:open-document", webUtils.getPathForFile(file)),
+  async pickCourseFolder() {
+    const picked = await ipcRenderer.invoke("studyguide:pick-course-folder");
+    return picked && { name: picked.name, files: picked.files.map(file => ({ ...file, data: new Uint8Array(file.data) })) };
+  },
   ready: () => ipcRenderer.invoke("studyguide:ready"),
   platform: process.platform,
   openDownload: () => ipcRenderer.invoke("studyguide:open-download"),
@@ -78,6 +82,7 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     customEndpoint: (action, input) => ipcRenderer.invoke("studyguide:ai-custom-endpoint", action, input),
     customModels: () => ipcRenderer.invoke("studyguide:ai-custom-models"),
     localStatus: (endpoints) => ipcRenderer.invoke("studyguide:ai-local-status", endpoints),
+    visionDescribe: (request) => ipcRenderer.invoke("studyguide:vision-describe", request),
     ask: (request) => ipcRenderer.invoke("studyguide:ai-ask", request),
     cancel: (id) => ipcRenderer.invoke("studyguide:ai-cancel", id),
     /** Called with { id, type: "delta" | "done" | "error", text?, message?, code?, link? } for every answer. */

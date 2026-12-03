@@ -57,6 +57,22 @@ export function saveMode(mode: AiMode) {
   saveAiPreference("studyguide:ai-mode", mode);
 }
 
+export function savedVisionModel(): string {
+  return readSetting("studyguide:ai-vision-model") ?? "";
+}
+
+export function saveVisionModel(model: string) {
+  saveAiPreference("studyguide:ai-vision-model", model);
+}
+
+export function savedVisionEnabled(): boolean {
+  return readSetting("studyguide:ai-vision-enabled") === "true";
+}
+
+export function saveVisionEnabled(enabled: boolean) {
+  saveAiPreference("studyguide:ai-vision-enabled", enabled ? "true" : "false");
+}
+
 export function savedLocalEndpoints(): LocalEndpoint[] {
   const raw = readSetting("studyguide:ai-local-endpoints");
   if (!raw) return DEFAULT_ENDPOINTS.map(endpoint => ({ ...endpoint }));

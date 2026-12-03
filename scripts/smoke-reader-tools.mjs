@@ -1180,8 +1180,10 @@ async function checkOrganizePages(app, page, folder, shots) {
   // The single-page AES-256 fixture was made with PDFium EPDF_SetEncryption. Rotation must preserve its password.
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Protected.pdf", data: Buffer.from(data) }), Array.from(protectedPdf));
-  await page.locator('input[type=password]').fill("studyguide-test-reader");
-  await page.locator('input[type=password]').press("Enter");
+  const passwordDialog = page.getByRole("dialog", { name: "Password required" });
+  await passwordDialog.getByPlaceholder("Password").fill("studyguide-test-reader");
+  await passwordDialog.getByPlaceholder("Password").press("Enter");
+  await passwordDialog.waitFor({ state: "detached", timeout: 60_000 });
   await page.window.waitForFunction(() => document.title.startsWith("Protected.pdf"));
   if (await toggle.getAttribute("aria-pressed") !== "true") await toggle.click();
   await page.getByRole("tab", { name: "Pages", exact: true }).click();
