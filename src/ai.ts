@@ -1,0 +1,83 @@
+// Shared by the Ask AI panel and Settings: the providers' pages, and the ChatGPT sign-in flow.
+import { readSetting, writeSetting } from "./preferences";
+
+export const PROVIDERS = { chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", openrouter: "OpenRouter", custom: "Custom endpoint" } as const;
+export type AiProvider = keyof typeof PROVIDERS;
+export type GeminiMode = "agy" | "api";
+export type AiMode = "offline" | "online";
+export interface LocalEndpoint { kind: "ollama" | "llama-server"; baseUrl: string }
+
+const DEFAULT_ENDPOINTS: LocalEndpoint[] = [
+  { kind: "ollama", baseUrl: "http://127.0.0.1:11434" },
+  { kind: "llama-server", baseUrl: "http://127.0.0.1:8080" },
+];
+
+function validLocalEndpoint(value: unknown): value is LocalEndpoint {
+  if (!value || typeof value !== "object") return false;
+  const { kind, baseUrl } = value as Partial<LocalEndpoint>;
+  if (kind !== "ollama" && kind !== "llama-server") return false;
+  if (typeof baseUrl !== "string" || baseUrl.length > 512) return false;
+  try {
+    const url = new URL(baseUrl);
+    return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password
+      && !url.search && !url.hash && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  } catch { return false; }
+}
+
+export function savedProvider(): AiProvider {
+  const saved = readSetting("studyguide:ai-provider");
+  return saved && Object.hasOwn(PROVIDERS, saved) ? saved as AiProvider : "chatgpt";
+}
+
+export function savedGeminiMode(): GeminiMode {
+  return readSetting("studyguide:ai-gemini-mode") === "api" ? "api" : "agy";
+}
+
+// Storage events reach the other document tabs. The local event updates the panel beside Settings.
+export const AI_PREFERENCES = "studyguide:ai-preferences";
+export function subscribeAiPreferences(listener: () => void) {
+  const sync = (event: StorageEvent) => { if (!event.key || event.key.startsWith("studyguide:ai-")) listener(); };
+  window.addEventListener("storage", sync);
+  window.addEventListener(AI_PREFERENCES, listener);
+  return () => {
+    window.removeEventListener("storage", sync);
+    window.removeEventListener(AI_PREFERENCES, listener);
+  };
+}
+export function saveAiPreference(name: string, value: string) {
+  writeSetting(name, value);
+  window.dispatchEvent(new Event(AI_PREFERENCES));
+}
+
+export function savedMode(): AiMode {
+  return readSetting("studyguide:ai-mode") === "online" ? "online" : "offline";
+}
+
+export function saveMode(mode: AiMode) {
+  saveAiPreference("studyguide:ai-mode", mode);
+}
+
+export function savedLocalEndpoints(): LocalEndpoint[] {
+  const raw = readSetting("studyguide:ai-local-endpoints");
+  if (!raw) return DEFAULT_ENDPOINTS.map(endpoint => ({ ...endpoint }));
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_ENDPOINTS.map(endpoint => ({ ...endpoint }));
+    return parsed.filter(validLocalEndpoint).map(endpoint => ({ kind: endpoint.kind, baseUrl: new URL(endpoint.baseUrl).origin }));
+  } catch { return DEFAULT_ENDPOINTS.map(endpoint => ({ ...endpoint })); }
+}
+
+export function saveLocalEndpoints(endpoints: LocalEndpoint[]) {
+  saveAiPreference("studyguide:ai-local-endpoints", JSON.stringify(endpoints.filter(validLocalEndpoint)));
+}
+
+export const USAGE_URL = "https://chatgpt.com/settings/usage";
+export const CLAUDE_CODE_URL = "https://claude.com/claude-code";
+export const AGY_URL = "https://antigravity.google/docs/getting-started";
+export const GEMINI_KEYS_URL = "https://aistudio.google.com/apikey";
+
+/** Runs the ChatGPT sign-in (it opens the browser); resolves once it's over with the refreshed status. */
+export async function signInChatGPT(ai: StudyGuideAi): Promise<{ status: AiStatus; error: string | null }> {
+  const result = await ai.signInChatGPT();
+  return { status: await ai.status(), error: result.ok ? null : result.error ?? "ChatGPT sign-in failed." };
+}

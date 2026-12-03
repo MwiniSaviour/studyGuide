@@ -1,0 +1,439 @@
+import { getStudyRecord, updateStudyRecord } from "./recent";
+
+export interface StudyDocument {
+  id: string;
+  name: string;
+}
+
+export interface StudyLink {
+  id: string;
+  name: string;
+  url: string;
+}
+
+export interface StudyCourse {
+  id: string;
+  name: string;
+  documents: StudyDocument[];
+  links: StudyLink[];
+}
+
+/** Only web addresses can be opened inside the reader; other schemes are refused. */
+export function normalizeCourseUrl(value: string): string | null {
+  try {
+    const text = value.trim();
+    if (!text || text.length > 2000) return null;
+    const url = new URL(text);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export interface StudyWorkspace {
+  id: "workspace";
+  courses: StudyCourse[];
+}
+
+export interface StudyQuestion {
+  id: string;
+  prompt: string;
+  choices: string[];
+  answer: number;
+  explanation: string;
+  page: number;
+}
+
+export interface StudyFlashcard {
+  id: string;
+  front: string;
+  back: string;
+  page: number;
+  intervalDays: number;
+  dueAt: number;
+  reviews?: number;
+  lastReviewedAt?: number;
+}
+
+export interface QuizAttempt {
+  correct: number;
+  total: number;
+  completedAt: number;
+}
+
+export interface DocumentStudy {
+  id: string;
+  quiz: StudyQuestion[];
+  flashcards: StudyFlashcard[];
+  summary: string[];
+  lastAttempt: QuizAttempt | null;
+}
+
+export interface CourseProgress {
+  percent: number;
+  documents: number;
+  quizzes: number;
+  completedQuizzes: number;
+  cards: number;
+  reviewedCards: number;
+  dueCards: number;
+}
+
+export interface StudyActivity {
+  id: string;
+  kind: "reading" | "quiz" | "flashcard";
+  docId: string;
+  at: number;
+  durationMs: number;
+  pages?: number;
+  correct?: number;
+  total?: number;
+  remembered?: boolean;
+}
+
+export interface StudyInsights {
+  minutesThisWeek: number;
+  minutesLastWeek: number;
+  daysThisWeek: number;
+  currentStreak: number;
+  readingPace: number | null;
+  readingPaceLastWeek: number | null;
+  quizAccuracy: number | null;
+  quizAttempts: number;
+  reviewsThisWeek: number;
+  dailyMinutes: { label: string; minutes: number }[];
+}
+
+interface StudyActivityLog {
+  id: "analytics";
+  events: StudyActivity[];
+}
+
+export async function getStudyActivities(): Promise<StudyActivity[]> {
+  const saved = await getStudyRecord<StudyActivityLog>("analytics");
+  return Array.isArray(saved?.events) ? saved.events.filter(isStudyActivity) : [];
+}
+
+export async function recordStudyActivity(activity: Omit<StudyActivity, "id">) {
+  const event: StudyActivity = { ...activity, id: crypto.randomUUID() };
+  await updateStudyRecord<StudyActivityLog>("analytics", current => ({
+    id: "analytics",
+    events: [...(Array.isArray(current?.events) ? current.events.filter(isStudyActivity) : []), event].slice(-2000),
+  }));
+  const channel = new BroadcastChannel("studyguide:study-changed");
+  channel.postMessage({ analytics: true });
+  channel.close();
+}
+
+export function studyInsights(activities: StudyActivity[], documentIds: Set<string>, now = Date.now()): StudyInsights {
+  const relevant = activities.filter(activity => documentIds.has(activity.docId) && isStudyActivity(activity));
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const weekStart = new Date(today);
+  weekStart.setDate(weekStart.getDate() - 6);
+  const previousStart = new Date(weekStart);
+  previousStart.setDate(previousStart.getDate() - 7);
+  const keyFor = (value: number) => {
+    const date = new Date(value);
+    return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+  };
+  const inThisWeek = relevant.filter(activity => activity.at >= weekStart.getTime() && activity.at <= now);
+  const inLastWeek = relevant.filter(activity =>
+    activity.at >= previousStart.getTime() && activity.at < weekStart.getTime());
+  const dailyMinutes: StudyInsights["dailyMinutes"] = [];
+  const days = new Set(inThisWeek.map(activity => keyFor(activity.at)));
+  const allActivityDays = new Set(relevant.filter(activity => activity.at <= now).map(activity => keyFor(activity.at)));
+
+  for (let offset = 6; offset >= 0; offset--) {
+    const day = new Date(today);
+    day.setDate(day.getDate() - offset);
+    const dayKey = keyFor(day.getTime());
+    const minutes = relevant.filter(activity => activity.at <= now && keyFor(activity.at) === dayKey)
+      .reduce((sum, activity) => sum + activity.durationMs, 0) / 60_000;
+    dailyMinutes.push({
+      label: day.toLocaleDateString(undefined, { weekday: "short" }),
+      minutes: Math.round(minutes * 10) / 10,
+    });
+  }
+
+  const readingPaceFor = (events: StudyActivity[]) => {
+    const reading = events.filter(activity => activity.kind === "reading");
+    const duration = reading.reduce((sum, activity) => sum + activity.durationMs, 0);
+    const pages = reading.reduce((sum, activity) => sum + (activity.pages ?? 0), 0);
+    return duration >= 5 * 60_000 && pages >= 3 ? pages / (duration / 3_600_000) : null;
+  };
+  const quizEvents = relevant.filter(activity => activity.kind === "quiz" &&
+    activity.at >= now - 30 * 86_400_000 && activity.total && activity.total > 0);
+  const quizTotal = quizEvents.reduce((sum, activity) => sum + (activity.total ?? 0), 0);
+  const quizCorrect = quizEvents.reduce((sum, activity) => sum + (activity.correct ?? 0), 0);
+  let currentStreak = 0;
+  let streakDay = new Date(today);
+  if (!allActivityDays.has(keyFor(streakDay.getTime()))) {
+    streakDay.setDate(streakDay.getDate() - 1);
+    if (!allActivityDays.has(keyFor(streakDay.getTime()))) streakDay = new Date(0);
+  }
+  while (streakDay.getTime() > 0 && allActivityDays.has(keyFor(streakDay.getTime()))) {
+    currentStreak++;
+    streakDay.setDate(streakDay.getDate() - 1);
+  }
+
+  return {
+    minutesThisWeek: Math.round(inThisWeek.reduce((sum, activity) => sum + activity.durationMs, 0) / 60_000 * 10) / 10,
+    minutesLastWeek: Math.round(inLastWeek.reduce((sum, activity) => sum + activity.durationMs, 0) / 60_000 * 10) / 10,
+    daysThisWeek: days.size,
+    currentStreak,
+    readingPace: readingPaceFor(inThisWeek),
+    readingPaceLastWeek: readingPaceFor(inLastWeek),
+    quizAccuracy: quizTotal ? Math.round(quizCorrect / quizTotal * 100) : null,
+    quizAttempts: quizEvents.length,
+    reviewsThisWeek: inThisWeek.filter(activity => activity.kind === "flashcard").length,
+    dailyMinutes,
+  };
+}
+
+export function documentReadingPace(activities: StudyActivity[], docId: string): number | null {
+  const reading = activities.filter(activity => activity.docId === docId && activity.kind === "reading" &&
+    isStudyActivity(activity));
+  const durationMs = reading.reduce((sum, activity) => sum + activity.durationMs, 0);
+  const pages = reading.reduce((sum, activity) => sum + (activity.pages ?? 0), 0);
+  return durationMs >= 5 * 60_000 && pages >= 3 ? durationMs / 60_000 / pages : null;
+}
+
+export function courseProgress(course: StudyCourse, recent: Map<string, { lastPage: number; pages: number }>,
+  studies: Map<string, DocumentStudy>, now = Date.now()): CourseProgress {
+  let readingTotal = 0;
+  let quizzes = 0;
+  let completedQuizzes = 0;
+  let quizScore = 0;
+  let cards = 0;
+  let reviewedCards = 0;
+  let dueCards = 0;
+
+  for (const document of course.documents) {
+    const recentFile = recent.get(document.id);
+    if (recentFile && recentFile.pages > 0) {
+      readingTotal += Math.min(1, Math.max(0, recentFile.lastPage / recentFile.pages));
+    }
+    const saved = studies.get(document.id);
+    if (!saved) continue;
+    if (saved.quiz.length) {
+      quizzes++;
+      if (saved.lastAttempt && saved.lastAttempt.total > 0) {
+        completedQuizzes++;
+        quizScore += Math.min(1, Math.max(0, saved.lastAttempt.correct / saved.lastAttempt.total));
+      }
+    }
+    for (const card of saved.flashcards) {
+      cards++;
+      const reviewed = (card.reviews ?? (card.intervalDays > 0 ? 1 : 0)) > 0;
+      if (reviewed) {
+        reviewedCards++;
+        if (card.dueAt <= now) dueCards++;
+      }
+    }
+  }
+
+  const signals: number[] = [];
+  if (course.documents.length) signals.push(readingTotal / course.documents.length);
+  if (quizzes) signals.push(quizScore / quizzes);
+  if (cards) signals.push(reviewedCards / cards);
+  return {
+    percent: signals.length ? Math.round(signals.reduce((sum, value) => sum + value, 0) / signals.length * 100) : 0,
+    documents: course.documents.length,
+    quizzes,
+    completedQuizzes,
+    cards,
+    reviewedCards,
+    dueCards,
+  };
+}
+
+const EMPTY_WORKSPACE: StudyWorkspace = { id: "workspace", courses: [] };
+export const emptyDocumentStudy = (docId: string): DocumentStudy => ({
+  id: `document:${docId}`,
+  quiz: [],
+  flashcards: [],
+  summary: [],
+  lastAttempt: null,
+});
+
+export async function getStudyWorkspace() {
+  const saved = await getStudyRecord<StudyWorkspace>("workspace");
+  if (!saved || !Array.isArray(saved.courses)) return EMPTY_WORKSPACE;
+  return {
+    id: "workspace" as const,
+    courses: saved.courses.filter(course => course && typeof course.id === "string" &&
+      typeof course.name === "string" && Array.isArray(course.documents))
+      .map(course => ({
+        id: course.id,
+        name: course.name,
+        documents: course.documents.filter(doc => doc && typeof doc.id === "string" && typeof doc.name === "string"),
+        links: Array.isArray(course.links) ? course.links.filter((link): link is StudyLink =>
+          !!link && typeof link.id === "string" && typeof link.name === "string" &&
+          typeof link.url === "string" && normalizeCourseUrl(link.url) !== null) : [],
+      })),
+  };
+}
+
+export function updateStudyWorkspace(update: (workspace: StudyWorkspace) => StudyWorkspace) {
+  return updateStudyRecord<StudyWorkspace>("workspace", current => update(
+    current && Array.isArray(current.courses) ? current : EMPTY_WORKSPACE,
+  ));
+}
+
+export async function getDocumentStudy(docId: string) {
+  const saved = await getStudyRecord<DocumentStudy>(`document:${docId}`);
+  if (!saved) return emptyDocumentStudy(docId);
+  return {
+    id: `document:${docId}`,
+    quiz: Array.isArray(saved.quiz) ? saved.quiz.filter(isStudyQuestion) : [],
+    flashcards: Array.isArray(saved.flashcards) ? saved.flashcards.filter(isFlashcard) : [],
+    summary: Array.isArray(saved.summary) ? saved.summary.filter((line): line is string => typeof line === "string") : [],
+    lastAttempt: saved.lastAttempt && Number.isFinite(saved.lastAttempt.correct) && Number.isFinite(saved.lastAttempt.total)
+      ? saved.lastAttempt : null,
+  };
+}
+
+export function updateDocumentStudy(docId: string, update: (study: DocumentStudy) => DocumentStudy) {
+  const id = `document:${docId}`;
+  return updateStudyRecord<DocumentStudy>(id, current => update(current ? {
+    ...emptyDocumentStudy(docId),
+    ...current,
+    quiz: Array.isArray(current.quiz) ? current.quiz.filter(isStudyQuestion) : [],
+    flashcards: Array.isArray(current.flashcards) ? current.flashcards.filter(isFlashcard) : [],
+    summary: Array.isArray(current.summary) ? current.summary.filter((line): line is string => typeof line === "string") : [],
+  } : emptyDocumentStudy(docId)));
+}
+
+function isStudyQuestion(value: unknown): value is StudyQuestion {
+  if (!value || typeof value !== "object") return false;
+  const question = value as StudyQuestion;
+  return typeof question.id === "string" && typeof question.prompt === "string" &&
+    Array.isArray(question.choices) && question.choices.every(choice => typeof choice === "string") &&
+    Number.isInteger(question.answer) && question.answer >= 0 && question.answer < question.choices.length &&
+    typeof question.explanation === "string" && Number.isFinite(question.page);
+}
+
+function isFlashcard(value: unknown): value is StudyFlashcard {
+  if (!value || typeof value !== "object") return false;
+  const card = value as StudyFlashcard;
+  return typeof card.id === "string" && typeof card.front === "string" && typeof card.back === "string" &&
+    Number.isFinite(card.page) && Number.isFinite(card.intervalDays) && Number.isFinite(card.dueAt);
+}
+
+function isStudyActivity(value: unknown): value is StudyActivity {
+  if (!value || typeof value !== "object") return false;
+  const activity = value as StudyActivity;
+  return typeof activity.id === "string" &&
+    (activity.kind === "reading" || activity.kind === "quiz" || activity.kind === "flashcard") &&
+    typeof activity.docId === "string" && Number.isFinite(activity.at) &&
+    Number.isFinite(activity.durationMs) && activity.durationMs >= 0 &&
+    (activity.pages === undefined || Number.isFinite(activity.pages) && activity.pages >= 0) &&
+    (activity.correct === undefined || Number.isFinite(activity.correct)) &&
+    (activity.total === undefined || Number.isFinite(activity.total)) &&
+    (activity.remembered === undefined || typeof activity.remembered === "boolean");
+}
+
+interface SourceSentence {
+  text: string;
+  page: number;
+}
+
+const stopWords = new Set([
+  "about", "after", "again", "also", "among", "because", "before", "being", "between", "could", "does",
+  "during", "each", "from", "have", "into", "more", "most", "other", "over", "same", "should", "some",
+  "such", "than", "that", "their", "there", "these", "they", "this", "those", "through", "under", "using",
+  "very", "which", "while", "where", "when", "with", "would", "your",
+]);
+
+function sourceSentences(text: string): SourceSentence[] {
+  const pages = [...text.matchAll(/\[Page\s+(\d+)\]\s*([\s\S]*?)(?=\n\[Page\s+\d+\]|\s*$)/g)];
+  const blocks = pages.length ? pages.map(match => ({ page: Number(match[1]), text: match[2] })) : [{ page: 1, text }];
+  return blocks.flatMap(block => block.text
+    .replace(/\s+/g, " ")
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
+    .map(sentence => sentence.trim())
+    .filter(sentence => sentence.length >= 35 && sentence.split(/\s+/).length >= 6)
+    .map(sentence => ({ text: sentence, page: block.page })));
+}
+
+function termsIn(text: string) {
+  return [...new Set(text.match(/\b[a-zA-Z][a-zA-Z'-]{4,}\b/g) ?? [])]
+    .filter(term => !stopWords.has(term.toLowerCase()));
+}
+
+function escapeRegex(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function buildQuiz(text: string, limit = 8): StudyQuestion[] {
+  const sentences = sourceSentences(text);
+  const allTerms = [...new Set(sentences.flatMap(sentence => termsIn(sentence.text)))];
+  if (allTerms.length < 2) return [];
+  const questions: StudyQuestion[] = [];
+  const used = new Set<string>();
+
+  for (const [index, sentence] of sentences.entries()) {
+    const answerTerm = termsIn(sentence.text).find(term => allTerms.includes(term) && !used.has(term.toLowerCase()));
+    if (!answerTerm) continue;
+    const distractors = allTerms.filter(term => term.toLowerCase() !== answerTerm.toLowerCase())
+      .sort((a, b) => Math.abs(a.length - answerTerm.length) - Math.abs(b.length - answerTerm.length))
+      .slice(0, 3);
+    const choices = [answerTerm, ...distractors];
+    if (choices.length < 2) continue;
+    const prompt = sentence.text.replace(new RegExp(`\\b${escapeRegex(answerTerm)}\\b`, "i"), "_____");
+    questions.push({
+      id: `q-${sentence.page}-${index}-${answerTerm.toLowerCase()}`,
+      prompt: `Choose the term that completes this statement:\n${prompt}`,
+      choices,
+      answer: 0,
+      explanation: sentence.text,
+      page: sentence.page,
+    });
+    used.add(answerTerm.toLowerCase());
+    if (questions.length >= limit) break;
+  }
+  return questions;
+}
+
+export function buildFlashcards(text: string, limit = 24): StudyFlashcard[] {
+  const cards: StudyFlashcard[] = [];
+  const used = new Set<string>();
+  for (const sentence of sourceSentences(text)) {
+    const term = termsIn(sentence.text).find(value => !used.has(value.toLowerCase()));
+    if (!term) continue;
+    used.add(term.toLowerCase());
+    cards.push({
+      id: `f-${sentence.page}-${cards.length}-${term.toLowerCase()}`,
+      front: `What does “${term}” mean in this passage?`,
+      back: sentence.text,
+      page: sentence.page,
+      intervalDays: 0,
+      dueAt: 0,
+      reviews: 0,
+    });
+    if (cards.length >= limit) break;
+  }
+  return cards;
+}
+
+export function buildSummary(text: string, limit = 5) {
+  const sentences = sourceSentences(text);
+  const frequencies = new Map<string, number>();
+  for (const sentence of sentences) {
+    for (const term of termsIn(sentence.text)) {
+      const key = term.toLowerCase();
+      frequencies.set(key, (frequencies.get(key) ?? 0) + 1);
+    }
+  }
+  return sentences.map((sentence, index) => {
+    const terms = termsIn(sentence.text);
+    const score = terms.reduce((sum, term) => sum + 1 / (frequencies.get(term.toLowerCase()) ?? 1), 0);
+    return { ...sentence, index, score: score / Math.sqrt(terms.length || 1) };
+  })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .sort((a, b) => a.index - b.index)
+    .map(sentence => sentence.text);
+}

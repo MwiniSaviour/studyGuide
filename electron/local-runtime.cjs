@@ -1,0 +1,150 @@
+const os = require("node:os");
+const { chatRequest } = require("./ai-prompt.cjs");
+const { readAnswer } = require("./chat-completions.cjs");
+
+const KINDS = new Set(["ollama", "llama-server"]);
+const Q4_K_M_BPW = 4.89;
+const OVERHEAD = 500_000_000;
+const KV_BYTES = 1;
+const LAYERS = 32;
+const KV_HEADS = 8;
+const HEAD_DIM = 128;
+const STOPWORDS = new Set(["the", "a", "an", "and", "or", "of", "for", "on", "in", "to", "is", "are", "what", "does", "do", "how", "why", "with", "about", "this", "that", "it", "as", "by"]);
+
+function isLoopback(baseUrl) {
+  if (typeof baseUrl !== "string" || baseUrl.length > 512) return false;
+  let url;
+  try { url = new URL(baseUrl); } catch { return false; }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  if (url.username || url.password || url.search || url.hash) return false;
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return false;
+  return true;
+}
+
+function parseLocalEndpoints(input) {
+  if (!Array.isArray(input)) return [];
+  return input.filter(item => item && KINDS.has(item.kind) && isLoopback(item.baseUrl))
+    .map(item => ({ kind: item.kind, baseUrl: new URL(item.baseUrl).origin }));
+}
+
+function parseOllamaTags(json) {
+  const rows = Array.isArray(json?.models) ? json.models : [];
+  return rows.filter(row => row && typeof row.name === "string" && row.name.length > 0 && row.name.length <= 256
+    && Number.isFinite(row.size) && row.size >= 0)
+    .map(row => ({ id: row.name, name: row.name, bytes: row.size, source: "ollama" }));
+}
+
+function parseLlamaModels(json) {
+  const rows = Array.isArray(json?.data) ? json.data : [];
+  return rows.filter(row => row && typeof row.id === "string" && /^[\x21-\x7e]{1,256}$/.test(row.id))
+    .map(row => ({ id: row.id, name: row.id, bytes: 0, source: "llama-server" }));
+}
+
+function paramsFromName(name) {
+  const match = String(name).match(/(\d+(?:\.\d+)?)\s*b\b/i);
+  const value = match ? Number(match[1]) : 3;
+  return Number.isFinite(value) && value > 0 ? value : 3;
+}
+
+function localBudget({ model, bytes = 0, contextTokens = 4096, availableBytes }) {
+  const available = Number.isFinite(availableBytes) && availableBytes > 0 ? availableBytes : 4 * 1024 ** 3;
+  const modelBytes = Number.isFinite(bytes) && bytes > 0 ? bytes : paramsFromName(model) * Q4_K_M_BPW / 8 * 1_000_000_000;
+  const compute = (context) => {
+    const kv = 2 * LAYERS * KV_HEADS * HEAD_DIM * context * KV_BYTES;
+    const total = modelBytes + kv + OVERHEAD;
+    return { ok: total <= available, contextTokens: context, weightsBytes: modelBytes, kvBytes: kv, totalBytes: total };
+  };
+  let result = compute(contextTokens);
+  if (!result.ok && contextTokens !== 2048) result = compute(2048);
+  return result;
+}
+
+function pageBlocks(text) {
+  const matches = [...String(text || "").matchAll(/\[Page (\d+)\]\n/g)];
+  return matches.map((match, index) => {
+    const start = match.index + match[0].length;
+    const end = index + 1 < matches.length ? matches[index + 1].index : String(text).length;
+    return { page: Number(match[1]), text: String(text).slice(start, end).trim() };
+  });
+}
+
+function selectPassages(text, question, maxChars) {
+  const limit = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : 16_000;
+  const words = (String(question || "").toLowerCase().match(/[a-z0-9]{3,}/g) || []).filter(word => !STOPWORDS.has(word));
+  const wanted = new Set(words);
+  const blocks = pageBlocks(String(text || ""))
+    .map(block => {
+      let score = 0;
+      for (const word of (block.text.toLowerCase().match(/[a-z0-9]{3,}/g) || [])) if (wanted.has(word)) score++;
+      return { ...block, score };
+    })
+    .sort((a, b) => b.score - a.score || a.page - b.page);
+  const ranked = blocks.some(block => block.score > 0) ? blocks.filter(block => block.score > 0) : blocks;
+  const chosen = [];
+  let remaining = limit;
+  for (const block of ranked) {
+    if (remaining <= 0) break;
+    const content = block.text.slice(0, remaining);
+    chosen.push({ page: block.page, text: content });
+    remaining -= content.length;
+  }
+  return chosen;
+}
+
+function buildRequest(model, document, messages, maxChars) {
+  const last = messages[messages.length - 1];
+  const selection = last?.context
+    ? [{ page: last.context.page, text: last.context.text }]
+    : selectPassages(document.text, last?.content, maxChars);
+  const body = selection.map(p => `[Page ${p.page}]\n${p.text}`).join("\n\n");
+  const source = { ...document, text: body + "\n\n", truncated: selection.length === 0 };
+  const { instructions, input } = chatRequest(model, source, messages);
+  return { model, stream: true, messages: [{ role: "system", content: instructions }, ...input] };
+}
+
+function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }) {
+  const allowed = parseLocalEndpoints(endpoints);
+  const memory = Number.isFinite(availableBytes) && availableBytes > 0
+    ? availableBytes : Math.min(os.freemem(), os.totalmem() * 0.6) || 4 * 1024 ** 3;
+  return {
+    endpoints: allowed,
+    async status() {
+      const results = [];
+      for (const endpoint of allowed) {
+        const path = endpoint.kind === "ollama" ? "/api/tags" : "/v1/models";
+        try {
+          const response = await fetchImpl(endpoint.baseUrl + path, { signal: AbortSignal.timeout(3000) });
+          if (!response.ok) throw new Error(`status ${response.status}`);
+          const json = await response.json();
+          const models = endpoint.kind === "ollama" ? parseOllamaTags(json) : parseLlamaModels(json);
+          results.push({ ...endpoint, ok: true, models });
+        } catch (error) {
+          results.push({ ...endpoint, ok: false, models: [], error: error?.message || "unavailable" });
+        }
+      }
+      return results;
+    },
+    async ask({ baseUrl, model, bytes = 0, document, messages, contextTokens = 4096 }, emit, signal) {
+      if (!isLoopback(baseUrl)) throw new Error("Local answers can only go to a loopback address.");
+      if (typeof model !== "string" || !model.trim()) throw new Error("Choose a local model first.");
+      const budget = localBudget({ model, bytes, contextTokens, availableBytes: memory });
+      if (!budget.ok) throw new Error(`Not enough memory for ${model} with a ${budget.contextTokens}-token context (about ${(budget.totalBytes / 1_000_000_000).toFixed(1)} GB). Choose a smaller model or reduce context.`);
+      const maxChars = contextTokens * 4;
+      const body = JSON.stringify(buildRequest(model, document, messages, maxChars));
+      const url = baseUrl.replace(/\/+$/, "") + "/v1/chat/completions";
+      const response = await fetchImpl(url, {
+        method: "POST",
+        body,
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        signal,
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      });
+      if (!response.ok) throw new Error(`The local runtime returned ${response.status}. Check that the model is loaded.`);
+      await readAnswer("Local model", response, emit);
+    },
+  };
+}
+
+module.exports = { isLoopback, parseOllamaTags, parseLlamaModels, parseLocalEndpoints, localBudget, selectPassages, buildRequest, createLocalRuntime };

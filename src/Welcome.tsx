@@ -1,0 +1,735 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { clearRecent, listRecent, type RecentFile } from "./recent";
+import { Icon } from "./icons";
+import { formatBytes } from "./Dialogs";
+import { updateSummary } from "./updates";
+import {
+  courseProgress,
+  getDocumentStudy,
+  getStudyActivities,
+  getStudyWorkspace,
+  normalizeCourseUrl,
+  studyInsights,
+  updateStudyWorkspace,
+  type DocumentStudy,
+  type StudyActivity,
+  type StudyCourse,
+} from "./study";
+
+function timeAgo(t: number) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return "Just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function formatDuration(minutes: number) {
+  if (minutes < 1) return `${Math.round(minutes * 60)} sec`;
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  const hours = Math.floor(minutes / 60);
+  const remaining = Math.round(minutes % 60);
+  return remaining ? `${hours}h ${remaining}m` : `${hours}h`;
+}
+
+function compareWeeks(current: number, previous: number) {
+  if (previous <= 0) return current > 0 ? "New this week" : "No data last week";
+  const change = Math.round((current / previous - 1) * 100);
+  return `${change > 0 ? "+" : ""}${change}% vs last week`;
+}
+
+function UpdateLine({ status }: { status: UpdateStatus }) {
+  const desktop = window.studyGuideDesktop!;
+  const check = (
+    <button className="link version-action" onClick={() => desktop.checkForUpdates()}>
+      Check for updates
+    </button>
+  );
+  switch (status.state) {
+    case "ready":
+      return (
+        <>
+          {" · "}
+          <button className="link version-action" onClick={() => desktop.installUpdate()}>
+            Restart to update to {status.version}
+          </button>
+        </>
+      );
+    case "latest":
+      return <> · Up to date · {check}</>;
+    case "error":
+      return (
+        <>
+          <span title={status.message}> · Couldn't check for updates</span> · {check}
+        </>
+      );
+    case "available":
+      return (
+        <>
+          {" · "}
+          <button className="link version-action" onClick={() => void desktop.openDownload()}>
+            Download studyGuide {status.version}
+          </button>
+        </>
+      );
+    case "idle":
+      return <> · {check}</>;
+    default:
+      return <> · {updateSummary(status)}</>;
+  }
+}
+
+interface Activity {
+  id: string;
+  title: string;
+  course: string;
+  action: string;
+  time: number;
+}
+
+interface Props {
+  active: boolean;
+  onOpenUrl: () => void;
+  onOpenRecent: (file: RecentFile) => void;
+  onImportToCourse: (courseId: string, files: FileList) => void;
+  onImportUrlToCourse: (courseId: string) => void;
+  onOpenCourseLink: (url: string, courseId: string) => void;
+  onSample: () => void;
+  loading: boolean;
+}
+
+interface CourseCardProps {
+  course: StudyCourse;
+  recent: RecentFile[];
+  progress: ReturnType<typeof courseProgress>;
+  expanded: boolean;
+  loading: boolean;
+  onToggle: () => void;
+  onImport: (files: FileList) => void;
+  onImportUrl: () => void;
+  onAddRecent: (file: RecentFile) => void;
+  onOpenRecent: (file: RecentFile) => void;
+  onAddLink: (name: string, url: string) => void;
+  onOpenLink: (url: string) => void;
+  onRemoveLink: (linkId: string) => void;
+  onRemoveDocument: (documentId: string) => void;
+  onRename: (name: string) => void;
+  onDelete: () => void;
+}
+
+function CourseCard({
+  course,
+  recent,
+  progress,
+  expanded,
+  loading,
+  onToggle,
+  onImport,
+  onImportUrl,
+  onAddRecent,
+  onOpenRecent,
+  onAddLink,
+  onOpenLink,
+  onRemoveLink,
+  onRemoveDocument,
+  onRename,
+  onDelete,
+}: CourseCardProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [draftName, setDraftName] = useState(course.name);
+  const [dragging, setDragging] = useState(false);
+  const [addingLink, setAddingLink] = useState(false);
+  const [linkName, setLinkName] = useState("");
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkError, setLinkError] = useState("");
+  const filesInCourse = new Set(course.documents.map(document => document.id));
+  const availableRecent = recent.filter(file => !filesInCourse.has(file.id));
+
+  const saveName = () => {
+    const name = draftName.trim();
+    if (name) onRename(name);
+    else setDraftName(course.name);
+    setRenaming(false);
+  };
+
+  const importFiles = (files: FileList | null) => {
+    if (files?.length) onImport(files);
+    if (inputRef.current) inputRef.current.value = "";
+  };
+
+  const submitLink = (event: React.FormEvent) => {
+    event.preventDefault();
+    const url = normalizeCourseUrl(linkUrl);
+    if (!url) { setLinkError("Enter a full http:// or https:// address."); return; }
+    onAddLink(linkName.trim() || new URL(url).hostname, url);
+    setLinkName("");
+    setLinkUrl("");
+    setLinkError("");
+    setAddingLink(false);
+  };
+
+  return (
+    <article className={`library-course-card${expanded ? " expanded" : ""}${dragging ? " dragging" : ""}`}>
+      <header className="library-course-head">
+        <button className="library-course-title" aria-expanded={expanded} onClick={onToggle}>
+          <span className="library-course-mark"><Icon name="book" size={17} /></span>
+          <span className="library-course-heading">
+            <strong title={course.name}>{course.name}</strong>
+            <small>{progress.documents + (course.links?.length ?? 0)} {progress.documents + (course.links?.length ?? 0) === 1 ? "item" : "items"}</small>
+          </span>
+          <Icon name={expanded ? "chevronDown" : "chevronRight"} size={16} />
+        </button>
+        <div className="library-course-actions">
+          <button className="library-icon-button" title="Rename course" aria-label={`Rename ${course.name}`}
+            onClick={() => { setDraftName(course.name); setRenaming(value => !value); }}>
+            <Icon name="edit" size={15} />
+          </button>
+          <button className="library-icon-button danger" title="Delete course" aria-label={`Delete ${course.name}`}
+            onClick={onDelete}>
+            <Icon name="trash" size={15} />
+          </button>
+        </div>
+      </header>
+
+      {renaming && (
+        <form className="library-rename" onSubmit={event => { event.preventDefault(); saveName(); }}>
+          <input autoFocus maxLength={80} aria-label="Course name" value={draftName}
+            onChange={event => setDraftName(event.target.value)} />
+          <button className="library-icon-button" type="submit" title="Save course name" aria-label="Save course name">
+            <Icon name="check" size={15} />
+          </button>
+          <button className="library-icon-button" type="button" title="Cancel" aria-label="Cancel rename"
+            onClick={() => setRenaming(false)}><Icon name="close" size={15} /></button>
+        </form>
+      )}
+
+      <div className="library-progress">
+        <div className="library-progress-line">
+          <span>Study progress</span>
+          <strong>{progress.percent}%</strong>
+        </div>
+        <div className="library-progress-track" role="progressbar" aria-label={`${course.name} study progress`}
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
+          <span style={{ width: `${progress.percent}%` }} />
+        </div>
+      </div>
+
+      <div className="library-course-metrics">
+        <span><strong>{progress.completedQuizzes}/{progress.quizzes}</strong> quizzes</span>
+        <span><strong>{progress.reviewedCards}/{progress.cards}</strong> cards reviewed</span>
+        <span><strong>{progress.dueCards}</strong> due</span>
+      </div>
+
+      <div
+        className="library-import"
+        onDragEnter={event => { event.preventDefault(); setDragging(true); }}
+        onDragOver={event => event.preventDefault()}
+        onDragLeave={event => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+        }}
+        onDrop={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          setDragging(false);
+          importFiles(event.dataTransfer.files);
+        }}
+      >
+        <input ref={inputRef} type="file" multiple hidden accept={window.studyGuideDesktop
+          ? "application/pdf,.pdf,.doc,.docx" : "application/pdf,.pdf"}
+          onChange={event => importFiles(event.currentTarget.files)} />
+        <button className="library-import-button" disabled={loading} onClick={() => inputRef.current?.click()}>
+          <Icon name="upload" size={15} />
+          <span>{loading ? "Opening…" : "Import documents"}</span>
+        </button>
+        <span className="library-import-hint">Drop PDFs{window.studyGuideDesktop ? " or Word files" : ""} here</span>
+        <button className="library-import-url" disabled={loading} onClick={onImportUrl}>
+          <Icon name="link" size={13} /> From URL
+        </button>
+        <button className="library-import-url" onClick={() => setAddingLink(value => !value)}>
+          <Icon name="plus" size={13} /> Add link
+        </button>
+      </div>
+
+      {addingLink && (
+        <form className="library-add-link" onSubmit={submitLink}>
+          <label htmlFor={`library-link-name-${course.id}`}>Link name</label>
+          <input id={`library-link-name-${course.id}`} maxLength={80} placeholder="Optional name" value={linkName}
+            onChange={event => setLinkName(event.target.value)} />
+          <label htmlFor={`library-link-url-${course.id}`}>Web address</label>
+          <input id={`library-link-url-${course.id}`} type="url" required placeholder="https://example.com/notes" value={linkUrl}
+            onChange={event => setLinkUrl(event.target.value)} />
+          {linkError && <p className="library-error" role="alert">{linkError}</p>}
+          <div>
+            <button type="button" className="link" onClick={() => { setAddingLink(false); setLinkError(""); }}>Cancel</button>
+            <button type="submit" className="library-create-button">Add link</button>
+          </div>
+        </form>
+      )}
+
+      {expanded && (
+        <div className="library-course-detail">
+          {course.documents.length > 0 ? (
+            <div className="library-document-list">
+              {course.documents.map(document => {
+                const file = recent.find(item => item.id === document.id);
+                return (
+                  <div className="library-document-item" key={document.id}>
+                    {file ? (
+                      <button className="library-document-row" onClick={() => onOpenRecent(file)}>
+                        <Icon name="file" size={14} />
+                        <span title={document.name}>{document.name}</span>
+                        <small>{file.lastPage}/{file.pages}</small>
+                      </button>
+                    ) : (
+                      <div className="library-document-row unavailable">
+                        <Icon name="file" size={14} />
+                        <span title={document.name}>{document.name}</span>
+                        <small>Reopen file</small>
+                      </div>
+                    )}
+                    <button className="library-icon-button" title={`Remove ${document.name} from ${course.name}`}
+                      aria-label={`Remove ${document.name}`} onClick={() => onRemoveDocument(document.id)}>
+                      <Icon name="close" size={13} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (course.links?.length ?? 0) === 0 && (
+            <p className="library-course-empty">Import course notes and readings to start studying.</p>
+          )}
+          {(course.links ?? []).length > 0 && (
+            <div className="library-document-list library-link-list">
+              {(course.links ?? []).map(link => (
+                <div className="library-document-item" key={link.id}>
+                  <button className="library-document-row" title={link.url} onClick={() => onOpenLink(link.url)}>
+                    <Icon name="link" size={14} />
+                    <span title={link.name}>{link.name}</span>
+                    <small>Open</small>
+                  </button>
+                  <button className="library-icon-button" title={`Remove ${link.name} from ${course.name}`}
+                    aria-label={`Remove ${link.name}`} onClick={() => onRemoveLink(link.id)}>
+                    <Icon name="close" size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {availableRecent.length > 0 && (
+            <label className="library-add-recent">
+              <Icon name="plus" size={14} />
+              <span>Add from Recent</span>
+              <select aria-label={`Add a recent document to ${course.name}`} value="" onChange={event => {
+                const file = availableRecent.find(item => item.id === event.target.value);
+                if (file) onAddRecent(file);
+              }}>
+                <option value="">Choose a document</option>
+                {availableRecent.map(file => <option key={file.id} value={file.id}>{file.name}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+
+      <button className="library-card-toggle" onClick={onToggle}>
+        {expanded ? "Hide course files" : "View course"}
+        <Icon name={expanded ? "chevronUp" : "chevronDown"} size={14} />
+      </button>
+    </article>
+  );
+}
+
+export function Welcome({
+  active,
+  onOpenUrl,
+  onOpenRecent,
+  onImportToCourse,
+  onImportUrlToCourse,
+  onOpenCourseLink,
+  onSample,
+  loading,
+}: Props) {
+  const [courses, setCourses] = useState<StudyCourse[]>([]);
+  const [recent, setRecent] = useState<RecentFile[]>([]);
+  const [studies, setStudies] = useState<Map<string, DocumentStudy>>(new Map());
+  const [studyActivities, setStudyActivities] = useState<StudyActivity[]>([]);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [courseName, setCourseName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [loadingLibrary, setLoadingLibrary] = useState(true);
+  const [error, setError] = useState("");
+  const [recentError, setRecentError] = useState("");
+  const [version, setVersion] = useState<string | null>(null);
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+
+  useEffect(() => {
+    window.studyGuideDesktop?.getAppInfo().then(info => setVersion(info.version)).catch(() => {});
+    return window.studyGuideDesktop?.onUpdateStatus?.(setUpdate);
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    const refresh = async () => {
+      setLoadingLibrary(true);
+      setError("");
+      try {
+        const [workspace, files, activities] = await Promise.all([getStudyWorkspace(), listRecent(), getStudyActivities()]);
+        const documentIds = [...new Set(workspace.courses.flatMap(course => course.documents.map(document => document.id)))];
+        const documentStudies = await Promise.all(documentIds.map(async id => [id, await getDocumentStudy(id)] as const));
+        if (cancelled) return;
+        setCourses(workspace.courses);
+        setRecent(files);
+        setStudies(new Map(documentStudies));
+        setStudyActivities(activities);
+        setExpanded(current => current && workspace.courses.some(course => course.id === current)
+          ? current : workspace.courses[0]?.id ?? null);
+      } catch {
+        if (!cancelled) setError("Couldn't load your course library. Check storage access and try again.");
+      } finally {
+        if (!cancelled) setLoadingLibrary(false);
+      }
+    };
+    void refresh();
+    const channel = new BroadcastChannel("studyguide:study-changed");
+    channel.onmessage = () => { void refresh(); };
+    return () => { cancelled = true; channel.close(); };
+  }, [active]);
+
+  const recentById = useMemo(() => new Map(recent.map(file => [file.id, file])), [recent]);
+  const activities = useMemo(() => {
+    const result: Activity[] = [];
+    for (const course of courses) {
+      for (const document of course.documents) {
+        const file = recentById.get(document.id);
+        if (file) result.push({
+          id: `${course.id}:${document.id}:opened`,
+          title: document.name,
+          course: course.name,
+          action: "Opened",
+          time: file.openedAt,
+        });
+        const study = studies.get(document.id);
+        if (study?.lastAttempt) result.push({
+          id: `${course.id}:${document.id}:quiz`,
+          title: document.name,
+          course: course.name,
+          action: `Quiz · ${study.lastAttempt.correct}/${study.lastAttempt.total}`,
+          time: study.lastAttempt.completedAt,
+        });
+        for (const card of study?.flashcards ?? []) {
+          if (card.lastReviewedAt) result.push({
+            id: `${course.id}:${document.id}:${card.id}`,
+            title: card.front,
+            course: course.name,
+            action: "Flashcard reviewed",
+            time: card.lastReviewedAt,
+          });
+        }
+      }
+    }
+    return result.filter(activity => activity.time > 0).sort((a, b) => b.time - a.time).slice(0, 6);
+  }, [courses, recentById, studies]);
+
+  const persistCourses = async (updateCourses: (current: StudyCourse[]) => StudyCourse[]) => {
+    setError("");
+    try {
+      const saved = await updateStudyWorkspace(current => ({ ...current, courses: updateCourses(current.courses) }));
+      setCourses(saved.courses);
+      const channel = new BroadcastChannel("studyguide:study-changed");
+      channel.postMessage({});
+      channel.close();
+      return true;
+    } catch {
+      setError("Couldn't save this course change. Check available storage and try again.");
+      return false;
+    }
+  };
+
+  const createCourse = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const name = courseName.trim();
+    if (!name) return;
+    const id = crypto.randomUUID();
+    if (!await persistCourses(current => [...current, { id, name, documents: [], links: [] }])) return;
+    setExpanded(id);
+    setCourseName("");
+    setCreating(false);
+  };
+
+  const addRecentToCourse = async (courseId: string, file: RecentFile) => {
+    const document = { id: file.id, name: file.name };
+    if (await persistCourses(current => current.map(course => course.id !== courseId ||
+      course.documents.some(item => item.id === document.id) ? course :
+      { ...course, documents: [...course.documents, document] }))) setExpanded(courseId);
+  };
+
+  const addLink = (courseId: string, name: string, url: string) => {
+    void persistCourses(current => current.map(course => course.id === courseId ? {
+      ...course,
+      links: [...(course.links ?? []), { id: crypto.randomUUID(), name, url }],
+    } : course));
+  };
+
+  const removeLink = (courseId: string, linkId: string) => {
+    void persistCourses(current => current.map(course => course.id === courseId ? {
+      ...course,
+      links: (course.links ?? []).filter(link => link.id !== linkId),
+    } : course));
+  };
+
+  const removeDocument = (courseId: string, documentId: string) => {
+    void persistCourses(current => current.map(course => course.id === courseId ? {
+      ...course,
+      documents: course.documents.filter(document => document.id !== documentId),
+    } : course));
+  };
+
+  const forgetAllRecent = async () => {
+    if (!window.confirm("Remove all recent files and all saved recognized text from this device?")) return;
+    try {
+      await clearRecent();
+      setRecent([]);
+      setRecentError("");
+    } catch {
+      setRecentError("Couldn't clear recent files and recognized text. Please try again.");
+    }
+  };
+
+  const renameCourse = (courseId: string, name: string) => {
+    void persistCourses(current => current.map(course => course.id === courseId ? { ...course, name } : course));
+  };
+
+  const deleteCourse = (course: StudyCourse) => {
+    if (!window.confirm(`Delete “${course.name}” from your library? Its documents and study materials will remain on this device.`)) return;
+    void persistCourses(current => current.filter(item => item.id !== course.id));
+    if (expanded === course.id) setExpanded(null);
+  };
+
+  const progressByCourse = useMemo(() => new Map(courses.map(course =>
+    [course.id, courseProgress(course, recentById, studies)])), [courses, recentById, studies]);
+  const courseDocumentIds = useMemo(() => new Set(courses.flatMap(course =>
+    course.documents.map(document => document.id))), [courses]);
+  const insights = useMemo(() => studyInsights(studyActivities, courseDocumentIds),
+    [studyActivities, courseDocumentIds]);
+  const totalDueCards = [...progressByCourse.values()].reduce((sum, progress) => sum + progress.dueCards, 0);
+  const maxDailyMinutes = Math.max(...insights.dailyMinutes.map(day => day.minutes), 0);
+  const firstDueFile = courses.flatMap(course => course.documents).find(document => {
+    const saved = studies.get(document.id);
+    return saved?.flashcards.some(card => (card.reviews ?? (card.intervalDays > 0 ? 1 : 0)) > 0 &&
+      card.dueAt <= Date.now() && recentById.has(document.id));
+  });
+
+  return (
+    <div className="welcome library-welcome">
+      <div className="welcome-inner library-inner">
+        <header className="library-topline">
+          <div className="library-brand"><span className="library-brand-mark"><Icon name="book" size={16} /></span>studyGuide / Library</div>
+          <nav className="library-quick-links" aria-label="Library actions">
+            <button className="link" onClick={onOpenUrl} disabled={loading}><Icon name="link" size={14} /> Open from URL</button>
+            <button className="link" onClick={onSample}><Icon name="file" size={14} /> Sample document</button>
+          </nav>
+        </header>
+
+        <section className="library-hero">
+          <div>
+            <span className="library-eyebrow">YOUR STUDY DESK</span>
+            <h1>Your course library</h1>
+            <p>Keep readings, quizzes, and review progress together.</p>
+          </div>
+          <button className="library-create-button" onClick={() => setCreating(value => !value)}>
+            <Icon name="plus" size={16} /> Create course
+          </button>
+        </section>
+
+        {creating && (
+          <form className="library-create-form" onSubmit={event => void createCourse(event)}>
+            <label htmlFor="library-course-name">Course name</label>
+            <input id="library-course-name" autoFocus maxLength={80} placeholder="e.g. Human biology"
+              value={courseName} onChange={event => setCourseName(event.target.value)} />
+            <button className="library-create-button" type="submit" disabled={!courseName.trim()}>Create course</button>
+            <button className="link" type="button" onClick={() => { setCreating(false); setCourseName(""); }}>Cancel</button>
+          </form>
+        )}
+
+        {error && <p className="library-error" role="alert">{error}</p>}
+        {recentError && <p className="library-error" role="alert">{recentError}</p>}
+
+        <section className="library-analytics" aria-labelledby="library-analytics-title">
+          <div className="library-section-heading">
+            <div><h2 id="library-analytics-title">Learning at a glance</h2><span>Measured from your course study sessions</span></div>
+          </div>
+          <div className="library-kpi-grid">
+            <article className="library-kpi-card">
+              <span className="library-kpi-label">Reading pace</span>
+              <strong>{insights.readingPace === null ? "—" : Math.round(insights.readingPace)}<small>{insights.readingPace === null ? "Collecting data" : "pages / hr"}</small></strong>
+              <span className="library-kpi-detail" title="Based on focused reading time and pages viewed">
+                {insights.readingPace === null
+                  ? "Read 3 pages over 5 minutes to measure"
+                  : insights.readingPaceLastWeek === null
+                    ? "Not enough data from last week to compare"
+                    : compareWeeks(insights.readingPace, insights.readingPaceLastWeek)}
+              </span>
+            </article>
+            <article className="library-kpi-card">
+              <span className="library-kpi-label">Study time · 7 days</span>
+              <strong>{insights.minutesThisWeek ? formatDuration(insights.minutesThisWeek) : "—"}</strong>
+              <span className="library-kpi-detail">{insights.minutesThisWeek
+                ? compareWeeks(insights.minutesThisWeek, insights.minutesLastWeek)
+                : "Start a session to track study time"}</span>
+            </article>
+            <article className="library-kpi-card">
+              <span className="library-kpi-label">Quiz accuracy · 30 days</span>
+              <strong>{insights.quizAccuracy === null ? "—" : `${insights.quizAccuracy}%`}</strong>
+              <span className="library-kpi-detail">{insights.quizAttempts
+                ? `Across ${insights.quizAttempts} completed ${insights.quizAttempts === 1 ? "quiz" : "quizzes"}`
+                : "Complete a quiz to build this measure"}</span>
+            </article>
+            <article className="library-kpi-card">
+              <span className="library-kpi-label">Consistency · 7 days</span>
+              <strong>{insights.daysThisWeek}<small>active {insights.daysThisWeek === 1 ? "day" : "days"}</small></strong>
+              <span className="library-kpi-detail">{insights.currentStreak
+                ? `${insights.currentStreak}-day current streak`
+                : "A short session starts your streak"}</span>
+            </article>
+          </div>
+
+          <div className="library-insight-layout">
+            <section className="library-week-chart" aria-labelledby="weekly-trend-title">
+              <div className="library-chart-heading">
+                <div><h3 id="weekly-trend-title">Weekly study trend</h3><span>Time in reading, quizzes, and card review</span></div>
+                <strong>{insights.minutesThisWeek
+                  ? <>{formatDuration(insights.minutesThisWeek)} <small>this week</small></>
+                  : "No study time yet"}</strong>
+              </div>
+              <div className="library-chart" role="img" aria-label={`Study time over the last seven days: ${insights.dailyMinutes
+                .map(day => `${day.label} ${formatDuration(day.minutes)}`).join(", ")}`}>
+                {insights.dailyMinutes.map(day => (
+                  <div className="library-chart-day" key={day.label} title={`${day.label}: ${formatDuration(day.minutes)}`}>
+                    <div className="library-chart-column">
+                      <span style={{ height: maxDailyMinutes ? `${Math.max(6, day.minutes / maxDailyMinutes * 100)}%` : "0%" }} />
+                    </div>
+                    <small>{day.label}</small>
+                  </div>
+                ))}
+              </div>
+              {maxDailyMinutes === 0 && (
+                <p className="library-chart-empty">Your reading and review sessions will build this trend.</p>
+              )}
+            </section>
+
+            <aside className={`library-learning-health${totalDueCards ? " needs-review" : ""}`}>
+              <span className="library-health-eyebrow">LEARNING HEALTH</span>
+              {totalDueCards > 0 ? (
+                <>
+                  <h3>{totalDueCards} {totalDueCards === 1 ? "review" : "reviews"} ready</h3>
+                  <p>Reviewing cards you have already seen helps move them into long-term memory.</p>
+                  {firstDueFile && (
+                    <button className="library-health-action" onClick={() => onOpenRecent(recentById.get(firstDueFile.id)!)}>
+                      Open material to review <Icon name="chevronRight" size={14} />
+                    </button>
+                  )}
+                </>
+              ) : insights.quizAccuracy !== null && insights.quizAccuracy < 70 ? (
+                <>
+                  <h3>Revisit, then retry</h3>
+                  <p>Your recent quiz accuracy is {insights.quizAccuracy}%. Review the source pages you found difficult before taking another quiz.</p>
+                </>
+              ) : insights.daysThisWeek > 0 ? (
+                <>
+                  <h3>Keep your rhythm</h3>
+                  <p>You studied on {insights.daysThisWeek} of the last 7 days. A short spaced review tomorrow can help you retain more.</p>
+                </>
+              ) : (
+                <>
+                  <h3>Build your baseline</h3>
+                  <p>Read a course document, take a quiz, or review flashcards. studyGuide will use those sessions to show your learning trends.</p>
+                </>
+              )}
+            </aside>
+          </div>
+        </section>
+
+        <div className="library-section-heading">
+          <div><h2>Courses</h2><span>{courses.length} {courses.length === 1 ? "course" : "courses"}</span></div>
+        </div>
+
+        {loadingLibrary ? <p className="library-loading" role="status">Loading your library…</p> : courses.length ? (
+          <section className="library-course-grid" aria-label="Your courses">
+            {courses.map(course => (
+              <CourseCard key={course.id} course={course} recent={recent}
+                progress={progressByCourse.get(course.id)!}
+                expanded={expanded === course.id} loading={loading}
+                onToggle={() => setExpanded(current => current === course.id ? null : course.id)}
+                onImport={files => onImportToCourse(course.id, files)}
+                onImportUrl={() => onImportUrlToCourse(course.id)}
+                onAddRecent={file => void addRecentToCourse(course.id, file)}
+                onOpenRecent={onOpenRecent}
+                onAddLink={(name, url) => addLink(course.id, name, url)}
+                onOpenLink={url => onOpenCourseLink(url, course.id)}
+                onRemoveLink={linkId => removeLink(course.id, linkId)}
+                onRemoveDocument={documentId => removeDocument(course.id, documentId)}
+                onRename={name => renameCourse(course.id, name)}
+                onDelete={() => deleteCourse(course)}
+              />
+            ))}
+          </section>
+        ) : (
+          <section className="library-empty">
+            <span className="library-empty-icon"><Icon name="book" size={23} /></span>
+            <h3>Start with a course</h3>
+            <p>Create a course, then add its readings. studyGuide will keep quizzes, flashcards, and your reading progress together.</p>
+            <button className="library-create-button" onClick={() => setCreating(true)}>
+              <Icon name="plus" size={16} /> Create your first course
+            </button>
+          </section>
+        )}
+
+        <section className="library-activity">
+          <div className="library-section-heading">
+            <div><h2>Recent activity</h2><span>From your course materials</span></div>
+          </div>
+          {activities.length ? (
+            <div className="library-activity-list">
+              {activities.map(activity => (
+                <div className="library-activity-row" key={activity.id}>
+                  <span className="library-activity-mark"><Icon name={activity.action.startsWith("Quiz") ? "check" :
+                    activity.action.startsWith("Flashcard") ? "book" : "file"} size={14} /></span>
+                  <div><strong title={activity.title}>{activity.title}</strong><small>{activity.course} · {activity.action}</small></div>
+                  <time>{timeAgo(activity.time)}</time>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="library-activity-empty">Your reading and review activity will appear here.</p>
+          )}
+        </section>
+
+        {recent.length > 0 && (
+          <section className="library-recent">
+            <div className="library-section-heading">
+              <div><h2>Recently opened</h2><span>Add an existing file to a course</span></div>
+              <button className="link" onClick={() => void forgetAllRecent()}>Clear all</button>
+            </div>
+            <div className="library-recent-list">
+              {recent.slice(0, 4).map(file => (
+                <button key={file.id} className="library-recent-row" onClick={() => onOpenRecent(file)}>
+                  <Icon name="file" size={15} />
+                  <span>{file.name}</span>
+                  <small>{file.pages} pages · {formatBytes(file.size)}</small>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <footer className="library-footer">
+          <span>studyGuide · Your files stay on this device</span>
+          {version && <span>studyGuide {version}{update && <UpdateLine status={update} />}</span>}
+        </footer>
+      </div>
+    </div>
+  );
+}

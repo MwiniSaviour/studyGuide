@@ -1,0 +1,120 @@
+import { createRequire } from "node:module";
+import { describe, expect, it, vi } from "vitest";
+
+const require = createRequire(import.meta.url);
+const local = require("../electron/local-runtime.cjs");
+
+describe("local runtime model parsing", () => {
+  it("reads Ollama's local model library with sizes", () => {
+    const models = local.parseOllamaTags({ models: [
+      { name: "qwen3:1.7b", size: 1_400_000_000, modified_at: "2026-01-01" },
+      { name: "gemma3:4b", size: 3_400_000_000 },
+      { name: "bad/model", size: "huge" },
+    ] });
+    expect(models).toEqual([
+      { id: "qwen3:1.7b", name: "qwen3:1.7b", bytes: 1_400_000_000, source: "ollama" },
+      { id: "gemma3:4b", name: "gemma3:4b", bytes: 3_400_000_000, source: "ollama" },
+    ]);
+  });
+
+  it("reads a running llama-server's model list", () => {
+    const models = local.parseLlamaModels({ data: [{ id: "local-model" }, { id: "bad id" }] });
+    expect(models).toEqual([{ id: "local-model", name: "local-model", bytes: 0, source: "llama-server" }]);
+  });
+
+  it("rejects endpoints that are not on this computer", () => {
+    const endpoints = local.parseLocalEndpoints([
+      { kind: "ollama", baseUrl: "http://127.0.0.1:11434" },
+      { kind: "ollama", baseUrl: "https://example.com" },
+      { kind: "llama-server", baseUrl: "http://localhost:8080" },
+    ]);
+    expect(endpoints).toEqual([
+      { kind: "ollama", baseUrl: "http://127.0.0.1:11434" },
+      { kind: "llama-server", baseUrl: "http://localhost:8080" },
+    ]);
+  });
+});
+
+describe("local memory budget", () => {
+  const available = 8 * 1024 ** 3;
+
+  it("fits a small model at the default context", () => {
+    const budget = local.localBudget({ model: "qwen3:0.6b", bytes: 523_000_000, contextTokens: 4096, availableBytes: available });
+    expect(budget.ok).toBe(true);
+    expect(budget.contextTokens).toBe(4096);
+    expect(budget.totalBytes).toBeLessThan(available);
+  });
+
+  it("steps context down before refusing a request", () => {
+    const budget = local.localBudget({ model: "qwen3:4b", bytes: 2_500_000_000, contextTokens: 4096, availableBytes: 1_500_000_000 });
+    expect(budget.ok).toBe(false);
+    expect(budget.contextTokens).toBe(2048);
+    expect(budget.totalBytes).toBeGreaterThan(1_500_000_000);
+  });
+
+  it("uses conservative metadata for an unknown model", () => {
+    const known = local.localBudget({ model: "mystery", bytes: 0, contextTokens: 4096, availableBytes: available });
+    const unknown = local.localBudget({ model: "mystery", bytes: 0, contextTokens: 4096, availableBytes: available });
+    expect(unknown.totalBytes).toBe(known.totalBytes);
+    expect(unknown.totalBytes).toBeGreaterThan(0);
+  });
+});
+
+describe("local passage retrieval", () => {
+  const text = "[Page 1]\nThe cat sits on the mat.\n\n[Page 2]\nA quantum proof explains entanglement.\n\n[Page 3]\nAnother mat for the cat.\n\n";
+
+  it("ranks pages by the question and keeps their page numbers", () => {
+    const passages = local.selectPassages(text, "What does the quantum proof explain?", 200);
+    expect(passages).toHaveLength(1);
+    expect(passages[0].page).toBe(2);
+    expect(passages[0].text).toContain("quantum proof");
+  });
+
+  it("respects the character limit", () => {
+    const passages = local.selectPassages(text, "cat mat", 20);
+    const total = passages.reduce((sum: number, p: { text: string }) => sum + p.text.length, 0);
+    expect(total).toBeLessThanOrEqual(20);
+  });
+});
+
+describe("local answering", () => {
+  function sse(chunks: string[]) {
+    return new Response(new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+        controller.close();
+      },
+    }));
+  }
+
+  it("streams a local answer through the OpenAI-style endpoint", async () => {
+    const fetch = vi.fn(async () => sse([
+      'data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":null}]}\n\n',
+      'data: {"choices":[{"delta":{"content":" world"},"finish_reason":"stop"}]}\n\n',
+    ]));
+    const runtime = local.createLocalRuntime({ fetch, availableBytes: 8 * 1024 ** 3,
+      endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    const emitted: string[] = [];
+    await runtime.ask({ baseUrl: "http://127.0.0.1:11434", model: "qwen3:1.7b", document: { name: "notes.pdf", text: "[Page 1]\nHello world.\n\n", truncated: false, recognized: false }, messages: [{ role: "user", content: "Say hello" }] }, (text: string) => emitted.push(text), new AbortController().signal);
+    expect(emitted.join("")).toBe("Hello world");
+    expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:11434/v1/chat/completions", expect.objectContaining({ method: "POST" }));
+  });
+
+  it("refuses an oversized request before contacting the runtime", async () => {
+    const fetch = vi.fn();
+    const runtime = local.createLocalRuntime({ fetch, availableBytes: 100_000_000,
+      endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    await expect(runtime.ask({ baseUrl: "http://127.0.0.1:11434", model: "huge:70b", bytes: 90_000_000,
+      document: { name: "notes.pdf", text: "[Page 1]\nHello.\n\n", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "question" }] }, () => {}, new AbortController().signal))
+      .rejects.toThrow(/memory|context/i);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a non-loopback endpoint before sending document text", async () => {
+    const fetch = vi.fn();
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [] });
+    await expect(runtime.ask({ baseUrl: "https://example.com", model: "m", document: { name: "notes.pdf", text: "secret", truncated: false, recognized: false }, messages: [{ role: "user", content: "question" }] }, () => {}, new AbortController().signal)).rejects.toThrow(/loopback/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
