@@ -22,6 +22,9 @@
     "test:thumbnails": "node scripts/test-thumbnails.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
     "electron-updater": "^6.8.11",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.0"
@@ -41,8 +44,8 @@
     "electron": "^45.2.3",
     "electron-builder": "^26.18.0",
     "fake-indexeddb": "^6.2.7",
-    "jsdom": "^29.1.1",
     "idb-keyval": "^6.3.0",
+    "jsdom": "^29.1.1",
     "katex": "^0.19.1",
     "mdast-util-from-markdown": "^2.1.0",
     "pdf-lib": "1.17.1",
@@ -109,6 +112,13 @@
         "description": "PDF Document",
         "role": "Viewer",
         "icon": "build/icon.png"
+      },
+      {
+        "ext": ["ppt", "pptx"],
+        "name": "PowerPoint Presentation",
+        "description": "PowerPoint Presentation",
+        "role": "Viewer",
+        "icon": "build/icon.png"
       }
     ],
     "publish": [
@@ -167,6 +177,15 @@
           "name": "Word Document",
           "role": "Viewer",
           "rank": "Alternate"
+        },
+        {
+          "ext": [
+            "pptx",
+            "ppt"
+          ],
+          "name": "PowerPoint Presentation",
+          "role": "Viewer",
+          "rank": "Alternate"
         }
       ],
       "identity": "-",
@@ -188,7 +207,9 @@
       "mimeTypes": [
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/msword"
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/vnd.ms-powerpoint"
       ],
       "executableName": "studyguide",
       "syncDesktopName": true,

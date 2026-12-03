@@ -1,9 +1,12 @@
+import { installMobileDesktop } from "./mobile";
 import { createRoot } from "react-dom/client";
 import { DocumentTabs, type ReaderFrame } from "./documentTabs";
 import { takeUpgradeNotes } from "./releaseNotes";
 import "pdfjs-dist/web/pdf_viewer.css";
 import "./styles.css";
 import "./reading-tools.css";
+
+installMobileDesktop();
 
 const root = document.getElementById("root")!;
 const reader = (window.frameElement as ReaderFrame | null)?.readerContext;

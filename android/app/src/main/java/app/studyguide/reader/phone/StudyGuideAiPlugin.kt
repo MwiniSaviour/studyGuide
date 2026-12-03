@@ -1,0 +1,387 @@
+package app.studyguide.reader.phone
+
+import android.content.Context
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+
+data class PhoneModelInfo(
+    val path: String,
+    val name: String,
+    val kind: String,
+    val paramsB: Double,
+    val quant: String,
+    val bytes: Long,
+    val sha256: String?,
+    val verified: Boolean,
+) {
+    fun toJson(): JSObject {
+        val json = JSObject()
+        json.put("path", path)
+        json.put("name", name)
+        json.put("kind", kind)
+        json.put("paramsB", paramsB)
+        json.put("quant", quant)
+        json.put("bytes", bytes)
+        json.put("source", "phone")
+        if (sha256 != null) json.put("sha256", sha256)
+        return json
+    }
+}
+
+class ModelStore(private val context: Context) {
+    private val directory: File
+        get() = File(context.filesDir, "models").apply { mkdirs() }
+
+    private fun checksum(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    @Synchronized
+    fun list(): List<PhoneModelInfo> {
+        val sidecars = HashMap<String, JSONObject>()
+        directory.listFiles { file -> file.extension == "json" }?.forEach { file ->
+            try {
+                val json = JSONObject(file.readText())
+                sidecars[file.nameWithoutExtension] = json
+            } catch (_: Exception) { }
+        }
+        return directory.listFiles { file -> file.extension == "gguf" || file.extension == "litertlm" }
+            ?.map { file ->
+                val sidecar = sidecars[file.name]
+                if (sidecar != null) {
+                    val expected = sidecar.optString("sha256", "")
+                    val verified = expected.isNotEmpty() && expected == checksum(file)
+                    PhoneModelInfo(file.absolutePath,
+                        sidecar.optString("name", file.nameWithoutExtension),
+                        sidecar.optString("kind", "chat"),
+                        sidecar.optDouble("paramsB", 0.0),
+                        sidecar.optString("quant", "unknown"),
+                        file.length(),
+                        expected.ifEmpty { null },
+                        verified)
+                } else {
+                    val params = Regex("(\\d+(?:\\.\\d+)?)b", RegexOption.IGNORE_CASE).find(file.name)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+                    PhoneModelInfo(file.absolutePath, file.nameWithoutExtension, "chat", params, "unknown", file.length(), null, false)
+                }
+            }?.filter { it.paramsB > 0 }?.sortedBy { it.kind } ?: emptyList()
+    }
+
+    @Synchronized
+    fun download(url: String, name: String, kind: String, paramsB: Double, quant: String, expectedSha256: String, onProgress: (Int) -> Unit): PhoneModelInfo {
+        if (!(url.startsWith("https://huggingface.co/") || url.startsWith("https://www.huggingface.co/"))) {
+            throw IllegalArgumentException("Only Hugging Face model downloads are allowed.")
+        }
+        if (!Regex("^[a-f0-9]{64}$").matches(expectedSha256)) throw IllegalArgumentException("Invalid checksum.")
+        val file = File(directory, "$name-${expectedSha256.take(12)}.litertlm")
+        val temp = File(file.absolutePath + ".part")
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = true
+        connection.connectTimeout = 20_000
+        connection.readTimeout = 30_000
+        val total = connection.contentLength
+        val digest = MessageDigest.getInstance("SHA-256")
+        var received = 0L
+        connection.inputStream.use { input ->
+            FileOutputStream(temp).use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    digest.update(buffer, 0, count)
+                    received += count
+                    if (total > 0) onProgress(((received * 100) / total).toInt().coerceIn(0, 100))
+                }
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        if (actual != expectedSha256) {
+            temp.delete()
+            throw IllegalStateException("Download checksum did not match. The file was removed.")
+        }
+        if (!temp.renameTo(file)) {
+            temp.delete()
+            throw IllegalStateException("Could not save the model.")
+        }
+        val sidecar = JSONObject()
+            .put("name", name).put("kind", kind).put("paramsB", paramsB)
+            .put("quant", quant).put("sha256", expectedSha256)
+        File(directory, file.name + ".json").writeText(sidecar.toString())
+        return PhoneModelInfo(file.absolutePath, name, kind, paramsB, quant, file.length(), expectedSha256, true)
+    }
+}
+
+class ModelSessionManager(private val context: Context, private val store: ModelStore) {
+    private val engineLock = Any()
+    private var engine: Engine? = null
+    private var activePath: String? = null
+    private val turn = AtomicReference<Conversation?>(null)
+
+    private fun open(path: String, vision: Boolean = false): Engine = synchronized(engineLock) {
+        if (activePath != path || engine == null) {
+            turn.get()?.close()
+            turn.set(null)
+            engine?.close()
+            engine = null
+            val config = EngineConfig(
+                path,
+                Backend.CPU(),
+                if (vision) Backend.CPU() else null,
+                null,
+                null,
+                null,
+                context.cacheDir.absolutePath,
+            )
+            val next = Engine(config)
+            next.initialize()
+            engine = next
+            activePath = path
+        }
+        engine!!
+    }
+
+    fun ask(modelPath: String, prompt: String, emit: (String, Boolean) -> Unit) {
+        val conversation = open(modelPath).createConversation(ConversationConfig())
+        turn.set(conversation)
+        conversation.sendMessageAsync(Message.Companion.user(prompt), object : MessageCallback {
+            override fun onMessage(message: Message) {
+                val text = message.toString()
+                if (text.isNotEmpty()) emit(text, false)
+            }
+            override fun onDone() { emit("", true); turn.compareAndSet(conversation, null); conversation.close() }
+            override fun onError(error: Throwable) { emit("error: ${error.message}", true); turn.compareAndSet(conversation, null); conversation.close() }
+        })
+    }
+
+    fun describe(modelPath: String, imagePath: String, prompt: String, emit: (String, Boolean) -> Unit) {
+        val conversation = open(modelPath, true).createConversation(ConversationConfig())
+        turn.set(conversation)
+        val contents = Contents.of(Content.ImageFile(imagePath), Content.Text(prompt))
+        conversation.sendMessageAsync(Message.Companion.user(contents), object : MessageCallback {
+            override fun onMessage(message: Message) {
+                val text = message.toString()
+                if (text.isNotEmpty()) emit(text, false)
+            }
+            override fun onDone() { emit("", true); turn.compareAndSet(conversation, null); conversation.close() }
+            override fun onError(error: Throwable) { emit("error: ${error.message}", true); turn.compareAndSet(conversation, null); conversation.close() }
+        })
+    }
+
+    @Synchronized
+    fun cancel() {
+        turn.get()?.close()
+        turn.set(null)
+    }
+
+    @Synchronized
+    fun unload() {
+        turn.get()?.close()
+        turn.set(null)
+        engine?.close()
+        engine = null
+        activePath = null
+    }
+
+    fun models() = store.list()
+}
+
+private fun promptFrom(document: JSONObject, messages: JSArray): String {
+    val text = document.optString("text", "")
+    val history = StringBuilder()
+    for (i in 0 until messages.length()) {
+        val message = messages.optJSONObject(i) ?: continue
+        history.append(message.optString("role", "user")).append(": ").append(message.optString("content", "")).append('\n')
+    }
+    return "You are the reading assistant in studyGuide. Answer the latest question from the document.\n\n" +
+        "[Document ${document.optString("name", "document")}]\n${text.take(1_500_000)}\n\n$history"
+}
+
+@CapacitorPlugin(name = "StudyGuideAi")
+class StudyGuideAiPlugin : Plugin() {
+    private val executor = Executors.newSingleThreadExecutor()
+    private val store by lazy { ModelStore(context.applicationContext) }
+    private val sessions by lazy { ModelSessionManager(context.applicationContext, store) }
+    private var textToSpeech: TextToSpeech? = null
+    private var recognizer: SpeechRecognizer? = null
+
+    private fun post(call: PluginCall, block: () -> JSObject) {
+        executor.execute {
+            try {
+                val result = block()
+                activity?.runOnUiThread { call.resolve(result) }
+            } catch (error: Exception) {
+                activity?.runOnUiThread { call.reject(error.message ?: "Phone inference failed.") }
+            }
+        }
+    }
+
+    private fun emit(id: String, type: String, text: String = "", message: String = "") {
+        val event = JSObject().put("id", id).put("type", type)
+        if (text.isNotEmpty()) event.put("text", text)
+        if (message.isNotEmpty()) event.put("message", message)
+        activity?.runOnUiThread { notifyListeners("aiEvent", event, true) }
+    }
+
+    private fun statusObject(): JSObject {
+        val models = JSArray()
+        sessions.models().forEach { models.put(it.toJson()) }
+        return JSObject().put("models", models).put("active", "").put("budget", JSObject().put("ok", true))
+    }
+
+    @PluginMethod
+    fun status(call: PluginCall) = post(call) { statusObject() }
+
+    @PluginMethod
+    fun localStatus(call: PluginCall) = post(call) { statusObject() }
+
+    @PluginMethod
+    fun models(call: PluginCall) = post(call) { statusObject() }
+
+    @PluginMethod
+    fun download(call: PluginCall) = post(call) {
+        val info = store.download(
+            call.getString("url") ?: throw IllegalArgumentException("A model URL is required."),
+            call.getString("name") ?: throw IllegalArgumentException("A model name is required."),
+            call.getString("kind") ?: "chat",
+            call.getDouble("paramsB") ?: 0.0,
+            call.getString("quant") ?: "unknown",
+            call.getString("sha256") ?: throw IllegalArgumentException("A checksum is required."),
+        ) { percent -> activity?.runOnUiThread { notifyListeners("downloadProgress", JSObject().put("percent", percent), true) } }
+        statusObject().put("downloaded", info.toJson())
+    }
+
+    @PluginMethod
+    fun ask(call: PluginCall) {
+        val id = call.getString("id") ?: run { call.reject("An id is required."); return }
+        val model = call.getString("model") ?: run { call.reject("Choose a model first."); return }
+        val found = sessions.models().find { it.path == model || it.name == model }
+            ?: run { call.reject("That model is not on this device."); return }
+        val document = call.getObject("document") ?: JSObject()
+        val messages = call.getArray("messages") ?: JSArray()
+        executor.execute {
+            try {
+                call.resolve(JSObject().put("ok", true))
+                sessions.ask(found.path, promptFrom(document, messages)) { text, done ->
+                    if (done) emit(id, "done") else emit(id, "delta", text)
+                }
+            } catch (error: Exception) {
+                emit(id, "error", message = error.message ?: "Inference failed.")
+            }
+        }
+    }
+
+    @PluginMethod
+    fun cancel(call: PluginCall) = post(call) { sessions.cancel(); JSObject().put("ok", true) }
+
+    @PluginMethod
+    fun unload(call: PluginCall) = post(call) { sessions.unload(); JSObject().put("ok", true) }
+
+    @PluginMethod
+    fun visionDescribe(call: PluginCall) {
+        val model = call.getString("model") ?: run { call.reject("Choose a vision model first."); return }
+        val image = call.getString("image") ?: run { call.reject("A page image is required."); return }
+        val found = sessions.models().find { it.path == model || it.name == model }
+            ?: run { call.reject("That model is not on this device."); return }
+        val bytes = try {
+            android.util.Base64.decode(image.substringAfter("base64,"), android.util.Base64.DEFAULT)
+        } catch (error: Exception) {
+            call.reject("Could not read the page image."); return
+        }
+        val temp = File(context.cacheDir, "vision-${System.currentTimeMillis()}.jpg")
+        executor.execute {
+            try {
+                temp.writeBytes(bytes)
+                val text = StringBuilder()
+                sessions.describe(found.path, temp.absolutePath, "Describe this page's charts, figures and tables in at most 200 characters.") { chunk, done ->
+                    if (chunk.startsWith("error:")) text.append(chunk) else text.append(chunk)
+                    if (done) {
+                        val answer = text.toString().trim().removePrefix("error:").take(200)
+                        activity?.runOnUiThread {
+                            if (text.startsWith("error:")) call.reject(answer)
+                            else call.resolve(JSObject().put("ok", true).put("text", answer))
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                activity?.runOnUiThread { call.reject(error.message ?: "Vision failed.") }
+            } finally {
+                temp.delete()
+            }
+        }
+    }
+
+    @PluginMethod
+    fun speech(call: PluginCall) {
+        val text = call.getString("text") ?: run { call.reject("Text to speak is required."); return }
+        val speak = textToSpeech ?: TextToSpeech(context.applicationContext) { status ->
+            if (status != TextToSpeech.SUCCESS) activity?.runOnUiThread { call.reject("Speech is unavailable.") }
+        }.also { textToSpeech = it }
+        speak.language = Locale.getDefault()
+        speak.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "studyguide-read")
+        call.resolve(JSObject().put("ok", true))
+    }
+
+    @PluginMethod
+    fun listen(call: PluginCall) {
+        val helper = SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+        recognizer = helper
+        helper.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) {
+                activity?.runOnUiThread { call.reject("Speech recognition failed ($error).") }
+                helper.destroy()
+            }
+            override fun onResults(results: Bundle?) {
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                activity?.runOnUiThread { call.resolve(JSObject().put("ok", true).put("text", text)) }
+                helper.destroy()
+            }
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        helper.startListening(intent)
+    }
+}
