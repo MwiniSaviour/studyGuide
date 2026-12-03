@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from "./pdf";
 import { ocrSession } from "./lib/ocr";
+import { notesFor, withNotes } from "./presentationNotes";
 
 const MAX_DOC_CHARS = 400_000;
 
@@ -8,7 +9,8 @@ const textCache = new WeakMap<PDFDocumentProxy, { version: number; text: Promise
 
 export function documentText(pdf: PDFDocumentProxy) {
   const session = ocrSession(pdf);
-  const version = session?.version ?? 0;
+  const notes = notesFor(pdf);
+  const version = (session?.version ?? 0) + notes.length * 1000;
   const hit = textCache.get(pdf);
   if (hit?.version === version) return hit.text;
   const text = (async () => {
@@ -26,7 +28,7 @@ export function documentText(pdf: PDFDocumentProxy) {
       text += block;
     }
     const recognized = !!session && (session.embedded.size > 0 || [...session.pages.values()].some((items) => items.length));
-    return { text, truncated, recognized };
+    return { text: withNotes(text, notes), truncated, recognized };
   })();
   textCache.set(pdf, { version, text });
   return text;

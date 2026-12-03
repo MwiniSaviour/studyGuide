@@ -11,7 +11,7 @@ const { captureWebpage } = require("./webpage.cjs");
 const { guardSession, resolveDestination } = require("./network.cjs");
 const { safePdfName } = require("./filenames.cjs");
 const { csp } = require("./csp.cjs");
-const { WORD_FILE, openWord } = require("./convert.cjs");
+const { OFFICE_FILE, openWord } = require("./convert.cjs");
 const { registerPrinting } = require("./printing.cjs");
 const { MAX_DOCUMENT_BYTES, checkDiskPath, resolvePath, readRegular } = require("./document-files.cjs");
 
@@ -59,7 +59,7 @@ protocol.registerSchemesAsPrivileged([
 
 let win = null;
 let printMenuItem = null;
-const OPENABLE = /\.(pdf|docx?)$/i;
+const OPENABLE = /\.(pdf|docx?|pptx?)$/i;
 const pendingFiles = filesFromArgs(process.argv);
 let rendererReady = false;
 
@@ -94,7 +94,7 @@ async function sendFiles(files) {
 async function sendFile(file) {
   const target = win;
   if (!file || !target) return;
-  if (WORD_FILE.test(file)) return sendWordFile(file, target);
+  if (OFFICE_FILE.test(file)) return sendWordFile(file, target);
   try {
     checkDiskPath(file);
     const data = await readRegular(await resolvePath(file));
@@ -607,7 +607,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     // Word documents picked or dropped in studyGuide (PDFs are read by the page itself).
     handle("studyguide:open-document", (_event, file) => {
-      if (typeof file !== "string" || !WORD_FILE.test(file) || !path.isAbsolute(file)) throw new Error("Not a Word document");
+      if (typeof file !== "string" || !OFFICE_FILE.test(file) || !path.isAbsolute(file)) throw new Error("Not an Office document");
       return openWord(file, (msg) => logConvert(`${file}: ${msg}`));
     });
     // Course folders are read here so the page only receives the PDF bytes it will actually import.
@@ -623,7 +623,7 @@ if (!app.requestSingleInstanceLock()) {
           const full = path.join(dir, entry.name);
           const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
           if (entry.isDirectory()) { await walk(full, relative); continue; }
-          if (!entry.isFile() || !/\.pdf$/i.test(entry.name)) continue;
+          if (!entry.isFile() || !/\.(pdf|pptx)$/i.test(entry.name)) continue;
           const stat = await fs.promises.stat(full);
           if (stat.size > MAX_RECENT_FILE_BYTES || bytes + stat.size > 200 * 1024 * 1024 || files.length >= 200) continue;
           bytes += stat.size;

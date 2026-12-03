@@ -1,4 +1,4 @@
-const SUPPORTED = /\.pdf$/i;
+const SUPPORTED = /\.(pdf|pptx)$/i;
 const MAX_FILES = 200;
 const MAX_BYTES = 200 * 1024 * 1024;
 
@@ -61,7 +61,7 @@ async function desktopSource(): Promise<{ name: string; files: FolderFile[] } | 
     files: picked.files.map(item => ({
       name: item.name,
       path: item.path,
-      file: new File([new Uint8Array(item.data)], item.name, { type: "application/pdf" }),
+      file: new File([new Uint8Array(item.data)], item.name, { type: /\.pptx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.presentationml.presentation" : "application/pdf" }),
     })),
   };
 }
@@ -112,7 +112,7 @@ export async function pickCourseFolder(): Promise<FolderSelection | null> {
   const files: FolderFile[] = [];
   let bytes = 0;
   for (const item of picked.files) {
-    if (!SUPPORTED.test(item.name)) { skipped.push(`${item.path} (not a PDF)`); continue; }
+    if (!SUPPORTED.test(item.name)) { skipped.push(`${item.path} (not a PDF or PPTX)`); continue; }
     if (files.length >= MAX_FILES) { skipped.push(`${item.path} (folder limit reached)`); continue; }
     if (bytes + item.file.size > MAX_BYTES) { skipped.push(`${item.path} (folder too large)`); continue; }
     bytes += item.file.size;

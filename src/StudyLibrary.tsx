@@ -285,7 +285,7 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
                     </label>
                   )}
                   {course.documents.length === 0 && (course.links?.length ?? 0) === 0 &&
-                    <p className="study-course-empty">Add a PDF, Word document, or link to get started.</p>}
+                    <p className="study-course-empty">Add a PDF, Word document, presentation, or link to get started.</p>}
                 </div>
               )}
             </section>

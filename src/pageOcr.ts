@@ -45,7 +45,7 @@ async function readWords(page: PDFPageProxy, worker: OcrWorker, signal: AbortSig
     signal.throwIfAborted();
     const bytes = new Uint8Array(await png.arrayBuffer());
     signal.throwIfAborted();
-    const { data } = await worker.recognize(bytes, {}, { blocks: true, text: false });
+    const { data } = await worker.recognize(bytes as unknown as Buffer, {}, { blocks: true, text: false });
     signal.throwIfAborted();
     const lines = (data.blocks ?? []).flatMap(block => block.paragraphs.flatMap(p => p.lines));
     return toItems(lines, viewport);

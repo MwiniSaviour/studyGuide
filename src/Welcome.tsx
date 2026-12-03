@@ -238,13 +238,13 @@ function CourseCard({
         }}
       >
         <input ref={inputRef} type="file" multiple hidden accept={window.studyGuideDesktop
-          ? "application/pdf,.pdf,.doc,.docx" : "application/pdf,.pdf"}
+          ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx"}
           onChange={event => importFiles(event.currentTarget.files)} />
         <button className="library-import-button" disabled={loading} onClick={() => inputRef.current?.click()}>
           <Icon name="upload" size={15} />
           <span>{loading ? "Opening…" : "Import documents"}</span>
         </button>
-        <span className="library-import-hint">Drop PDFs{window.studyGuideDesktop ? " or Word files" : ""} here</span>
+        <span className="library-import-hint">Drop PDFs{window.studyGuideDesktop ? ", Word files, or presentations" : " or PPTX"} here</span>
         <button className="library-import-url" disabled={loading} onClick={onImportUrl}>
           <Icon name="link" size={13} /> From URL
         </button>

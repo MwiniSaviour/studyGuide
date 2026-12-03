@@ -13,6 +13,8 @@ import { loadPdf, copyPdfPages, thumbnailDataUrl, type PDFDocumentProxy } from "
 import { contentKey, getRecent, MAX_RECENT_FILE_BYTES, onStoredDataCleared, removeRecent, saveRecent, updateLastPage } from "./recent";
 import { readPdfBlob, readPdfResponse } from "./pdfInput";
 import { getCourseDocument, saveCourseDocument, saveCourseFile } from "./courseFiles";
+import { loadNotes, rememberNotes, saveNotes } from "./presentationNotes";
+import { convertPptx } from "./pptx";
 import { filesIn, pickCourseFolder, type FolderNode, type FolderSelection } from "./folderImport";
 import { draftChanged, type DraftPage, type PageDraft } from "./organize";
 import { FIT_SCALES, readView, writeView, type ReadingView } from "./session";
@@ -619,7 +621,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   const openBytes = useCallback(
     async (name: string, data: Uint8Array, password?: string, signal = beginOpen(), initialPage?: number,
-      edit?: { doc: OpenDoc; change: PdfChange }, exported?: OpenDoc, exportedPages?: DraftPage[]) => {
+      edit?: { doc: OpenDoc; change: PdfChange }, exported?: OpenDoc, exportedPages?: DraftPage[], notes?: SlideNote[]) => {
       const revision = edit?.doc;
       const viewer = viewerRef.current!;
       setLoading(true);
@@ -629,6 +631,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         const pdf = await loadPdf(data, signal, password);
         unattached = pdf;
         const id = await contentKey(data);
+        const activeNotes = notes?.length ? notes : await loadNotes(id);
+        if (activeNotes.length) { rememberNotes(pdf, activeNotes); if (notes?.length) void saveNotes(id, activeNotes); }
         signal.throwIfAborted();
         const existing = revision ? undefined : await getRecent(id);
         const historyAllowed = !password && data.byteLength <= MAX_RECENT_FILE_BYTES && (revision ? revision.historyAllowed :
@@ -739,14 +743,14 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     [beginOpen, tabs, tabKey],
   );
 
-  const openBlob = useCallback(async (name: string, blob: Blob) => {
+  const openBlob = useCallback(async (name: string, blob: Blob, notes?: SlideNote[]) => {
     const signal = beginOpen();
     setLoading(true);
     setError(null);
     try {
       const data = await readPdfBlob(blob, signal);
       if (signal.aborted) return true;
-      return await openBytes(name, data, undefined, signal) ?? false;
+      return await openBytes(name, data, undefined, signal, undefined, undefined, undefined, undefined, notes) ?? false;
     } catch (error) {
       if (!signal.aborted) {
         setLoading(false);
@@ -759,10 +763,13 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   const openFiles = useCallback((files: FileList, courseId?: string) => {
     tabs.open(Array.from(files, (file): OpenSource => {
-      if (window.studyGuideDesktop && /\.docx?$/i.test(file.name))
+      if (window.studyGuideDesktop && /\.(docx?|pptx?)$/i.test(file.name))
         return { kind: "word", name: file.name, file, courseId };
+      if (/\.pptx$/i.test(file.name)) return { kind: "presentation", name: file.name, blob: file, courseId };
+      if (/\.ppt$/i.test(file.name))
+        return { kind: "error", name: file.name, message: "Legacy .ppt needs the desktop app, or save it as .pptx." };
       if (file.type && file.type !== "application/pdf" && !/\.pdf$/i.test(file.name))
-        return { kind: "error", name: file.name, message: `“${file.name}” isn't a PDF.` };
+        return { kind: "error", name: file.name, message: `“${file.name}” isn't a PDF or presentation.` };
       return { kind: "blob", name: file.name, blob: file, courseId };
     }));
   }, [tabs]);
@@ -788,7 +795,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const input = document.createElement("input");
     input.type = "file";
     input.multiple = true;
-    input.accept = window.studyGuideDesktop ? "application/pdf,.pdf,.doc,.docx" : "application/pdf,.pdf";
+    input.accept = window.studyGuideDesktop ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx";
     input.onchange = () => { if (input.files?.length) openFiles(input.files); };
     input.click();
   }, [openFiles]);
@@ -1323,13 +1330,14 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const open = async (source: OpenSource) => {
       switch (source.kind) {
         case "bytes":
-          await openBytes(source.name, new Uint8Array(source.data.buffer, source.data.byteOffset, source.data.byteLength), source.password);
+          await openBytes(source.name, new Uint8Array(source.data.buffer, source.data.byteOffset, source.data.byteLength), source.password,
+            undefined, undefined, undefined, undefined, undefined, source.notes);
           if (source.note && docRef.current?.name === source.name) flash(source.note);
           break;
         case "blob":
           {
             const previous = docRef.current;
-            const opened = await openBlob(source.name, source.blob);
+            const opened = await openBlob(source.name, source.blob, source.notes);
             if (!opened && source.recentId) void removeRecent(source.recentId);
             else if (opened && source.courseId && docRef.current && docRef.current !== previous) {
             await attachToCourse(source.courseId, { id: docRef.current.id, name: docRef.current.name });
@@ -1343,7 +1351,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             const file = await window.studyGuideDesktop!.openDocument(source.file);
             if (signal.aborted) return;
             setToast(null);
-            const opened = await openBytes(file.name, new Uint8Array(file.data), undefined, signal);
+            const opened = await openBytes(file.name, new Uint8Array(file.data), undefined, signal,
+              undefined, undefined, undefined, undefined, [...(file.notes ?? []), ...(source.notes ?? [])]);
             if (opened && source.courseId && docRef.current) {
               await attachToCourse(source.courseId, { id: docRef.current.id, name: docRef.current.name });
             }
@@ -1352,6 +1361,25 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             if (signal.aborted) return;
             setToast(null); setLoading(false); tabs.failed(tabKey);
             setError(`Couldn't convert “${source.name}” to PDF. ${(error as Error).message}`);
+          }
+          break;
+        }
+        case "presentation": {
+          const signal = beginOpen();
+          setLoading(true); setError(null); setToast(`Converting ${source.name}…`);
+          try {
+            const result = await convertPptx(source.blob, signal);
+            if (signal.aborted) return;
+            setToast(null);
+            const opened = await openBytes(source.name.replace(/\.pptx$/i, ".pdf"), result.data, undefined, signal,
+              undefined, undefined, undefined, undefined, result.notes);
+            if (opened && source.courseId && docRef.current) {
+              await attachToCourse(source.courseId, { id: docRef.current.id, name: docRef.current.name });
+            }
+          } catch (error) {
+            if (signal.aborted) return;
+            setToast(null); setLoading(false); tabs.failed(tabKey);
+            setError(`Couldn't convert “${source.name}”. ${(error as Error).message}`);
           }
           break;
         }
@@ -1651,12 +1679,16 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const signal = new AbortController().signal;
     for (const item of files) {
       try {
-        const data = await readPdfBlob(item.file, signal);
+        const presentation = /\.pptx$/i.test(item.name);
+        const converted = presentation ? await convertPptx(item.file, signal) : null;
+        const data = converted?.data ?? await readPdfBlob(item.file, signal);
         const id = await contentKey(data);
         const pdf = await loadPdf(data, signal);
-        if (!await saveCourseFile({ id, name: item.name, size: data.byteLength, pages: pdf.numPages, addedAt: Date.now(), data: item.file })) continue;
+        const name = presentation ? item.name.replace(/\.pptx$/i, ".pdf") : item.name;
+        if (converted?.notes.length) { rememberNotes(pdf, converted.notes); await saveNotes(id, converted.notes); }
+        if (!await saveCourseFile({ id, name, size: data.byteLength, pages: pdf.numPages, addedAt: Date.now(), data: new Blob([new Uint8Array(data)], { type: "application/pdf" }) })) continue;
         ids.set(item.path, id);
-        documents.push({ id, name: item.name });
+        documents.push({ id, name });
       } catch { /* a damaged file is reported as skipped */ }
     }
     if (!documents.length) return { imported: 0, skipped: files.length };

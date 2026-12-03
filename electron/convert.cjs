@@ -11,7 +11,9 @@ const { fileURLToPath, pathToFileURL } = require("node:url");
 const { systemPowerShell } = require("./windows-powershell.cjs");
 const { MAX_DOCUMENT_BYTES, MAX_HTML_BYTES, tooLarge, readRegular, stageWord, pdfName, cachedPdf, rememberPdf } = require("./document-files.cjs");
 
-const WORD_FILE = /\.docx?$/i;
+const OFFICE_FILE = /\.(docx?|pptx?)$/i;
+const WORD_FILE = OFFICE_FILE;
+const PRESENTATION_FILE = /\.pptx?$/i;
 const CONVERT_TIMEOUT_MS = 120_000;
 
 function run(command, args, options = {}) {
@@ -56,6 +58,46 @@ async function withWord(source, target) {
   // The paths travel in the environment, so no file name can break out of the script.
   await run(systemPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", WORD_SCRIPT],
     { cwd: path.dirname(source), env: { ...process.env, STUDYGUIDE_SOURCE: source, STUDYGUIDE_TARGET: target } });
+}
+
+// PowerPoint exports slides to PDF at full fidelity and reports speaker notes for the assistant. Macros stay off and
+// the presentation is opened read-only; an instance the user already has open is left open, settings and all.
+const POWERPOINT_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+$ppt = New-Object -ComObject PowerPoint.Application
+$own = -not $ppt.Visible
+$security = $ppt.AutomationSecurity
+try {
+  $ppt.AutomationSecurity = 3
+  $pres = $ppt.Presentations.Open($env:STUDYGUIDE_SOURCE, $true, $false, $false)
+  try {
+    $notes = @()
+    for ($i = 1; $i -le $pres.Slides.Count; $i++) {
+      $text = ''
+      $slide = $pres.Slides.Item($i)
+      if ($slide.HasNotesPage) {
+        foreach ($shape in $slide.NotesSlide.Shapes) {
+          if ($shape.HasTextFrame -and $shape.TextFrame.HasText) { $text += $shape.TextFrame.TextRange.Text + "\`n" }
+        }
+      }
+      $notes += @{ page = $i; text = $text.Trim() }
+    }
+    $pres.SaveAs($env:STUDYGUIDE_TARGET, 32)
+    @{ notes = @($notes) } | ConvertTo-Json -Compress -Depth 5
+  } finally { $pres.Close() }
+} finally {
+  try { $ppt.AutomationSecurity = $security } catch {}
+  try { if ($own -and $ppt.Presentations.Count -eq 0) { $ppt.Quit() } } catch {}
+  [void][Runtime.InteropServices.Marshal]::ReleaseComObject($ppt)
+}`;
+
+async function withPowerPoint(source, target) {
+  const output = await run(systemPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", POWERPOINT_SCRIPT],
+    { cwd: path.dirname(source), env: { ...process.env, STUDYGUIDE_SOURCE: source, STUDYGUIDE_TARGET: target } });
+  try {
+    const parsed = JSON.parse(output.trim());
+    return Array.isArray(parsed.notes) ? parsed.notes : [];
+  } catch { return []; }
 }
 
 function libreOffice() {
@@ -183,22 +225,25 @@ async function convertStaged(source, dir, title, log) {
     failures.push(`${converter}: ${error.stderr || error.message}`);
     log(`${converter} failed after ${Date.now() - started} ms: ${error.stderr || error.message}`);
   };
-  if (process.platform === "win32" && (!only || only === "word")) {
-    const target = path.join(dir, "word.pdf");
+  const presentation = PRESENTATION_FILE.test(source);
+  if (process.platform === "win32" && (!only || only === "word" || only === "powerpoint")) {
+    const target = path.join(dir, presentation ? "presentation.pdf" : "word.pdf");
     try {
-      await withWord(source, target);
-      return await readRegular(target);
-    } catch (error) { fail("Word", error); }
+      const notes = presentation ? await withPowerPoint(source, target) : (await withWord(source, target), []);
+      return { data: await readRegular(target), notes };
+    } catch (error) { fail(presentation ? "PowerPoint" : "Word", error); }
   }
   const soffice = (!only || only === "libreoffice") && libreOffice();
   if (soffice) {
-    try { return await readRegular(await withLibreOffice(soffice, source, dir)); }
+    try { return { data: await readRegular(await withLibreOffice(soffice, source, dir)), notes: [] }; }
     catch (error) { fail("LibreOffice", error); }
   }
-  if (!only || only === "builtin") {
-    try { return await builtIn(source, dir, title); }
+  if (!presentation && (!only || only === "builtin")) {
+    try { return { data: await builtIn(source, dir, title), notes: [] }; }
     catch (error) { fail("studyGuide", error); }
   }
+  if (presentation) throw Object.assign(new Error(failures.join("\n") || "no presentation converter"),
+    { userMessage: "Converting presentations needs PowerPoint or LibreOffice. Install either one, or save the file as a PDF." });
   throw Object.assign(new Error(failures.join("\n")), { userMessage: "The document may be damaged or protected with a password." });
 }
 
@@ -212,7 +257,7 @@ async function convertDocument(file, log) {
     const cached = await cachedPdf(profile, staged);
     if (cached) return cached;
     const original = path.basename(file);
-    const data = await convertStaged(source, dir, path.parse(original).name, log);
+    const { data, notes } = await convertStaged(source, dir, path.parse(original).name, log);
     if (staged.location) {
       try {
         const ready = path.join(dir, "publish.pdf");
@@ -221,11 +266,11 @@ async function convertDocument(file, log) {
         if (index) {
           const name = pdfName(staged.location.name, index);
           await rememberPdf(profile, staged, index, data).catch((error) => log(error.message));
-          return { name, data, note: `Saved ${name} next to ${original}.` };
+          return { name, data, notes, note: `Saved ${name} next to ${original}.` };
         }
       } catch (error) { log(error.message); }
     }
-    return { name: pdfName(original), data };
+    return { name: pdfName(original), data, notes };
   } finally {
     await fs.promises.rm(dir, { recursive: true, force: true }).catch((error) => log(error.message));
   }
@@ -239,4 +284,4 @@ function openWord(file, log = () => {}) {
   return result;
 }
 
-module.exports = { WORD_FILE, openWord };
+module.exports = { WORD_FILE, OFFICE_FILE, PRESENTATION_FILE, openWord, openDocument: openWord };

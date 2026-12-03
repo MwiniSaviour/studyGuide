@@ -4,9 +4,9 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("studyGuideDesktop", {
   getPrinters: () => ipcRenderer.invoke("studyguide:printers"),
   printSheets: (job) => ipcRenderer.invoke("studyguide:print-sheets", job),
-  /** Called with (name, data, note?) whenever a PDF is opened from Explorer, or a Word document has been converted. */
+  /** Called with (name, data, note?, token?, notes?) whenever an Office document has been converted or a PDF opened. */
   onOpenFile(callback) {
-    const listener = (_e, file) => callback(file.name, new Uint8Array(file.data), file.note ?? undefined, file.token);
+    const listener = (_e, file) => callback(file.name, new Uint8Array(file.data), file.note ?? undefined, file.token, file.notes ?? undefined);
     ipcRenderer.on("studyguide:open-file", listener);
     return () => ipcRenderer.removeListener("studyguide:open-file", listener);
   },
@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     return () => ipcRenderer.removeListener("studyguide:menu-command", listener);
   },
   setCanPrint: (enabled) => ipcRenderer.send("studyguide:can-print", !!enabled),
-  /** Returns the converted PDF to the tab that opened the Word document. */
+  /** Returns the converted PDF and speaker notes to the tab that opened the Office document. */
   openDocument: (file) => ipcRenderer.invoke("studyguide:open-document", webUtils.getPathForFile(file)),
   async pickCourseFolder() {
     const picked = await ipcRenderer.invoke("studyguide:pick-course-folder");

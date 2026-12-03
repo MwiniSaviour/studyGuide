@@ -6,19 +6,21 @@ interface UpdateStatus {
   checkedAt?: number;
 }
 
+interface SlideNote { page: number; text: string }
+
 // Present only when studyGuide runs as the desktop app (see electron/preload.cjs).
 interface StudyGuideDesktop {
   getPrinters(): Promise<{ name: string; displayName: string; isDefault: boolean }[]>;
   printSheets(job: { images: string[]; paper: "Letter" | "A4" | "Legal"; landscape: boolean; dpi: 150 | 300 | 600;
     copies: number; printer: string; booklet: boolean }): Promise<{ ok: boolean; error?: string }>;
   /** `note` says where a converted Word document's PDF was saved. */
-  onOpenFile(callback: (name: string, data: Uint8Array, note?: string, token?: string) => void): () => void;
+  onOpenFile(callback: (name: string, data: Uint8Array, note?: string, token?: string, notes?: SlideNote[]) => void): () => void;
   onConverting(callback: (name: string, token: string) => void): () => void;
   onOpenFailed(callback: (message: string, token: string) => void): () => void;
   onTabCommand(callback: (command: "new" | "close" | "next" | "previous") => void): () => void;
   onMenuCommand(callback: (command: "print") => void): () => void;
   setCanPrint(enabled: boolean): void;
-  openDocument(file: File): Promise<{ name: string; data: Uint8Array; note?: string }>;
+  openDocument(file: File): Promise<{ name: string; data: Uint8Array; note?: string; notes?: SlideNote[] }>;
   pickCourseFolder(): Promise<{ name: string; files: { name: string; path: string; data: Uint8Array }[] } | null>;
   ready(): Promise<boolean>;
   /** Null when the user declines to open an address on their computer or local network, or the request is stopped. */
