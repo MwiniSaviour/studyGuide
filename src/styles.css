@@ -697,6 +697,7 @@ kbd {
   background: var(--accent-soft);
 }
 .reader-player {
+  --reader-glass: color-mix(in srgb, var(--surface) 56%, transparent);
   position: fixed;
   left: 50%;
   bottom: 68px;
@@ -706,10 +707,58 @@ kbd {
   display: flex;
   flex-direction: column;
   padding: 13px 15px 12px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid color-mix(in srgb, var(--line-strong) 76%, transparent);
   border-radius: 16px;
+  color: var(--text);
+  background: linear-gradient(150deg,
+    color-mix(in srgb, var(--surface) 66%, transparent),
+    var(--reader-glass));
+  -webkit-backdrop-filter: blur(22px) saturate(1.55);
+  backdrop-filter: blur(22px) saturate(1.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    0 2px 9px rgba(20, 18, 14, 0.06),
+    0 20px 48px -18px rgba(20, 18, 14, 0.3);
+}
+[data-theme="dark"] .reader-player {
+  --reader-glass: color-mix(in srgb, var(--surface) 62%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 1px rgba(255, 255, 255, 0.03),
+    0 22px 52px -18px rgba(0, 0, 0, 0.8);
+}
+.app[data-night] .reader-player {
+  --bg: #141416;
+  --surface: #232325;
+  --surface-2: #1b1b1d;
+  --hover: rgba(255, 255, 255, 0.07);
+  --text: #f0efeb;
+  --text-2: #b2afa8;
+  --text-3: #817d76;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --accent: #f0664f;
+  --accent-soft: rgba(255, 138, 112, 0.2);
+  --accent-text: #ff9b86;
+  --reader-glass: color-mix(in srgb, #1b1b1d 60%, transparent);
+  color-scheme: dark;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 1px rgba(255, 255, 255, 0.04),
+    0 22px 52px -18px rgba(0, 0, 0, 0.82);
+}
+[data-theme="dark"] .reader-voice-field select,
+[data-theme="dark"] .reader-speed select,
+.app[data-night] .reader-voice-field select,
+.app[data-night] .reader-speed select {
+  color-scheme: dark;
+}
+.reader-player option {
   background: var(--surface);
-  box-shadow: var(--shadow-lg);
+  color: var(--text);
+}
+::highlight(studyguide-read-word) {
+  background-color: rgba(255, 197, 66, 0.58);
 }
 .reader-head {
   display: flex;
@@ -768,18 +817,30 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.reader-heart {
+.reader-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin: -3px -4px 0 0;
+}
+.reader-heart,
+.reader-follow {
   width: 30px;
   height: 30px;
   flex: none;
   display: grid;
   place-items: center;
-  margin: -3px -4px 0 0;
   border-radius: 50%;
   color: var(--text-3);
   transition: background 0.15s, color 0.15s;
 }
-.reader-heart:not(:disabled):hover {
+.reader-follow {
+  width: 28px;
+  height: 28px;
+}
+.reader-heart:not(:disabled):hover,
+.reader-follow:not(:disabled):hover {
   background: var(--hover);
   color: var(--text);
 }
@@ -789,6 +850,11 @@ kbd {
 }
 .reader-heart.active svg {
   fill: currentColor;
+}
+.reader-follow.active,
+.reader-follow.active:not(:disabled):hover {
+  color: var(--accent-text);
+  background: var(--accent-soft);
 }
 .reader-wave {
   display: flex;

@@ -3,11 +3,13 @@ import { documentText } from "./documentText";
 import { Icon } from "./icons";
 import type { PDFDocumentProxy } from "./pdf";
 import { readSetting, writeSetting } from "./preferences";
+import { clearReadingHighlight, highlightReadingWord, wordAt, wordsWithOffsets } from "./readingHighlight";
 import { formatClock, readingPosition } from "./readingPosition";
 import { readingChunks, selectVoiceModels, type ReadingChunk } from "./voiceModels";
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const DEFAULT_VOICE_KEY = "studyguide:default-voice";
+const HIGHLIGHT_KEY = "studyguide:read-highlight";
 const WAVE = Array.from({ length: 52 }, (_, index) => {
   const middle = 1 - Math.abs(index - 25.5) / 25.5;
   const ripple = Math.sin(index * 1.18) * 0.14 + Math.sin(index * 0.47 + 1.3) * 0.1;
@@ -39,14 +41,57 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [voice, setVoice] = useState("");
   const [defaultVoice, setDefaultVoice] = useState(() => readSetting(DEFAULT_VOICE_KEY) ?? "");
+  const [follow, setFollow] = useState(() => readSetting(HIGHLIGHT_KEY) === "1");
   const [notice, setNotice] = useState("");
   const state = useRef<ReadingState>({ chunks: [], index: 0, playing: false, rate: 1, voice: "" });
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
   const alive = useRef(true);
+  const followRef = useRef(follow);
+  const followTimer = useRef<number | null>(null);
+  const lastChar = useRef(0);
+  const lastNativeIndex = useRef(-1);
+
+  useEffect(() => { followRef.current = follow; }, [follow]);
+
+  const clearFollowTimer = () => {
+    if (followTimer.current !== null) {
+      window.clearTimeout(followTimer.current);
+      followTimer.current = null;
+    }
+  };
+
+  const highlightWord = (chunk: ReadingChunk, charIndex: number) => {
+    if (!followRef.current) return;
+    const word = wordAt(chunk.text, charIndex);
+    if (word) highlightReadingWord(chunk.page, word.text);
+  };
+
+  const startWordFallback = (chunk: ReadingChunk | undefined, from = 0) => {
+    clearFollowTimer();
+    if (!chunk || !followRef.current || !alive.current) return;
+    const words = wordsWithOffsets(chunk.text);
+    let word = words.findIndex(item => item.end > from);
+    if (word < 0) return;
+    highlightReadingWord(chunk.page, words[word].text);
+    word += 1;
+    const next = () => {
+      if (!alive.current || !followRef.current || !state.current.playing) return;
+      const item = words[word];
+      if (!item) return;
+      highlightReadingWord(chunk.page, item.text);
+      word += 1;
+      followTimer.current = window.setTimeout(next, Math.max(140, Math.min(900, item.text.length * 58 / state.current.rate)));
+    };
+    if (word < words.length) followTimer.current = window.setTimeout(next, 380);
+  };
 
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; };
+    return () => {
+      alive.current = false;
+      clearFollowTimer();
+      clearReadingHighlight();
+    };
   }, []);
 
   useEffect(() => {
@@ -64,10 +109,23 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     if (!native || !ai?.onEvent) return;
     return ai.onEvent(event => {
       if (event.id !== "reading") return;
+      const chunk = typeof event.index === "number" ? state.current.chunks[event.index] : undefined;
+      const hasWord = typeof event.wordStart === "number" && typeof event.wordEnd === "number" && !!chunk && event.wordEnd > event.wordStart;
+      if (hasWord) {
+        clearFollowTimer();
+        lastChar.current = event.wordStart!;
+        if (followRef.current) highlightReadingWord(chunk.page, chunk.text.slice(event.wordStart!, event.wordEnd!));
+      }
+      if (typeof event.index === "number" && event.index !== lastNativeIndex.current) {
+        lastNativeIndex.current = event.index;
+        if (event.playing && followRef.current && !hasWord) startWordFallback(state.current.chunks[event.index], 0);
+      }
       if (typeof event.index === "number") setIndex(event.index);
       if (typeof event.playing === "boolean") setPlaying(event.playing);
       if (typeof event.page === "number") onGoToPage(event.page);
       if (event.playing === false && typeof event.index === "number" && event.index >= state.current.chunks.length) {
+        clearFollowTimer();
+        clearReadingHighlight();
         setActive(false);
         setIndex(0);
         update({ playing: false, index: 0 });
@@ -108,15 +166,29 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     setIndex(start);
     setPlaying(true);
     onGoToPage(chunk.page);
+    clearFollowTimer();
+    lastChar.current = 0;
+    if (followRef.current) highlightWord(chunk, 0);
     const utterance_ = new SpeechSynthesisUtterance(chunk.text);
     utterance_.rate = current.rate;
     utterance_.lang = navigator.language || "en-US";
     const chosen = speechSynthesis.getVoices().find(item => item.name === current.voice);
     if (chosen) utterance_.voice = chosen;
+    utterance_.onstart = () => {
+      if (utterance.current === utterance_ && followRef.current) startWordFallback(chunk, 0);
+    };
+    utterance_.onboundary = event => {
+      if (utterance.current !== utterance_) return;
+      clearFollowTimer();
+      lastChar.current = event.charIndex ?? 0;
+      highlightWord(chunk, lastChar.current);
+    };
     utterance_.onend = () => {
+      clearFollowTimer();
       if (utterance.current === utterance_ && state.current.playing) speak(start + 1);
     };
     utterance_.onerror = () => {
+      clearFollowTimer();
       if (utterance.current !== utterance_) return;
       if (state.current.playing) {
         setNotice("Speech stopped on this device.");
@@ -154,6 +226,9 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
       }
       update({ playing: true, index: start });
       setPlaying(true);
+      lastNativeIndex.current = start;
+      lastChar.current = 0;
+      if (followRef.current) startWordFallback(chunks[start], 0);
       return true;
     } catch {
       setNotice("This device could not start reading.");
@@ -183,6 +258,7 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
   const toggle = async () => {
     if (!active) { await begin(true); return; }
     if (playing) {
+      clearFollowTimer();
       try {
         if (native) await ai?.pauseReading?.();
         else if (speechAvailable) speechSynthesis.pause();
@@ -209,6 +285,7 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     }
     update({ playing: true });
     setPlaying(true);
+    if (followRef.current) startWordFallback(state.current.chunks[state.current.index], lastChar.current);
   };
 
   const stop = async () => {
@@ -218,7 +295,11 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     } catch {
       setNotice("Reading could not be stopped.");
     }
+    clearFollowTimer();
+    clearReadingHighlight();
     utterance.current = null;
+    lastChar.current = 0;
+    lastNativeIndex.current = -1;
     update({ playing: false, index: 0 });
     setPlaying(false);
     setIndex(0);
@@ -239,6 +320,9 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     if (state.current.playing) {
       if (native) void startNative(next, chunks);
       else if (speechAvailable) { speechSynthesis.cancel(); speak(next); }
+    } else if (followRef.current) {
+      clearFollowTimer();
+      highlightWord(chunks[next], 0);
     }
   };
 
@@ -248,6 +332,7 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     if (native) {
       const pending = ai?.setReadingRate?.(value);
       if (pending) void pending.catch(() => setNotice("The reading speed could not be changed."));
+      if (followRef.current && state.current.playing) startWordFallback(state.current.chunks[state.current.index], 0);
     } else if (speechAvailable && state.current.playing) {
       speechSynthesis.cancel();
       speak(state.current.index);
@@ -271,6 +356,22 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
       return;
     }
     setDefaultVoice(next);
+  };
+
+  const toggleFollow = () => {
+    const next = !follow;
+    setFollow(next);
+    followRef.current = next;
+    if (!writeSetting(HIGHLIGHT_KEY, next ? "1" : "")) setNotice("The follow-along setting couldn't be saved.");
+    if (!next) {
+      clearFollowTimer();
+      clearReadingHighlight();
+      return;
+    }
+    const chunk = state.current.chunks[state.current.index];
+    if (!chunk || !active) return;
+    if (state.current.playing) startWordFallback(chunk, lastChar.current);
+    else highlightWord(chunk, 0);
   };
 
   const chunks = state.current.chunks;
@@ -306,16 +407,27 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
               )}
               <span className="reader-document" title={name}>{name}</span>
             </div>
-            <button
-              className={`reader-heart ${isDefaultVoice ? "active" : ""}`}
-              onClick={toggleDefaultVoice}
-              disabled={native || !voice}
-              aria-pressed={isDefaultVoice}
-              title={native ? "This device manages its reading voice" : isDefaultVoice ? "Remove as default voice" : "Use as default voice"}
-              aria-label={native ? "This device manages its reading voice" : isDefaultVoice ? "Remove as default voice" : "Use as default voice"}
-            >
-              <Icon name="heart" size={18} />
-            </button>
+            <div className="reader-actions">
+              <button
+                className={`reader-follow ${follow ? "active" : ""}`}
+                onClick={toggleFollow}
+                aria-pressed={follow}
+                title={follow ? "Stop highlighting the spoken words" : "Highlight the spoken words"}
+                aria-label={follow ? "Stop highlighting the spoken words" : "Highlight the spoken words"}
+              >
+                <Icon name="highlight" size={16} />
+              </button>
+              <button
+                className={`reader-heart ${isDefaultVoice ? "active" : ""}`}
+                onClick={toggleDefaultVoice}
+                disabled={native || !voice}
+                aria-pressed={isDefaultVoice}
+                title={native ? "This device manages its reading voice" : isDefaultVoice ? "Remove as default voice" : "Use as default voice"}
+                aria-label={native ? "This device manages its reading voice" : isDefaultVoice ? "Remove as default voice" : "Use as default voice"}
+              >
+                <Icon name="heart" size={18} />
+              </button>
+            </div>
           </div>
 
           <div className="reader-wave" aria-hidden="true">

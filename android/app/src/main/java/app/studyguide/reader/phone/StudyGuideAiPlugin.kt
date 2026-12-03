@@ -254,10 +254,16 @@ class StudyGuideAiPlugin : Plugin() {
     private val readingReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != ReadingService.ACTION_PROGRESS) return
-            notifyListeners("aiEvent", JSObject().put("id", "reading").put("type", "reading")
+            val event = JSObject().put("id", "reading").put("type", "reading")
                 .put("index", intent.getIntExtra("index", 0))
                 .put("page", intent.getIntExtra("page", 1))
-                .put("playing", intent.getBooleanExtra("playing", false)), true)
+                .put("playing", intent.getBooleanExtra("playing", false))
+            val wordStart = intent.getIntExtra("wordStart", -1)
+            val wordEnd = intent.getIntExtra("wordEnd", -1)
+            if (wordStart >= 0 && wordEnd > wordStart) {
+                event.put("wordStart", wordStart).put("wordEnd", wordEnd)
+            }
+            notifyListeners("aiEvent", event, true)
         }
     }
 

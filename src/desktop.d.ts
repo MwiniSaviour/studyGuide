@@ -85,6 +85,8 @@ interface AiEvent {
   index?: number;
   page?: number;
   playing?: boolean;
+  wordStart?: number;
+  wordEnd?: number;
 }
 
 interface StudyGuideAi {

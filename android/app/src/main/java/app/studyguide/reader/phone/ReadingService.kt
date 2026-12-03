@@ -106,6 +106,12 @@ class ReadingService : Service(), TextToSpeech.OnInitListener {
             override fun onDone(utteranceId: String?) = main.post {
                 if (utteranceId == "reading-$index") advance()
             }
+
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                main.post {
+                    if (utteranceId == "reading-$index" && end > start) publishWord(start, end)
+                }
+            }
         })
         if (playing) speakCurrent()
     }
@@ -297,6 +303,16 @@ class ReadingService : Service(), TextToSpeech.OnInitListener {
                     .setShowActionsInCompactView(0, 1, 2),
             )
             .build()
+    }
+
+    private fun publishWord(start: Int, end: Int) {
+        val page = pages.getOrElse(index) { 1 }
+        sendBroadcast(Intent(ACTION_PROGRESS).setPackage(packageName)
+            .putExtra("index", index)
+            .putExtra("page", page)
+            .putExtra("playing", playing)
+            .putExtra("wordStart", start)
+            .putExtra("wordEnd", end))
     }
 
     private fun publish() {
