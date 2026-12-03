@@ -155,7 +155,7 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   const generateQuiz = async () => {
     const extracted = await readDocument();
     if (!extracted) return;
-    const quiz = buildQuiz(extracted.text);
+    const quiz = buildQuiz(extracted.text, 8, study?.summary ?? []);
     if (!quiz.length) {
       setError("There isn't enough readable text to make a quiz. Recognize more pages or open a text-based PDF.");
       return;
@@ -167,7 +167,7 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   const generateFlashcards = async () => {
     const extracted = await readDocument();
     if (!extracted) return;
-    const flashcards = buildFlashcards(extracted.text);
+    const flashcards = buildFlashcards(extracted.text, 24, study?.summary ?? []);
     if (!flashcards.length) {
       setError("There isn't enough readable text to make flashcards. Recognize more pages or open a text-based PDF.");
       return;
@@ -266,7 +266,6 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
 
   if (!study) return <div className="study-tools-loading" role="status">Loading study materials…</div>;
 
-  const title = docName.replace(/\.(pdf|docx?)$/i, "");
   const actionButton = (label: string, action: () => void) => (
     <button className="study-generate" disabled={busy} onClick={action}>
       {busy ? "Reading document…" : label}
@@ -279,7 +278,7 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
         <section className="study-tool-content">
           <div className="study-tool-title">
             <span className="study-tool-icon"><Icon name="check" size={16} /></span>
-            <div><h2>Practice quiz</h2><p>{title}</p></div>
+            <div><h2>Practice quiz</h2></div>
           </div>
           {study.quiz.length === 0 ? (
             <div className="study-tool-empty">
@@ -327,7 +326,7 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
         <section className="study-tool-content">
           <div className="study-tool-title">
             <span className="study-tool-icon"><Icon name="note" size={16} /></span>
-            <div><h2>Flashcards</h2><p>{title}</p></div>
+            <div><h2>Flashcards</h2></div>
           </div>
           {!study.flashcards.length ? (
             <div className="study-tool-empty">
@@ -374,7 +373,7 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
         <section className="study-tool-content">
           <div className="study-tool-title">
             <span className="study-tool-icon"><Icon name="list" size={16} /></span>
-            <div><h2>Document summary</h2><p>{title}</p></div>
+            <div><h2>Document summary</h2></div>
           </div>
           {!study.summary.length ? (
             <div className="study-tool-empty">

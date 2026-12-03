@@ -7,7 +7,9 @@ const instructions = [
   "Use the document to answer. Cite specific information like (p. 12). If a selection accompanies a question, focus on that passage.",
   "If text is missing, explain that you can work from quoted passages. If truncated, mention when an answer might depend on later pages.",
   "Say when the document does not answer a question. Clearly label any general knowledge you add.",
-  "Be concise. Use short paragraphs, lists, and light Markdown. Use LaTeX \\( ... \\) for inline math and \\[ ... \\] for display math, outside code blocks.",
+  "Use plain words. Give a one-sentence definition of each term. Give at most one short example when it helps. Keep sentences short.",
+  "Do not use headings, titles, or section names. Do not repeat the document's name. Start with the answer; no preamble, no closing remarks, no filler.",
+  "Answer with words only unless a list or a formula is needed. Be concise. Use LaTeX \\( ... \\) for inline math and \\[ ... \\] for display math, outside code blocks.",
 ].join("\n");
 
 function instructionsFor(document) {

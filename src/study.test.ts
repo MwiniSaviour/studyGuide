@@ -44,6 +44,29 @@ describe("study material generation", () => {
     expect(buildFlashcards("[Page 1]\nShort text.")).toEqual([]);
   });
 
+  it("summarizes plain lines without sentence punctuation", () => {
+    const lines = ["[Page 1]", "photosynthesis makes glucose from sunlight", "chlorophyll absorbs light in leaves", "glucose stores chemical energy"];
+    expect(buildSummary(lines.join("\n")).length).toBeGreaterThan(0);
+  });
+
+  it("makes flashcards with a bare term and a short definition", () => {
+    const cards = buildFlashcards("[Page 1]\nEntropy is a measure of disorder in a system.\nA cell is the smallest unit of life.");
+    expect(cards[0].front).toBe("Entropy");
+    expect(cards[0].back.length).toBeLessThan(120);
+    expect(cards[0].back).not.toContain("What does");
+    expect(cards[0].back).toContain("measure of disorder");
+  });
+
+  it("reuses a saved summary when making cards", () => {
+    const cards = buildFlashcards("[Page 1]\nOrdinary paragraph with other words here.", 24, ["Mitochondria is the organelle that releases energy."]);
+    expect(cards.some(card => card.front === "Mitochondria")).toBe(true);
+  });
+
+  it("reuses a saved summary when making quiz questions", () => {
+    const quiz = buildQuiz("[Page 1]\nOrdinary paragraph with other words here.", 8, ["Mitochondria is the organelle that releases energy."]);
+    expect(quiz.some(question => question.explanation.includes("Mitochondria"))).toBe(true);
+  });
+
   it("calculates course progress from reading, quiz scores, and reviewed cards", () => {
     const course = {
       id: "course-1",

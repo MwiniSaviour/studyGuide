@@ -416,8 +416,12 @@ function escapeRegex(text: string) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function buildQuiz(text: string, limit = 8): StudyQuestion[] {
-  const sentences = sourceSentences(text);
+export function buildQuiz(text: string, limit = 8, summary: string[] = []): StudyQuestion[] {
+  const saved = summary.filter(line => typeof line === "string" && line.trim()).map(line => ({
+    page: Number(line.match(/\[Page\s+(\d+)\]/)?.[1] ?? 1),
+    text: line.replace(/\[Page\s+\d+\]/g, "").trim(),
+  })).filter(line => line.text.length >= 35);
+  const sentences = [...saved, ...sourceSentences(text)];
   const allTerms = [...new Set(sentences.flatMap(sentence => termsIn(sentence.text)))];
   if (allTerms.length < 2) return [];
   const questions: StudyQuestion[] = [];
@@ -446,22 +450,40 @@ export function buildQuiz(text: string, limit = 8): StudyQuestion[] {
   return questions;
 }
 
-export function buildFlashcards(text: string, limit = 24): StudyFlashcard[] {
+function cardFrom(sentence: SourceSentence, used: Set<string>): StudyFlashcard | null {
+  const pattern = /^(.*?)\s+(?:is|are|means|refers to)\s+(.+)$/i;
+  const match = sentence.text.match(pattern);
+  const lead = match ? match[1] : termsIn(sentence.text)[0] ?? "";
+  const term = lead.replace(/^(?:a|an|the)\s+/i, "").split(/\s+/)[0].replace(/[^A-Za-z0-9-]/g, "");
+  if (!term || used.has(term.toLowerCase())) return null;
+  const definition = (match ? match[2] : sentence.text)
+    .replace(/[.;,:\s]+$/, "").trim().slice(0, 120);
+  if (!definition) return null;
+  used.add(term.toLowerCase());
+  return {
+    id: `f-${sentence.page}-${used.size}-${term.toLowerCase()}`,
+    front: term,
+    back: definition,
+    page: sentence.page,
+    intervalDays: 0,
+    dueAt: 0,
+    reviews: 0,
+  };
+}
+
+export function buildFlashcards(text: string, limit = 24, summary: string[] = []): StudyFlashcard[] {
   const cards: StudyFlashcard[] = [];
   const used = new Set<string>();
-  for (const sentence of sourceSentences(text)) {
-    const term = termsIn(sentence.text).find(value => !used.has(value.toLowerCase()));
-    if (!term) continue;
-    used.add(term.toLowerCase());
-    cards.push({
-      id: `f-${sentence.page}-${cards.length}-${term.toLowerCase()}`,
-      front: `What does “${term}” mean in this passage?`,
-      back: sentence.text,
-      page: sentence.page,
-      intervalDays: 0,
-      dueAt: 0,
-      reviews: 0,
-    });
+  const fromSummary = summary.filter(line => typeof line === "string" && line.trim())
+    .map(line => {
+      const page = Number(line.match(/\[Page\s+(\d+)\]/)?.[1] ?? 1);
+      return { page, text: line.replace(/\[Page\s+\d+\]/g, "").trim() };
+    })
+    .filter(line => line.text.length >= 10)
+    .sort((a, b) => a.page - b.page);
+  for (const sentence of [...fromSummary, ...sourceSentences(text)]) {
+    const card = cardFrom(sentence, used);
+    if (card) cards.push(card);
     if (cards.length >= limit) break;
   }
   return cards;
