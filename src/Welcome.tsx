@@ -582,7 +582,7 @@ export function Welcome({
     <div className="welcome library-welcome">
       <div className="welcome-inner library-inner">
         <header className="library-topline">
-          <div className="library-brand"><span className="library-brand-mark"><Icon name="book" size={16} /></span>studyGuide / Library</div>
+          <div className="library-brand"><img className="library-brand-mark" src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" />studyGuide / Library</div>
           <nav className="library-quick-links" aria-label="Library actions">
             <button className="link" onClick={onOpenUrl} disabled={loading}><Icon name="link" size={14} /> Open from URL</button>
             <button className="link" onClick={onSample}><Icon name="file" size={14} /> Sample document</button>

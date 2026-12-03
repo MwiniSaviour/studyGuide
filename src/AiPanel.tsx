@@ -547,7 +547,28 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     setStatus(result.status);
   };
 
-  const startVoice = () => {
+  const appendSpoken = (spoken: string) => {
+    setInput(current => current ? `${current} ${spoken}` : spoken);
+    inputRef.current?.focus();
+  };
+
+  const startVoice = async () => {
+    if (ai?.listen) {
+      setHfNotice("");
+      setListening(true);
+      try {
+        const result = await ai.listen({ model: "phone" });
+        if (result.ok && result.text) appendSpoken(result.text);
+        else if (result.error) setHfNotice(result.error);
+      } catch (error) {
+        setHfNotice(error instanceof Error && error.message
+          ? error.message
+          : "Voice input isn't available here.");
+      } finally {
+        setListening(false);
+      }
+      return;
+    }
     type RecognitionType = { lang: string; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
       onerror: (() => void) | null; onend: (() => void) | null; start(): void };
     const Recognition = (window as unknown as { SpeechRecognition?: new () => RecognitionType; webkitSpeechRecognition?: new () => RecognitionType })
@@ -556,10 +577,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const recognition = new Recognition();
     recognition.lang = navigator.language || "en-US";
     recognition.onresult = event => {
-      const spoken = event.results[0][0].transcript;
-      setInput(current => current ? `${current} ${spoken}` : spoken);
+      appendSpoken(event.results[0][0].transcript);
       setListening(false);
-      inputRef.current?.focus();
     };
     recognition.onerror = () => setListening(false);
     recognition.onend = () => setListening(false);

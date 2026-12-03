@@ -65,6 +65,7 @@ interface LocalEndpoint { kind: "ollama" | "llama-server"; baseUrl: string }
 interface LocalModel { id: string; name: string; bytes: number; source: "ollama" | "llama-server" }
 interface LocalRuntimeStatus { kind: "ollama" | "llama-server"; baseUrl: string; ok: boolean; models: LocalModel[]; error?: string }
 
+interface ReadingActionResult { ok: boolean; error?: string }
 interface VisionDescribeResult { ok: boolean; text?: string; error?: string }
 interface VisionDescribeRequest { baseUrl: string; model: string; image: string; bytes?: number; question?: string }
 
@@ -76,11 +77,14 @@ interface AiMessage {
 
 interface AiEvent {
   id: string;
-  type: "delta" | "done" | "error";
+  type: "delta" | "done" | "error" | "reading";
   text?: string;
   message?: string;
   code?: string;
   link?: string;
+  index?: number;
+  page?: number;
+  playing?: boolean;
 }
 
 interface StudyGuideAi {
@@ -99,6 +103,14 @@ interface StudyGuideAi {
   customModels(): Promise<{ ok: boolean; models?: OpenRouterModel[]; error?: string }>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
   visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
+  speak?(request: { text: string; model: string; rate?: number }): Promise<{ ok: boolean; error?: string }>;
+  stopSpeech?(): Promise<boolean>;
+  listen?(request: { model: string }): Promise<{ ok: boolean; text?: string; error?: string }>;
+  startReading?(request: { chunks: { page: number; text: string }[]; start?: number; rate?: number; title?: string }): Promise<ReadingActionResult>;
+  pauseReading?(): Promise<ReadingActionResult>;
+  resumeReading?(): Promise<ReadingActionResult>;
+  stopReading?(): Promise<ReadingActionResult>;
+  setReadingRate?(rate: number): Promise<ReadingActionResult>;
   localRoute(request: { baseUrl: string; model: string; question: string; documents: { id: string; name: string }[] }): Promise<{ ok: boolean; names?: string[]; error?: string }>;
   hfScan(query: string, maxBytes?: number): Promise<{ ok: boolean; models?: { id: string; downloads: number; size: number }[]; error?: string }>;
   hfPull(id: string): Promise<{ ok: boolean; error?: string }>;

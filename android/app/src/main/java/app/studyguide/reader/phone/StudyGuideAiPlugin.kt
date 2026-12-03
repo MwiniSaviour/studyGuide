@@ -1,6 +1,12 @@
 package app.studyguide.reader.phone
 
+import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -8,10 +14,13 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -21,6 +30,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -232,13 +242,43 @@ private fun promptFrom(document: JSONObject, messages: JSArray): String {
         "[Document ${document.optString("name", "document")}]\n${text.take(1_500_000)}\n\n$history"
 }
 
-@CapacitorPlugin(name = "StudyGuideAi")
+@CapacitorPlugin(name = "StudyGuideAi", permissions = [
+    Permission(alias = "microphone", strings = [Manifest.permission.RECORD_AUDIO]),
+])
 class StudyGuideAiPlugin : Plugin() {
     private val executor = Executors.newSingleThreadExecutor()
     private val store by lazy { ModelStore(context.applicationContext) }
     private val sessions by lazy { ModelSessionManager(context.applicationContext, store) }
     private var textToSpeech: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
+    private val readingReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ReadingService.ACTION_PROGRESS) return
+            notifyListeners("aiEvent", JSObject().put("id", "reading").put("type", "reading")
+                .put("index", intent.getIntExtra("index", 0))
+                .put("page", intent.getIntExtra("page", 1))
+                .put("playing", intent.getBooleanExtra("playing", false)), true)
+        }
+    }
+
+    override fun load() {
+        super.load()
+        val filter = IntentFilter(ReadingService.ACTION_PROGRESS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(readingReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            context.registerReceiver(readingReceiver, filter)
+        }
+    }
+
+    override fun handleOnDestroy() {
+        try { context.unregisterReceiver(readingReceiver) } catch (_: Exception) { }
+        recognizer?.destroy()
+        recognizer = null
+        textToSpeech?.shutdown()
+        textToSpeech = null
+        super.handleOnDestroy()
+    }
 
     private fun post(call: PluginCall, block: () -> JSObject) {
         executor.execute {
@@ -347,6 +387,109 @@ class StudyGuideAiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun startReading(call: PluginCall) {
+        val array = call.getArray("chunks") ?: run { call.reject("Reading text is required."); return }
+        val chunks = ArrayList<String>()
+        val pages = ArrayList<Int>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val text = item.optString("text", "").trim()
+            if (text.isEmpty()) continue
+            chunks.add(text)
+            pages.add(item.optInt("page", 1).coerceAtLeast(1))
+        }
+        if (chunks.isEmpty()) { call.reject("This document has no readable text."); return }
+        val payload = JSONArray()
+        for (i in chunks.indices) payload.put(JSONObject().put("text", chunks[i]).put("page", pages[i]))
+        val file = File(context.cacheDir, "reading-${System.nanoTime()}.json")
+        try {
+            file.writeText(payload.toString())
+        } catch (error: Exception) {
+            call.reject("Could not prepare the reading text."); return
+        }
+        val intent = Intent(context, ReadingService::class.java).setAction(ReadingService.ACTION_START)
+            .putExtra(ReadingService.EXTRA_FILE, file.absolutePath)
+            .putExtra(ReadingService.EXTRA_START, call.getInt("start", 0) ?: 0)
+            .putExtra(ReadingService.EXTRA_RATE, (call.getDouble("rate") ?: 1.0).toFloat())
+            .putExtra(ReadingService.EXTRA_TITLE, call.getString("title") ?: "studyGuide")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            activity?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 41)
+        }
+        try {
+            context.startForegroundService(intent)
+            call.resolve(JSObject().put("ok", true))
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Could not start reading.")
+        }
+    }
+
+    private fun readingAction(call: PluginCall, action: String) {
+        try {
+            context.startService(Intent(context, ReadingService::class.java).setAction(action))
+            call.resolve(JSObject().put("ok", true))
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Could not control reading.")
+        }
+    }
+
+    @PluginMethod
+    fun pauseReading(call: PluginCall) {
+        if (!ReadingService.running) {
+            call.resolve(JSObject().put("ok", false))
+            return
+        }
+        readingAction(call, ReadingService.ACTION_PAUSE)
+    }
+
+    @PluginMethod
+    fun resumeReading(call: PluginCall) {
+        if (!ReadingService.running) {
+            call.resolve(JSObject().put("ok", false))
+            return
+        }
+        readingAction(call, ReadingService.ACTION_RESUME)
+    }
+
+    @PluginMethod
+    fun stopReading(call: PluginCall) {
+        if (!ReadingService.running) {
+            call.resolve(JSObject().put("ok", false))
+            return
+        }
+        readingAction(call, ReadingService.ACTION_STOP)
+    }
+
+    @PluginMethod
+    fun setReadingRate(call: PluginCall) {
+        if (!ReadingService.running) {
+            call.resolve(JSObject().put("ok", false))
+            return
+        }
+        val rate = (call.getDouble("rate") ?: 1.0).toFloat()
+        try {
+            context.startService(Intent(context, ReadingService::class.java)
+                .setAction(ReadingService.ACTION_RATE)
+                .putExtra(ReadingService.EXTRA_RATE, rate.coerceIn(0.5f, 3f)))
+            call.resolve(JSObject().put("ok", true))
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Could not change the reading speed.")
+        }
+    }
+
+    @PluginMethod
+    fun speak(call: PluginCall) = speech(call)
+
+    @PluginMethod
+    fun stopSpeech(call: PluginCall) {
+        textToSpeech?.stop()
+        if (ReadingService.running) {
+            context.startService(Intent(context, ReadingService::class.java).setAction(ReadingService.ACTION_STOP))
+        }
+        call.resolve(JSObject().put("ok", true))
+    }
+
+    @PluginMethod
     fun speech(call: PluginCall) {
         val text = call.getString("text") ?: run { call.reject("Text to speak is required."); return }
         val speak = textToSpeech ?: TextToSpeech(context.applicationContext) { status ->
@@ -359,29 +502,56 @@ class StudyGuideAiPlugin : Plugin() {
 
     @PluginMethod
     fun listen(call: PluginCall) {
-        val helper = SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
-        recognizer = helper
-        helper.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onError(error: Int) {
-                activity?.runOnUiThread { call.reject("Speech recognition failed ($error).") }
-                helper.destroy()
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            requestPermissionForAlias("microphone", call, "microphonePermission")
+            return
+        }
+        startListening(call)
+    }
+
+    @PermissionCallback
+    fun microphonePermission(call: PluginCall) {
+        if (getPermissionState("microphone") == PermissionState.GRANTED) {
+            startListening(call)
+        } else {
+            call.reject("Microphone permission is needed for voice input.")
+        }
+    }
+
+    private fun startListening(call: PluginCall) {
+        activity?.runOnUiThread {
+            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                call.reject("Speech recognition isn't available on this device.")
+                return@runOnUiThread
             }
-            override fun onResults(results: Bundle?) {
-                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                activity?.runOnUiThread { call.resolve(JSObject().put("ok", true).put("text", text)) }
-                helper.destroy()
-            }
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        val intent = android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        helper.startListening(intent)
+            recognizer?.destroy()
+            recognizer = null
+            val helper = SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+            recognizer = helper
+            helper.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) {
+                    if (recognizer === helper) recognizer = null
+                    call.reject("Speech recognition failed ($error).")
+                    helper.destroy()
+                }
+                override fun onResults(results: Bundle?) {
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    if (recognizer === helper) recognizer = null
+                    call.resolve(JSObject().put("ok", true).put("text", text))
+                    helper.destroy()
+                }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            helper.startListening(intent)
+        }
     }
 }

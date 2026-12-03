@@ -43,4 +43,23 @@ describe("mobile AI adapter", () => {
     expect(plugin.cancel).toHaveBeenCalledWith("a1");
     expect(plugin.visionDescribe).toHaveBeenCalledWith(expect.objectContaining({ model: "smolvl2" }));
   });
+
+  it("removes a listener that registers after it was dropped", async () => {
+    let release!: (value: { remove(): void }) => void;
+    const plugin = {
+      status: vi.fn(async () => ({ models: [], active: "", budget: { ok: true } })),
+      localStatus: vi.fn(async () => []),
+      ask: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+      visionDescribe: vi.fn(async () => ({ ok: true })),
+      addListener: vi.fn(() => new Promise<{ remove(): void }>(resolve => { release = resolve; })),
+    } as unknown as MobilePlugin;
+    const stop = createMobileAi(plugin).onEvent(() => {});
+    stop();
+    const remove = vi.fn();
+    release({ remove });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(remove).toHaveBeenCalledOnce();
+  });
 });

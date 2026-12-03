@@ -29,6 +29,7 @@ import { Sidebar, type SidebarTab } from "./Sidebar";
 import { MarkupController, type Mark, type MarkupState } from "./markup";
 import { HighlightMenu, NoteBox, SelectionPopover, useTextSelection, type SelectionInfo } from "./Selection";
 import { QuickDiscuss, type QuickPassage } from "./quickDiscuss";
+import { ReadingPlayer } from "./ReadingPlayer";
 import { NotesPanel } from "./NotesPanel";
 import { notesJson, notesMarkdown } from "./noteExport";
 import { copyText } from "./clipboard";
@@ -345,6 +346,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const [studyCourse, setStudyCourse] = useState<StudyCourse | null>(null);
   const [noteBox, setNoteBox] = useState<{ markId: string; anchor: { x: number; top: number; bottom: number }; quote: string; initial: string } | null>(null);
   const [stageWidth, setStageWidth] = useState(800);
+  const [stageHeight, setStageHeight] = useState(600);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [pinned, setPinned] = useState<SelectionInfo | null>(null);
   const [highlightMenu, setHighlightMenu] = useState<{ id: string; rect: { left: number; top: number; right: number; bottom: number } } | null>(null);
@@ -1150,7 +1152,12 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   useEffect(() => {
     const stage = container?.parentElement;
     if (!stage) return;
-    const observer = new ResizeObserver(() => setStageWidth(stage.clientWidth));
+    const measure = () => {
+      setStageWidth(stage.clientWidth);
+      setStageHeight(stage.clientHeight);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(stage);
     return () => observer.disconnect();
   }, [container]);
@@ -1779,7 +1786,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       <header className="topbar" ref={headerRef}>
         <div className="topbar-left">
           <button className="brand" onClick={doc ? () => tabs.library() : undefined} title={doc ? "Back to library" : "studyGuide"}>
-            <span className="brand-mark" />
+            <img className="brand-mark" src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" />
             <span className="brand-name">studyGuide</span>
           </button>
           {doc && (
@@ -2003,6 +2010,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
                 <Icon name="chevronDown" size={17} />
               </button>
               <span className="divider" />
+              <ReadingPlayer pdf={doc.pdf} name={doc.name} page={page} numPages={numPages} onGoToPage={goTo} />
+              <span className="divider" />
               <button className="pill-btn" onClick={() => zoom(-1)} title={keys("Zoom out (Ctrl −)")}>
                 <Icon name="minus" size={17} />
               </button>
@@ -2017,7 +2026,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             </div>
           )}
 
-          {selection && !noteBox && !highlightMenu && (
+          {selection && !noteBox && !highlightMenu && !quickPassage && (
             <SelectionPopover
               key={`${selection.page}:${selection.top}:${selection.text.slice(0, 40)}`}
               info={selection}
@@ -2028,8 +2037,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               onAsk={() => { setPinned(null); askAbout(selection.text, selection.page); }}
               onQuickDiscuss={() => {
                 setPinned(null);
-                setQuickPassage({ text: selection.text, page: selection.page });
-                document.getSelection()?.removeAllRanges();
+                setQuickPassage({ text: selection.text, page: selection.page,
+                  anchor: { left: selection.left, right: selection.right, top: selection.top, bottom: selection.bottom } });
               }}
               onPin={() => setPinned(selection)}
               onDismiss={dismissSelection}
@@ -2060,7 +2069,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               }}
               onAsk={() => { askAbout(menuMark.text, menuMark.page + 1); setHighlightMenu(null); }}
               onQuickDiscuss={() => {
-                setQuickPassage({ text: menuMark.text, page: menuMark.page + 1, markId: menuMark.id });
+                const anchor = highlightMenu.rect;
+                setQuickPassage({ text: menuMark.text, page: menuMark.page + 1, markId: menuMark.id, anchor });
                 setHighlightMenu(null);
               }}
               onRemove={() => removeHighlight(menuMark.id)}
@@ -2084,6 +2094,22 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               <kbd>Esc</kbd>
             </button>
           )}
+          {quickPassage && <QuickDiscuss
+            key={quickPassage.markId ?? `${quickPassage.page}:${quickPassage.text.slice(0, 40)}`}
+            passage={quickPassage}
+            stageWidth={stageWidth}
+            stageHeight={stageHeight}
+            onClose={() => {
+              setQuickPassage(null);
+              document.getSelection()?.removeAllRanges();
+            }}
+            onSave={answer => {
+              if (quickPassage.markId) markupRef.current?.setNote(quickPassage.markId, answer);
+              else void quickHighlight(highlightColor, answer);
+              setQuickPassage(null);
+              document.getSelection()?.removeAllRanges();
+              flash("Discussion saved as a note");
+            }} />}
         </main>
 
         {doc && historyOpen && !focus && <VersionHistoryPanel key={doc.sourceId ?? doc.id} id={doc.sourceId ?? doc.id}
@@ -2217,14 +2243,6 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           {error ?? toast}
         </div>
       )}
-      {quickPassage && <QuickDiscuss passage={quickPassage}
-        onClose={() => setQuickPassage(null)}
-        onSave={answer => {
-          if (quickPassage.markId) markupRef.current?.setNote(quickPassage.markId, answer);
-          else void quickHighlight(highlightColor, answer);
-          setQuickPassage(null);
-          flash("Discussion saved as a note");
-        }} />}
     </div>
   );
 }

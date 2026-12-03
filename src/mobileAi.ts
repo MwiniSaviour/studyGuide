@@ -12,7 +12,17 @@ export interface MobilePlugin {
   visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
   addListener(name: "aiEvent", callback: (event: AiEvent) => void): Promise<{ remove(): void }>;
   speech?(request: { text: string; model: string }): Promise<{ ok: boolean; text?: string; error?: string }>;
+  speak?(request: { text: string; model: string; rate?: number }): Promise<{ ok: boolean; error?: string }>;
+  stopSpeech?(): Promise<boolean>;
+  listen?(request: { model: string }): Promise<{ ok: boolean; text?: string; error?: string }>;
+  startReading?(request: { chunks: { page: number; text: string }[]; start?: number; rate?: number; title?: string }): Promise<ReadingActionResult>;
+  pauseReading?(): Promise<ReadingActionResult>;
+  resumeReading?(): Promise<ReadingActionResult>;
+  stopReading?(): Promise<ReadingActionResult>;
+  setReadingRate?(rate: number): Promise<ReadingActionResult>;
 }
+
+export interface ReadingActionResult { ok: boolean; error?: string }
 
 const unavailable = async (): Promise<never> => { throw new Error("Providers are unavailable in this build."); };
 
@@ -45,12 +55,29 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     hfScan: async () => ({ ok: false, error: "Model browsing is unavailable here." }),
     hfPull: async () => ({ ok: false, error: "Model downloads are unavailable here." }),
     visionDescribe: request => plugin.visionDescribe(request),
+    speak: plugin.speak ? request => plugin.speak!(request) : undefined,
+    stopSpeech: plugin.stopSpeech ? () => plugin.stopSpeech!() : undefined,
+    listen: plugin.listen ? request => plugin.listen!(request) : undefined,
+    startReading: plugin.startReading ? request => plugin.startReading!(request) : undefined,
+    pauseReading: plugin.pauseReading ? () => plugin.pauseReading!() : undefined,
+    resumeReading: plugin.resumeReading ? () => plugin.resumeReading!() : undefined,
+    stopReading: plugin.stopReading ? () => plugin.stopReading!() : undefined,
+    setReadingRate: plugin.setReadingRate ? rate => plugin.setReadingRate!(rate) : undefined,
     ask: request => plugin.ask(request),
     cancel: id => plugin.cancel(id),
     onEvent(callback) {
+      let live = true;
       let handle: { remove(): void } | null = null;
-      void plugin.addListener("aiEvent", callback).then(listener => { handle = listener; });
-      return () => handle?.remove();
+      void plugin.addListener("aiEvent", callback).then(listener => {
+        if (live) handle = listener;
+        else void listener.remove();
+      });
+      return () => {
+        live = false;
+        const current = handle;
+        handle = null;
+        current?.remove();
+      };
     },
   };
 }

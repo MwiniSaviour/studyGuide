@@ -9,7 +9,9 @@ export interface SelectionInfo {
   /** A copy of the selection, so it can be restored after the note field takes focus. */
   range: Range;
   page: number;
-  /** Center x and top/bottom of the selection, relative to the stage. */
+  /** Horizontal extent and top/bottom of the selection, relative to the stage. */
+  left: number;
+  right: number;
   x: number;
   top: number;
   bottom: number;
@@ -44,6 +46,8 @@ export function useTextSelection(container: HTMLElement | null, enabled: boolean
         text,
         range: selection.getRangeAt(0).cloneRange(),
         page: Number((anchor.closest(".page") as HTMLElement | null)?.dataset.pageNumber) || 1,
+        left: left - stage.left,
+        right: right - stage.left,
         x: (left + right) / 2 - stage.left,
         top: Math.min(...rects.map((r) => r.top)) - stage.top,
         bottom: Math.max(...rects.map((r) => r.bottom)) - stage.top,

@@ -1,29 +1,121 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "./icons";
-import { savedLocalEndpoints, savedMode, savedProvider } from "./ai";
+import { savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider } from "./ai";
+import { readSetting } from "./preferences";
 
-export interface QuickPassage { text: string; page: number; markId?: string }
-
-export function buildQuickMessages(passage: QuickPassage, followUps: string[]) {
-  const first = { role: "user" as const, content: `Explain this passage in plain words.\n[Page ${passage.page}]\n${passage.text}` };
-  return [first, ...followUps.map(content => ({ role: "user" as const, content }))];
+export interface QuickPassage {
+  text: string;
+  page: number;
+  markId?: string;
+  /** The selected passage in stage coordinates, used to place the panel beside it. */
+  anchor?: { left: number; right: number; top: number; bottom: number };
 }
 
-interface Turn { role: "user" | "assistant"; content: string; error?: string }
+export interface QuickTurn { role: "user" | "assistant"; content: string; error?: string }
 
-export function QuickDiscuss({ passage, onClose, onSave }: {
+export const QUICK_INITIAL_PROMPT = "Explain this passage in plain words.";
+
+export function buildQuickMessages(passage: QuickPassage, turns: QuickTurn[] = []) {
+  const first = { role: "user" as const, content: `${QUICK_INITIAL_PROMPT}\n[Page ${passage.page}]\n${passage.text}` };
+  const history = turns
+    .filter(turn => turn.content.trim() && !turn.error)
+    .map(turn => ({ role: turn.role, content: turn.content }));
+  return [first, ...history];
+}
+
+/** Enter sends. Shift+Enter keeps the newline, and an IME composition never sends. */
+export function sendsQuickMessage(key: string, shiftKey: boolean, isComposing: boolean) {
+  return key === "Enter" && !shiftKey && !isComposing;
+}
+
+export interface QuickPlacement {
+  side: "right" | "bottom";
+  left: number;
+  top?: number;
+  bottom?: number;
+  width: number;
+  maxHeight: number;
+  pointer: { edge: "left" | "top"; offset: number };
+}
+
+const EDGE = 12;
+const GAP = 14;
+const PANEL_WIDTH = 384;
+const MIN_SIDE_WIDTH = 300;
+const MIN_HEIGHT = 200;
+const BOTTOM_RESERVE = 64;
+const MAX_HEIGHT = 620;
+
+const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+
+/**
+ * Opens the discussion to the right of the selection with its top near the passage.
+ * When the page leaves no room beside it, the panel sits at the bottom-right,
+ * above the reader's page controls, with its tip aimed back at the passage.
+ */
+export function placeQuickDiscuss(
+  anchor: { left: number; right: number; top: number; bottom: number },
+  bounds: { width: number; height: number },
+  panelWidth = PANEL_WIDTH,
+): QuickPlacement {
+  const width = Math.max(0, Math.min(panelWidth, bounds.width - EDGE * 2));
+  const pointerX = (anchor.left + anchor.right) / 2;
+  const pointerY = (anchor.top + anchor.bottom) / 2;
+  const rightRoom = Math.max(0, bounds.width - anchor.right - GAP - EDGE);
+
+  if (rightRoom >= Math.min(width, MIN_SIDE_WIDTH)) {
+    const sideWidth = Math.min(width, rightRoom);
+    const top = clamp(anchor.top - 24, EDGE, Math.max(EDGE, bounds.height - EDGE - MIN_HEIGHT));
+    const maxHeight = Math.min(MAX_HEIGHT, Math.max(0, bounds.height - top - EDGE));
+    return {
+      side: "right",
+      left: anchor.right + GAP,
+      top,
+      width: sideWidth,
+      maxHeight,
+      pointer: { edge: "left", offset: clamp(pointerY - top, 26, Math.max(26, maxHeight - 26)) },
+    };
+  }
+
+  const left = Math.max(EDGE, bounds.width - width - EDGE);
+  const bottom = Math.min(BOTTOM_RESERVE, Math.max(EDGE, bounds.height - EDGE));
+  return {
+    side: "bottom",
+    left,
+    bottom,
+    width,
+    maxHeight: Math.min(MAX_HEIGHT, Math.max(0, bounds.height - bottom - EDGE)),
+    pointer: { edge: "top", offset: clamp(pointerX - left, 26, Math.max(26, width - 26)) },
+  };
+}
+
+export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave }: {
   passage: QuickPassage;
+  stageWidth: number;
+  stageHeight: number;
   onClose: () => void;
   onSave: (answer: string) => void;
 }) {
   const ai = window.studyGuideDesktop?.ai;
-  const [messages, setMessages] = useState<Turn[]>([]);
+  const [messages, setMessages] = useState<QuickTurn[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const messagesRef = useRef<QuickTurn[]>([]);
   const busyRef = useRef<string | null>(null);
-  const followUps = useRef<string[]>([]);
-  const answers = useRef<string[]>([]);
-  const questionRef = useRef<HTMLInputElement>(null);
+  const questionRef = useRef<HTMLTextAreaElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  const placement = placeQuickDiscuss(
+    passage.anchor ?? {
+      left: Math.max(EDGE, stageWidth - PANEL_WIDTH),
+      right: Math.max(EDGE, stageWidth - EDGE),
+      top: Math.max(EDGE, stageHeight - 96),
+      bottom: Math.max(EDGE, stageHeight - 72),
+    },
+    { width: Math.max(stageWidth, 320), height: Math.max(stageHeight, 360) },
+  );
+
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
 
   useEffect(() => {
     if (!ai) return;
@@ -34,43 +126,67 @@ export function QuickDiscuss({ passage, onClose, onSave }: {
         const last = next[next.length - 1];
         if (!last || last.role !== "assistant") return list;
         if (event.type === "delta") {
-          const text = last.content + (event.text ?? "");
-          answers.current.push(event.text ?? "");
-          next[next.length - 1] = { ...last, content: text };
+          next[next.length - 1] = { ...last, content: last.content + (event.text ?? "") };
         }
         if (event.type === "error") next[next.length - 1] = { ...last, error: event.message || "Couldn't answer." };
         return next;
       });
-      if (event.type !== "delta") { busyRef.current = null; setBusy(false); }
+      if (event.type !== "delta") {
+        busyRef.current = null;
+        setBusy(false);
+      }
     });
   }, [ai]);
 
-  const ask = useCallback(async (question: string) => {
+  useEffect(() => () => {
+    const id = busyRef.current;
+    busyRef.current = null;
+    if (id) void ai?.cancel(id);
+  }, [ai]);
+
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages]);
+
+  useEffect(() => {
+    const el = questionRef.current;
+    if (!el) return;
+    el.style.height = "0px";
+    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+  }, [input]);
+
+  const ask = useCallback(async (question: string, initial = false) => {
     if (!ai || !question.trim() || busyRef.current) return;
     const id = crypto.randomUUID();
     busyRef.current = id;
     setBusy(true);
-    followUps.current = [...followUps.current, question.trim()];
-    setMessages(list => [...list, { role: "user", content: question.trim() }, { role: "assistant", content: "" }]);
+    const history = initial ? [] : messagesRef.current.filter(turn => turn.content.trim() && !turn.error);
+    const nextHistory: QuickTurn[] = [...history, { role: "user", content: question.trim() }];
+    setMessages(list => initial
+      ? [{ role: "assistant", content: "" }]
+      : [...list, { role: "user", content: question.trim() }, { role: "assistant", content: "" }]);
     setInput("");
     try {
       const mode = savedMode();
-      let provider: "local" | "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" = "local";
+      let provider: "local" | "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom";
       let model = "";
       let baseUrl: string | undefined;
       if (mode === "offline") {
         const statuses = await ai.localStatus(savedLocalEndpoints());
         const found = statuses.flatMap(status => status.models.map(modelInfo => ({ ...modelInfo, baseUrl: status.baseUrl })))[0];
         if (!found) throw new Error("No local model is available.");
+        provider = "local";
         model = found.id;
         baseUrl = found.baseUrl;
       } else {
-        provider = savedProvider() as typeof provider;
-        model = "";
+        const saved = savedProvider();
+        provider = saved === "gemini" && savedGeminiMode() === "agy" ? "agy" : saved;
+        model = readSetting(`studyguide:ai-model:${provider}`) ?? "";
       }
       await ai.ask({ id, provider, model, baseUrl,
         document: { name: `Passage p. ${passage.page}`, text: `[Page ${passage.page}]\n${passage.text}\n\n`, truncated: false, recognized: false },
-        messages: buildQuickMessages(passage, followUps.current) });
+        messages: buildQuickMessages(passage, initial ? [] : nextHistory) });
     } catch (error) {
       setMessages(list => {
         const next = list.slice();
@@ -82,26 +198,77 @@ export function QuickDiscuss({ passage, onClose, onSave }: {
     }
   }, [ai, passage]);
 
-  useEffect(() => { void ask("Explain this passage in plain words."); }, []);
+  useEffect(() => { void ask(QUICK_INITIAL_PROMPT, true); }, []);
 
-  return <div className="quick-discuss" role="dialog" aria-label="Passage discussion">
-    <div className="quick-discuss-head">
-      <strong>Page {passage.page}</strong>
-      <button className="pill-btn" aria-label="Close passage discussion" title="Close" onClick={onClose}><Icon name="close" size={14} /></button>
+  const stop = () => {
+    const id = busyRef.current;
+    busyRef.current = null;
+    setBusy(false);
+    if (id) void ai?.cancel(id);
+  };
+
+  const savedAnswer = messages
+    .filter(turn => turn.role === "assistant" && turn.content.trim())
+    .map(turn => turn.content)
+    .join("\n\n")
+    .trim()
+    .slice(0, 2000);
+  const quote = passage.text.replace(/\s+/g, " ").trim();
+
+  return <div className="quick-discuss" data-side={placement.side} data-pointer={placement.pointer.edge}
+    role="dialog" aria-label="Passage discussion"
+    style={{ left: placement.left, width: placement.width, maxHeight: placement.maxHeight,
+      ...(placement.top !== undefined ? { top: placement.top } : {}),
+      ...(placement.bottom !== undefined ? { bottom: placement.bottom } : {}),
+      "--quick-pointer": `${placement.pointer.offset}px` } as CSSProperties}>
+    <header className="quick-discuss-head">
+      <span className="quick-discuss-mark" aria-hidden="true"><Icon name="sparkle" size={14} /></span>
+      <div className="quick-discuss-heading">
+        <strong>Passage discussion</strong>
+        <span>Page {passage.page}</span>
+      </div>
+      <button className="quick-discuss-close" aria-label="Close passage discussion" title="Close" onClick={onClose}>
+        <Icon name="close" size={14} />
+      </button>
+    </header>
+    <div className="quick-discuss-quote" title={quote}>
+      <span>{quote.length > 190 ? `${quote.slice(0, 190)}…` : quote}</span>
     </div>
-    <div className="quick-discuss-body">
-      {messages.map((turn, index) => (
-        <div key={index} className={`quick-turn ${turn.role}`}>
-          {turn.error ? <p className="study-tool-error">{turn.error}</p> : <p>{turn.content || (busy ? "…" : "")}</p>}
-        </div>
-      ))}
+    <div ref={bodyRef} className="quick-discuss-body" aria-live="polite">
+      {messages.length === 0 && <div className="quick-discuss-empty">Reading the passage…</div>}
+      {messages.map((turn, index) => {
+        const thinking = busy && index === messages.length - 1 && turn.role === "assistant" && !turn.content && !turn.error;
+        return <div key={index} className={`quick-turn ${turn.role}`}>
+          {turn.role === "assistant" && <span className="quick-turn-mark" aria-hidden="true"><Icon name="sparkle" size={11} /></span>}
+          <div className="quick-bubble">
+            {turn.error ? <p className="quick-error">{turn.error}</p>
+              : thinking ? <span className="quick-thinking" aria-label="Answering"><i /><i /><i /></span>
+                : <p>{turn.content}</p>}
+          </div>
+        </div>;
+      })}
     </div>
-    <form onSubmit={event => { event.preventDefault(); void ask(input); }}>
-      <input ref={questionRef} value={input} aria-label="Ask a follow-up" placeholder="Ask a follow-up…"
-        onChange={event => setInput(event.target.value)} />
-      <button className="btn ghost" type="submit" disabled={!input.trim() || busy}>Ask</button>
-      <button className="btn primary" type="button" disabled={!answers.current.length}
-        onClick={() => onSave(answers.current.join("").trim().slice(0, 2000))}>Save note</button>
+    <form className="quick-discuss-form" onSubmit={event => { event.preventDefault(); void ask(input); }}>
+      <div className="quick-composer">
+        <textarea ref={questionRef} rows={1} value={input} aria-label="Ask a follow-up" placeholder="Ask a follow-up…"
+          onChange={event => setInput(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); onClose(); return; }
+            if (sendsQuickMessage(event.key, event.shiftKey, event.nativeEvent.isComposing)) {
+              event.preventDefault();
+              void ask(input);
+            }
+          }} />
+        {busy
+          ? <button className="quick-send stop" type="button" title="Stop" aria-label="Stop" onClick={stop}><Icon name="stop" size={14} /></button>
+          : <button className="quick-send" type="submit" disabled={!input.trim()} title="Ask (Enter)" aria-label="Ask"><Icon name="send" size={15} /></button>}
+      </div>
+      <div className="quick-discuss-foot">
+        <span className="quick-hint"><kbd>Enter</kbd> to send <span aria-hidden="true">·</span> <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
+        <button className="quick-save" type="button" disabled={!savedAnswer} onClick={() => onSave(savedAnswer)}>
+          <Icon name="note" size={12} /> Save note
+        </button>
+      </div>
     </form>
   </div>;
 }
