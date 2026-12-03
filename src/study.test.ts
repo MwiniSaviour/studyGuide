@@ -67,6 +67,13 @@ describe("study material generation", () => {
     expect(quiz.some(question => question.explanation.includes("Mitochondria"))).toBe(true);
   });
 
+  it("keeps page references and hints on study material", () => {
+    const summary = buildSummary(source);
+    expect(summary[0]).toMatchObject({ text: expect.any(String), page: expect.any(Number) });
+    expect(buildQuiz(source)[0].hint).toBeTruthy();
+    expect(buildFlashcards(source)[0].hint).toBeTruthy();
+  });
+
   it("calculates course progress from reading, quiz scores, and reviewed cards", () => {
     const course = {
       id: "course-1",

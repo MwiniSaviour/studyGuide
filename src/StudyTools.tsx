@@ -45,6 +45,8 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   const [reviewQueue, setReviewQueue] = useState<DocumentStudy["flashcards"]>([]);
   const [reviewTotal, setReviewTotal] = useState(0);
   const [flipped, setFlipped] = useState(false);
+  const [answers, setAnswers] = useState<(number | null)[]>([]);
+  const [reviewing, setReviewing] = useState(false);
   const quizDurationMs = useRef(0);
   const quizLastTick = useRef(Date.now());
   const cardDurationMs = useRef(0);
@@ -162,6 +164,8 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
     }
     await save(current => ({ ...current, quiz }));
     setRunningQuiz(false);
+    setReviewing(false);
+    setAnswers([]);
   };
 
   const generateFlashcards = async () => {
@@ -199,6 +203,8 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   const startQuiz = () => {
     setQuestionIndex(0);
     setAnswer(null);
+    setAnswers([]);
+    setReviewing(false);
     setScore(0);
     quizDurationMs.current = 0;
     quizLastTick.current = Date.now();
@@ -208,6 +214,12 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   const selectAnswer = (choice: number) => {
     if (answer !== null || !study) return;
     setAnswer(choice);
+    setAnswers(list => {
+      const next = [...list];
+      while (next.length <= questionIndex) next.push(null);
+      next[questionIndex] = choice;
+      return next;
+    });
     if (choice === study.quiz[questionIndex]?.answer) setScore(value => value + 1);
   };
 
@@ -232,6 +244,12 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
       total: study.quiz.length,
     }).catch(() => setError("Quiz score was saved, but its study activity couldn't be recorded."));
     setRunningQuiz(false);
+    setReviewing(true);
+  };
+
+  const reveal = (page: number, text: string) => {
+    onGoToPage(page);
+    window.dispatchEvent(new CustomEvent("studyguide:reveal-text", { detail: { page, text } }));
   };
 
   const markCard = (remembered: boolean) => {
@@ -302,14 +320,34 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
               {answer !== null && (
                 <div className={`study-feedback ${answer === study.quiz[questionIndex].answer ? "correct" : "wrong"}`} role="status">
                   <p>{study.quiz[questionIndex].explanation}</p>
-                  <button className="link small" onClick={() => onGoToPage(study.quiz[questionIndex].page)}>
-                    <Icon name="file" size={13} /> View page {study.quiz[questionIndex].page}
+                  <button className="link small" onClick={() => reveal(study.quiz[questionIndex].page, study.quiz[questionIndex].hint || study.quiz[questionIndex].choices[study.quiz[questionIndex].answer])}>
+                    <Icon name="file" size={13} /> Hint · page {study.quiz[questionIndex].page}
                   </button>
                   <button className="btn primary" onClick={continueQuiz}>
                     {questionIndex + 1 === study.quiz.length ? "Finish quiz" : "Next question"}
                   </button>
                 </div>
               )}
+            </div>
+          ) : reviewing ? (
+            <div className="study-review">
+              <strong>{study.lastAttempt ? `${study.lastAttempt.correct} of ${study.lastAttempt.total} correct` : "Review"}</strong>
+              {study.quiz.map((question, index) => (
+                <div key={question.id} className="study-review-question">
+                  <p>{index + 1}. {question.prompt}</p>
+                  <div className="study-review-choices">
+                    {question.choices.map((choice, choiceIndex) => (
+                      <span key={choiceIndex} className={choiceIndex === question.answer ? "correct"
+                        : answers[index] === choiceIndex ? "wrong" : ""}>{String.fromCharCode(65 + choiceIndex)} · {choice}</span>
+                    ))}
+                  </div>
+                  <button className="link small" onClick={() => reveal(question.page, question.hint || question.choices[question.answer])}>
+                    <Icon name="file" size={13} /> Hint · page {question.page}
+                  </button>
+                </div>
+              ))}
+              <button className="study-generate" onClick={startQuiz}>Retake</button>
+              {actionButton("Make a new quiz", () => void generateQuiz())}
             </div>
           ) : (
             <div className="study-tool-empty">
@@ -354,8 +392,8 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
               </button>
               {flipped && (
                 <>
-                  <button className="link small" onClick={() => onGoToPage(reviewQueue[0].page)}>
-                    <Icon name="file" size={13} /> View page {reviewQueue[0].page}
+                  <button className="link small" onClick={() => reveal(reviewQueue[0].page, reviewQueue[0].hint || reviewQueue[0].front)}>
+                    <Icon name="file" size={13} /> Hint · page {reviewQueue[0].page}
                   </button>
                   <div className="study-review-actions">
                     <button className="btn ghost" onClick={() => markCard(false)}>Review again</button>
@@ -382,7 +420,12 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
             </div>
           ) : (
             <div className="study-summary">
-              {study.summary.map((sentence, index) => <p key={`${index}-${sentence}`}>{sentence}</p>)}
+              {study.summary.map((line, index) => (
+                <p key={`${index}-${line.text}`}>
+                  {line.text}{" "}
+                  <button className="link small" onClick={() => reveal(line.page, line.text.slice(0, 80))}>page {line.page}</button>
+                </p>
+              ))}
               {actionButton("Refresh summary", () => void generateSummary())}
             </div>
           )}

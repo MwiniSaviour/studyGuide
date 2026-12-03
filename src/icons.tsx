@@ -42,6 +42,7 @@ const paths = {
   copy: <><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5" /></>,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   send: <><path d="M12 19V5M6 11l6-6 6 6" /></>,
+  mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" /></>,
   stop: <rect x="7" y="7" width="10" height="10" rx="2" />,
   play: <path d="m8 5 11 7-11 7z" />,
   pause: <><path d="M8 5h3v14H8z" /><path d="M15 5h3v14h-3z" /></>,

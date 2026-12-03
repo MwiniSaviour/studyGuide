@@ -1,7 +1,7 @@
 import { clearRecognizedText } from "./recent";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Modal } from "./Dialogs";
-import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, saveAiPreference, saveLocalEndpoints, saveMode, saveVisionEnabled, saveVisionModel, signInChatGPT, subscribeAiPreferences, USAGE_URL, type AiProvider } from "./ai";
+import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, saveAiPreference, saveLocalEndpoints, saveVisionEnabled, saveVisionModel, signInChatGPT, subscribeAiPreferences, USAGE_URL, type AiProvider } from "./ai";
 import { OpenRouterSettings } from "./OpenRouterSettings";
 import { GeminiSettings } from "./GeminiSettings";
 import { CustomEndpointSettings } from "./CustomEndpointSettings";
@@ -237,7 +237,7 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
               onChange={event => { const next = Number(event.target.value); if (Number.isFinite(next) && event.target.value) onTargetWpm(next); }} />
             <span className="settings-unit">wpm</span>
           </Row>
-          <Row label="Scan languages" hint="Download languages once to recognize scans offline.">
+            <Row label="Scan languages" hint="Download languages once to recognize scans on this device.">
             <ScanLanguagePicker value={scanLanguages} onChange={onScanLanguages} />
           </Row>
         </Section>
@@ -246,10 +246,6 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
 
         {ai && section === "Ask AI" && (
           <section className="settings-section">
-            <Row label="Mode" hint="Offline keeps questions, document text and answers on this device. Online is opt-in.">
-              <Choice label="Ask AI mode" value={mode} onChange={next => { setError(null); saveMode(next); }}
-                options={[{ id: "offline", name: "Offline · local models" }, { id: "online", name: "Online providers" }]} />
-            </Row>
             {mode === "offline" && <Row label="Local runtimes"
               hint="One address per line: ollama or llama-server, then its loopback address. Only this computer is used.">
               <textarea aria-label="Local runtime addresses" rows={2} value={endpointText} onChange={event => setEndpointText(event.target.value)} />

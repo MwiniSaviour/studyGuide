@@ -105,8 +105,27 @@ function buildRequest(model, document, messages, maxChars) {
 
 function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }) {
   const allowed = parseLocalEndpoints(endpoints);
+  const resident = new Map();
   const memory = Number.isFinite(availableBytes) && availableBytes > 0
     ? availableBytes : Math.min(os.freemem(), os.totalmem() * 0.6) || 4 * 1024 ** 3;
+  const unload = async (baseUrl, model) => {
+    if (resident.get(baseUrl) !== model) return;
+    resident.delete(baseUrl);
+    const endpoint = allowed.find(entry => entry.baseUrl === new URL(baseUrl).origin);
+    if (!endpoint || endpoint.kind !== "ollama") return;
+    try {
+      await fetchImpl(endpoint.baseUrl + "/api/generate", {
+        method: "POST", body: JSON.stringify({ model, keep_alive: 0 }), signal: AbortSignal.timeout(5_000),
+      });
+    } catch { }
+  };
+  const makeRoom = async (baseUrl, model) => {
+    for (const [url, loaded] of resident.entries()) {
+      if (url !== baseUrl && loaded !== model) await unload(url, loaded);
+      else if (url === baseUrl && loaded !== model) await unload(url, loaded);
+    }
+    resident.set(baseUrl, model);
+  };
   return {
     endpoints: allowed,
     async status() {
@@ -130,6 +149,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }
       if (typeof model !== "string" || !model.trim()) throw new Error("Choose a local model first.");
       const budget = localBudget({ model, bytes, contextTokens, availableBytes: memory });
       if (!budget.ok) throw new Error(`Not enough memory for ${model} with a ${budget.contextTokens}-token context (about ${(budget.totalBytes / 1_000_000_000).toFixed(1)} GB). Choose a smaller model or reduce context.`);
+      await makeRoom(baseUrl, model);
       const maxChars = contextTokens * 4;
       const body = JSON.stringify(buildRequest(model, document, messages, maxChars));
       const url = baseUrl.replace(/\/+$/, "") + "/v1/chat/completions";
@@ -151,6 +171,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }
       if (typeof image !== "string" || !image.startsWith("data:image/")) throw new Error("A page image is required.");
       const budget = localBudget({ model, bytes, contextTokens: 2048, availableBytes: memory });
       if (!budget.ok) throw new Error(`Not enough memory for ${model}. Choose a smaller vision model.`);
+      await makeRoom(baseUrl, model);
       const body = JSON.stringify({ model, stream: true, messages: [
         { role: "system", content: VISION_INSTRUCTIONS },
         { role: "user", content: [{ type: "text", text: question }, { type: "image_url", image_url: { url: image } }] },
@@ -160,7 +181,27 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }
         headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       });
       if (!response.ok) throw new Error(`The vision model returned ${response.status}. Check that it supports images.`);
-      await readAnswer("Vision model", response, emit);
+      try { await readAnswer("Vision model", response, emit); }
+      finally { await unload(baseUrl, model); }
+    },
+    async route({ baseUrl, model, question, documents = [] }, signal) {
+      if (!isLoopback(baseUrl)) throw new Error("Routing can only use a loopback address.");
+      if (typeof model !== "string" || !model.trim()) throw new Error("Choose a model first.");
+      await makeRoom(baseUrl, model);
+      const names = documents.map(entry => String(entry?.name ?? "").slice(0, 120)).filter(Boolean).slice(0, 20);
+      const prompt = `Available documents: ${names.join(", ") || "none"}\nQuestion: ${String(question || "").slice(0, 500)}\nReply with NONE, or only the names from the list separated by commas. No other words.`;
+      const body = JSON.stringify({ model, stream: false, messages: [
+        { role: "system", content: "You select documents. Reply with NONE or matching names only." },
+        { role: "user", content: prompt },
+      ] });
+      const response = await fetchImpl(baseUrl.replace(/\/+$/, "") + "/v1/chat/completions", {
+        method: "POST", body, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+      });
+      if (!response.ok) throw new Error(`Routing failed (${response.status}).`);
+      const json = await response.json();
+      const answer = String(json?.choices?.[0]?.message?.content ?? "").toLowerCase();
+      return names.filter(name => answer.includes(name.toLowerCase()));
     },
   };
 }

@@ -99,6 +99,9 @@ interface StudyGuideAi {
   customModels(): Promise<{ ok: boolean; models?: OpenRouterModel[]; error?: string }>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
   visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
+  localRoute(request: { baseUrl: string; model: string; question: string; documents: { id: string; name: string }[] }): Promise<{ ok: boolean; names?: string[]; error?: string }>;
+  hfScan(query: string, maxBytes?: number): Promise<{ ok: boolean; models?: { id: string; downloads: number; size: number }[]; error?: string }>;
+  hfPull(id: string): Promise<{ ok: boolean; error?: string }>;
   ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number; document: { name: string; text: string; truncated: boolean; recognized: boolean };
     messages: AiMessage[] }): Promise<boolean>;
   cancel(id: string): Promise<boolean>;

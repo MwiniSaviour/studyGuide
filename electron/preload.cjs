@@ -83,6 +83,9 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     customModels: () => ipcRenderer.invoke("studyguide:ai-custom-models"),
     localStatus: (endpoints) => ipcRenderer.invoke("studyguide:ai-local-status", endpoints),
     visionDescribe: (request) => ipcRenderer.invoke("studyguide:vision-describe", request),
+    localRoute: (request) => ipcRenderer.invoke("studyguide:local-route", request),
+    hfScan: (query, maxBytes) => ipcRenderer.invoke("studyguide:hf-scan", query, maxBytes),
+    hfPull: (id) => ipcRenderer.invoke("studyguide:hf-pull", id),
     ask: (request) => ipcRenderer.invoke("studyguide:ai-ask", request),
     cancel: (id) => ipcRenderer.invoke("studyguide:ai-cancel", id),
     /** Called with { id, type: "delta" | "done" | "error", text?, message?, code?, link? } for every answer. */

@@ -60,6 +60,8 @@ export interface StudyWorkspace {
   courses: StudyCourse[];
 }
 
+export interface SummaryLine { text: string; page: number }
+
 export interface StudyQuestion {
   id: string;
   prompt: string;
@@ -67,6 +69,7 @@ export interface StudyQuestion {
   answer: number;
   explanation: string;
   page: number;
+  hint?: string;
 }
 
 export interface StudyFlashcard {
@@ -74,6 +77,7 @@ export interface StudyFlashcard {
   front: string;
   back: string;
   page: number;
+  hint?: string;
   intervalDays: number;
   dueAt: number;
   reviews?: number;
@@ -90,7 +94,7 @@ export interface DocumentStudy {
   id: string;
   quiz: StudyQuestion[];
   flashcards: StudyFlashcard[];
-  summary: string[];
+  summary: SummaryLine[];
   lastAttempt: QuizAttempt | null;
 }
 
@@ -338,7 +342,7 @@ export async function getDocumentStudy(docId: string) {
     id: `document:${docId}`,
     quiz: Array.isArray(saved.quiz) ? saved.quiz.filter(isStudyQuestion) : [],
     flashcards: Array.isArray(saved.flashcards) ? saved.flashcards.filter(isFlashcard) : [],
-    summary: Array.isArray(saved.summary) ? saved.summary.filter((line): line is string => typeof line === "string") : [],
+    summary: normalizeSummary(saved.summary),
     lastAttempt: saved.lastAttempt && Number.isFinite(saved.lastAttempt.correct) && Number.isFinite(saved.lastAttempt.total)
       ? saved.lastAttempt : null,
   };
@@ -351,8 +355,20 @@ export function updateDocumentStudy(docId: string, update: (study: DocumentStudy
     ...current,
     quiz: Array.isArray(current.quiz) ? current.quiz.filter(isStudyQuestion) : [],
     flashcards: Array.isArray(current.flashcards) ? current.flashcards.filter(isFlashcard) : [],
-    summary: Array.isArray(current.summary) ? current.summary.filter((line): line is string => typeof line === "string") : [],
+    summary: normalizeSummary(current.summary),
   } : emptyDocumentStudy(docId)));
+}
+
+function normalizeSummary(value: unknown): SummaryLine[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(line => {
+    if (typeof line === "string") return { text: line, page: 1 };
+    if (line && typeof line === "object" && typeof (line as SummaryLine).text === "string"
+      && Number.isFinite((line as SummaryLine).page)) {
+      return { text: (line as SummaryLine).text, page: (line as SummaryLine).page };
+    }
+    return null;
+  }).filter((line): line is SummaryLine => line !== null);
 }
 
 function isStudyQuestion(value: unknown): value is StudyQuestion {
@@ -361,14 +377,16 @@ function isStudyQuestion(value: unknown): value is StudyQuestion {
   return typeof question.id === "string" && typeof question.prompt === "string" &&
     Array.isArray(question.choices) && question.choices.every(choice => typeof choice === "string") &&
     Number.isInteger(question.answer) && question.answer >= 0 && question.answer < question.choices.length &&
-    typeof question.explanation === "string" && Number.isFinite(question.page);
+    typeof question.explanation === "string" && Number.isFinite(question.page) &&
+    (question.hint === undefined || typeof question.hint === "string");
 }
 
 function isFlashcard(value: unknown): value is StudyFlashcard {
   if (!value || typeof value !== "object") return false;
   const card = value as StudyFlashcard;
   return typeof card.id === "string" && typeof card.front === "string" && typeof card.back === "string" &&
-    Number.isFinite(card.page) && Number.isFinite(card.intervalDays) && Number.isFinite(card.dueAt);
+    Number.isFinite(card.page) && Number.isFinite(card.intervalDays) && Number.isFinite(card.dueAt) &&
+    (card.hint === undefined || typeof card.hint === "string");
 }
 
 function isStudyActivity(value: unknown): value is StudyActivity {
@@ -416,11 +434,14 @@ function escapeRegex(text: string) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function buildQuiz(text: string, limit = 8, summary: string[] = []): StudyQuestion[] {
-  const saved = summary.filter(line => typeof line === "string" && line.trim()).map(line => ({
-    page: Number(line.match(/\[Page\s+(\d+)\]/)?.[1] ?? 1),
-    text: line.replace(/\[Page\s+\d+\]/g, "").trim(),
-  })).filter(line => line.text.length >= 35);
+export function buildQuiz(text: string, limit = 8, summary: (string | SummaryLine)[] = []): StudyQuestion[] {
+  const saved = summary.map(line => {
+    const raw = typeof line === "string" ? line : line.text;
+    return {
+      page: typeof line === "string" ? Number(raw.match(/\[Page\s+(\d+)\]/)?.[1] ?? 1) : line.page,
+      text: raw.replace(/\[Page\s+\d+\]/g, "").trim(),
+    };
+  }).filter(line => line.text.length >= 35);
   const sentences = [...saved, ...sourceSentences(text)];
   const allTerms = [...new Set(sentences.flatMap(sentence => termsIn(sentence.text)))];
   if (allTerms.length < 2) return [];
@@ -443,6 +464,7 @@ export function buildQuiz(text: string, limit = 8, summary: string[] = []): Stud
       answer: 0,
       explanation: sentence.text,
       page: sentence.page,
+      hint: answerTerm,
     });
     used.add(answerTerm.toLowerCase());
     if (questions.length >= limit) break;
@@ -465,20 +487,23 @@ function cardFrom(sentence: SourceSentence, used: Set<string>): StudyFlashcard |
     front: term,
     back: definition,
     page: sentence.page,
+    hint: term,
     intervalDays: 0,
     dueAt: 0,
     reviews: 0,
   };
 }
 
-export function buildFlashcards(text: string, limit = 24, summary: string[] = []): StudyFlashcard[] {
+export function buildFlashcards(text: string, limit = 24, summary: (string | SummaryLine)[] = []): StudyFlashcard[] {
   const cards: StudyFlashcard[] = [];
   const used = new Set<string>();
-  const fromSummary = summary.filter(line => typeof line === "string" && line.trim())
-    .map(line => {
-      const page = Number(line.match(/\[Page\s+(\d+)\]/)?.[1] ?? 1);
-      return { page, text: line.replace(/\[Page\s+\d+\]/g, "").trim() };
-    })
+  const fromSummary = summary.map(line => {
+    const raw = typeof line === "string" ? line : line.text;
+    return {
+      page: typeof line === "string" ? Number(raw.match(/\[Page\s+(\d+)\]/)?.[1] ?? 1) : line.page,
+      text: raw.replace(/\[Page\s+\d+\]/g, "").trim(),
+    };
+  })
     .filter(line => line.text.length >= 10)
     .sort((a, b) => a.page - b.page);
   for (const sentence of [...fromSummary, ...sourceSentences(text)]) {
@@ -506,5 +531,5 @@ export function buildSummary(text: string, limit = 5) {
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .sort((a, b) => a.index - b.index)
-    .map(sentence => sentence.text);
+    .map(sentence => ({ text: sentence.text, page: sentence.page }));
 }

@@ -199,6 +199,20 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const markupRef = useRef<MarkupController | null>(null);
   const [chatGeneration, setChatGeneration] = useState(0);
   const [notesGeneration, setNotesGeneration] = useState(0);
+  useEffect(() => {
+    const reveal = (event: Event) => {
+      const { page, text } = (event as CustomEvent<{ page: number; text: string }>).detail;
+      const needle = String(text || "").trim().toLowerCase();
+      const layer = document.querySelector(`.page[data-page-number="${page}"] .textLayer`);
+      if (!needle || !layer) return;
+      const span = [...layer.querySelectorAll("span")].find(node => (node.textContent || "").toLowerCase().includes(needle));
+      if (!span) return;
+      span.classList.add("studyguide-reveal");
+      window.setTimeout(() => span.classList.remove("studyguide-reveal"), 2400);
+    };
+    window.addEventListener("studyguide:reveal-text", reveal);
+    return () => window.removeEventListener("studyguide:reveal-text", reveal);
+  }, []);
   useEffect(() => onStoredDataCleared((category, generation) => {
     if (category === "ai") {
       forgetClearedChats(generation);

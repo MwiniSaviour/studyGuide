@@ -14,7 +14,7 @@ export interface MobilePlugin {
   speech?(request: { text: string; model: string }): Promise<{ ok: boolean; text?: string; error?: string }>;
 }
 
-const unavailable = async (): Promise<never> => { throw new Error("Online providers are unavailable in the offline phone app."); };
+const unavailable = async (): Promise<never> => { throw new Error("Providers are unavailable in this build."); };
 
 const offlineStatus = (): AiStatus => ({
   chatgpt: { connected: false, email: "", name: "", welcomeSeen: true, encrypted: false },
@@ -41,6 +41,9 @@ export function createMobileAi(plugin: MobilePlugin): StudyGuideAi {
     customEndpoint: unavailable,
     customModels: async () => ({ ok: false, error: "Offline app." }),
     localStatus: endpoints => plugin.localStatus(endpoints),
+    localRoute: async () => ({ ok: true, names: [] }),
+    hfScan: async () => ({ ok: false, error: "Model browsing is unavailable here." }),
+    hfPull: async () => ({ ok: false, error: "Model downloads are unavailable here." }),
     visionDescribe: request => plugin.visionDescribe(request),
     ask: request => plugin.ask(request),
     cancel: id => plugin.cancel(id),

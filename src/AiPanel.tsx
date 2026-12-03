@@ -8,6 +8,7 @@ import { ocrSession } from "./lib/ocr";
 import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, saveAiPreference, saveMode, saveVisionEnabled, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
 import { getVisualNotes, onStoredDataCleared, saveVisualNotes } from "./recent";
 import { capNotes, pageOrder, renderPageImage, visibleNotes, type VisualNote } from "./visualNotes";
+import { suggestionsFor } from "./suggestions";
 import { Modal } from "./Dialogs";
 import { readSetting } from "./preferences";
 import { loadPdf } from "./pdf";
@@ -97,7 +98,7 @@ function NewConversationDialog({ onCancel, onConfirm }: { onCancel: () => void; 
   </div>;
 }
 
-function Conversation({ messages, busy, docName, context, onGoToPage, provider, onSignIn, onSuggestion }: {
+function Conversation({ messages, busy, docName, context, onGoToPage, provider, onSignIn, onSuggestion, suggestions }: {
   messages: Message[];
   busy: string | null;
   docName: string;
@@ -106,14 +107,14 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
   provider: string;
   onSignIn: () => void;
   onSuggestion: (question: string) => void;
+  suggestions: string[];
 }) {
   return <>
     {messages.length === 0 && (
       <div className="ai-empty">
         <p>Ask anything about <strong>{docName.replace(/\.pdf$/i, "")}</strong>, or select text in the document and choose <em>Ask AI</em>.</p>
         <div className="suggestions">
-          {(context ? ["Explain this in simple terms", "Why does this matter?", "Summarize this passage"]
-            : ["Summarize this document", "What are the key takeaways?", "What questions does this leave open?"]).map((q) => (
+          {suggestions.map((q) => (
             <button key={q} className="suggestion" onClick={() => onSuggestion(q)}>{q}</button>
           ))}
         </div>
@@ -157,16 +158,15 @@ const LOCAL_SUGGESTIONS = [
   { id: "ollama pull qwen3:4b", body: "12 GB and up — best answers on long documents" },
 ];
 
-function LocalSetup({ statuses, onSwitchOnline, onSettings }: {
+function LocalSetup({ statuses, onSettings }: {
   statuses: LocalRuntimeStatus[];
-  onSwitchOnline: () => void;
   onSettings: () => void;
 }) {
   const detected = statuses.filter(status => status.ok);
   const models = detected.flatMap(status => status.models.map(model => ({ ...model, baseUrl: status.baseUrl })));
   return <div className="ai-card">
     <h3>Ask AI runs on this device</h3>
-    <p>Questions, page passages and answers stay here. Nothing is sent online.</p>
+    <p>Questions, page passages and answers stay on this device.</p>
     {models.length > 0 ? (
       <>
         <p><strong>Already on this device:</strong></p>
@@ -191,7 +191,6 @@ function LocalSetup({ statuses, onSwitchOnline, onSettings }: {
     )}
     <div className="ai-card-actions">
       <button className="btn ghost" onClick={onSettings}>Local settings</button>
-      <button className="link small" onClick={onSwitchOnline}>Switch to online</button>
     </div>
   </div>;
 }
@@ -219,12 +218,21 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const mode = useSyncExternalStore(subscribeAiPreferences, savedMode);
   const [endpoints, setEndpoints] = useState<LocalEndpoint[]>(() => savedLocalEndpoints());
   const [localStatuses, setLocalStatuses] = useState<LocalRuntimeStatus[]>([]);
-  const [localChoice, setLocalChoice] = useState<{ id: string; baseUrl: string; bytes: number } | null>(null);
+  const [localChoice, setLocalChoice] = useState<{ id: string; name: string; baseUrl: string; bytes: number } | null>(null);
+  const [loadedContext, setLoadedContext] = useState<string[]>([]);
   const visionEnabled = useSyncExternalStore(subscribeAiPreferences, savedVisionEnabled);
   const visionModel = useSyncExternalStore(subscribeAiPreferences, savedVisionModel);
   const [notes, setNotes] = useState<VisualNote[]>([]);
   const [notesGeneration, setNotesGeneration] = useState<number | null>(null);
   const [visionPaused, setVisionPaused] = useState(false);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [modelDrawer, setModelDrawer] = useState(false);
+  const [hfQuery, setHfQuery] = useState("");
+  const [hfResults, setHfResults] = useState<{ id: string; downloads: number; size: number }[]>([]);
+  const [hfBusy, setHfBusy] = useState(false);
+  const [hfNotice, setHfNotice] = useState("");
+  const [listening, setListening] = useState(false);
+  const [browseOpen, setBrowseOpen] = useState(false);
   const provider = useSyncExternalStore(subscribeAiPreferences, savedProvider);
   const geminiMode = useSyncExternalStore(subscribeAiPreferences, savedGeminiMode);
   const askProvider = mode === "offline" ? "local" : provider === "gemini" && geminiMode === "agy" ? "agy" : provider;
@@ -310,6 +318,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     return () => { current = false; };
   }, [ai, keyRevision, mode]);
   useEffect(() => { if (context) inputRef.current?.focus(); }, [context]);
+  useEffect(() => {
+    let current = true;
+    void documentText(pdf).then(result => {
+      if (current) setSuggestions(suggestionsFor(result.text, context));
+    }).catch(() => { if (current) setSuggestions([]); });
+    return () => { current = false; };
+  }, [pdf, context]);
 
   // ChatGPT's model list depends on the signed-in account.
   const chatgptConnected = !!status?.chatgpt.connected;
@@ -430,6 +445,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     setBusy(id);
     setMessages([...messages, turn, { role: "assistant", content: "" }]);
     setInput("");
+    setLoadedContext([]);
     onClearContext();
     try {
       const session = ocrSession(pdf);
@@ -438,31 +454,39 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         : await documentText(pdf);
       if (preparing.current !== id) return;
       let document = currentDocument;
-      if (course) {
-        const parts = [`[Course: ${course.name}]`, `[Active document: ${docName}]\n${currentDocument.text}`];
-        let remaining = MAX_DOC_CHARS - parts.join("\n\n").length;
-        let truncated = currentDocument.truncated;
-        let recognized = currentDocument.recognized;
-        const documents = course.documents.filter(item => item.id !== docId);
-        for (const studyDocument of documents) {
-          if (preparing.current !== id) return;
-          if (remaining <= 0) { truncated = true; break; }
-          const recent = await getRecent(studyDocument.id);
-          if (!recent) throw new Error(`Couldn't load ${studyDocument.name} from Recent.`);
-          const otherPdf = await loadPdf(new Uint8Array(await recent.data.arrayBuffer()), new AbortController().signal);
-          try {
-            const extracted = await documentText(otherPdf);
-            const block = `\n[Course document: ${studyDocument.name}]\n${extracted.text}`;
-            const included = block.slice(0, remaining);
-            parts.push(included);
-            remaining -= included.length;
-            truncated ||= extracted.truncated || included.length < block.length;
-            recognized ||= extracted.recognized;
-          } finally {
-            await otherPdf.loadingTask.destroy();
+      const others = course?.documents.filter(item => item.id !== docId) ?? [];
+      if (others.length && mode === "offline" && ai?.localRoute && localModel) {
+        const routed = await ai.localRoute({ baseUrl: localModel.baseUrl, model: localModel.id, question,
+          documents: others.map(item => ({ id: item.id, name: item.name })) });
+        if (preparing.current !== id) return;
+        const wantedNames = new Set(routed.ok ? routed.names ?? [] : []);
+        const wanted = others.filter(item => wantedNames.has(item.name));
+        setLoadedContext(wanted.map(item => item.name));
+        if (wanted.length) {
+          const parts = [`[Active document: ${docName}]\n${currentDocument.text}`];
+          let remaining = MAX_DOC_CHARS - parts.join("\n\n").length;
+          let truncated = currentDocument.truncated;
+          let recognized = currentDocument.recognized;
+          for (const studyDocument of wanted) {
+            if (preparing.current !== id) return;
+            if (remaining <= 0) { truncated = true; break; }
+            const recent = await getRecent(studyDocument.id);
+            if (!recent) continue;
+            const otherPdf = await loadPdf(new Uint8Array(await recent.data.arrayBuffer()), new AbortController().signal);
+            try {
+              const extracted = await documentText(otherPdf);
+              const block = `\n[Course document: ${studyDocument.name}]\n${extracted.text}`;
+              const included = block.slice(0, remaining);
+              parts.push(included);
+              remaining -= included.length;
+              truncated ||= extracted.truncated || included.length < block.length;
+              recognized ||= extracted.recognized;
+            } finally {
+              await otherPdf.loadingTask.destroy();
+            }
           }
+          document = { text: parts.join("\n\n"), truncated, recognized };
         }
-        document = { text: parts.join("\n\n"), truncated, recognized };
       }
       if (mode === "offline" && notes.length) {
         const chosen = capNotes(visibleNotes(document.text, question, notes));
@@ -475,7 +499,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       preparing.current = null;
       await ai.ask({ id, provider: askProvider, model, baseUrl: mode === "offline" ? localModel?.baseUrl : undefined,
         bytes: mode === "offline" ? localModel?.bytes : undefined, contextTokens: mode === "offline" ? 4096 : undefined,
-        document: { name: course ? `${docName} (${course.name})` : docName, ...document },
+        document: { name: docName, ...document },
         messages: history.map(({ role, content, context }) => ({ role, content, ...(context ? { context } : {}) })) });
     } catch (error) {
       if (busyRef.current !== id) return;
@@ -503,29 +527,62 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     setStatus(result.status);
   };
 
-  const placeholder = !ready ? (mode === "offline" ? "Start a local model to ask questions" : "Connect an AI provider to ask questions")
-    : context ? "Ask about the selected passage…" : "Ask about this document…";
+  const startVoice = () => {
+    type RecognitionType = { lang: string; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onerror: (() => void) | null; onend: (() => void) | null; start(): void };
+    const Recognition = (window as unknown as { SpeechRecognition?: new () => RecognitionType; webkitSpeechRecognition?: new () => RecognitionType })
+      .SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => RecognitionType }).webkitSpeechRecognition;
+    if (!Recognition) { setHfNotice("Voice input isn't available here."); return; }
+    const recognition = new Recognition();
+    recognition.lang = navigator.language || "en-US";
+    recognition.onresult = event => {
+      const spoken = event.results[0][0].transcript;
+      setInput(current => current ? `${current} ${spoken}` : spoken);
+      setListening(false);
+      inputRef.current?.focus();
+    };
+    recognition.onerror = () => setListening(false);
+    recognition.onend = () => setListening(false);
+    setListening(true);
+    recognition.start();
+  };
+
+  const scanModels = async () => {
+    if (!ai?.hfScan) return;
+    setHfBusy(true);
+    setHfNotice("");
+    try {
+      const result = await ai.hfScan(hfQuery.trim() || "chat", 4_000_000_000);
+      if (result.ok) setHfResults(result.models ?? []);
+      else setHfNotice(result.error || "Couldn't check for models.");
+    } finally { setHfBusy(false); }
+  };
+
+  const pullModel = async (id: string) => {
+    if (!ai?.hfPull) return;
+    setHfBusy(true);
+    setHfNotice("");
+    try {
+      const result = await ai.hfPull(id);
+      setHfNotice(result.ok ? `${id} is ready.` : result.error || "Couldn't download that model.");
+      if (result.ok) {
+        const refreshed = await ai.localStatus(endpoints);
+        setLocalStatuses(refreshed);
+      }
+    } finally { setHfBusy(false); }
+  };
+
+  const placeholder = context ? "Ask about this passage…" : "Chat with studyGuide";
 
   return (
     <aside className="ai-panel study-panel" aria-label="Course AI Study Assistant">
       <header className="ai-head">
         <div className="ai-title"><Icon name="sparkle" size={16} /> Course AI Study Assistant</div>
-        {ai && (mode === "offline" ? (
-          <button className="ai-mode" aria-label="Switch to online providers" title="Switch to online providers"
-            disabled={!!busy} onClick={() => saveMode("online")}>Offline · Local only</button>
-        ) : (
-          <>
-            <select className="ai-provider" aria-label="AI provider" value={provider} disabled={!!busy}
-              onChange={event => saveAiPreference("studyguide:ai-provider", event.target.value)}>
-              {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
-            <button className="link small" disabled={!!busy} onClick={() => saveMode("offline")}>Use offline</button>
-          </>
-        ))}
+        {ai && mode === "online" && <select className="ai-provider" aria-label="AI provider" value={provider} disabled={!!busy}
+          onChange={event => saveAiPreference("studyguide:ai-provider", event.target.value)}>
+          {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>}
         <div className="ai-head-actions">
-          <button ref={newConversationRef} className="pill-btn" title="New conversation" aria-label="New conversation" disabled={!messages.length || !!busy} onClick={() => setConfirmNew(true)}>
-            <Icon name="plus" size={15} />
-          </button>
           <button className="pill-btn" title="Close" aria-label="Close Ask AI" onClick={onClose}>
             <Icon name="close" size={15} />
           </button>
@@ -548,7 +605,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       {course && (
         <div className="study-context">
           <Icon name="book" size={14} />
-          <span>Context: {course.name} ({course.documents.length} {course.documents.length === 1 ? "file" : "files"})</span>
+          <span>Context: {docName}{loadedContext.length ? ` + ${loadedContext.join(", ")}` : ""}</span>
         </div>
       )}
       <div className="ai-body" ref={listRef}>
@@ -557,9 +614,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         ) : mode === "offline" ? (
           ready ? (
             <Conversation messages={messages} busy={busy} docName={docName} context={context} onGoToPage={onGoToPage}
-              provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} />
+              provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions} />
           ) : (
-            <LocalSetup statuses={localStatuses} onSwitchOnline={() => saveMode("online")} onSettings={onSettings} />
+            <LocalSetup statuses={localStatuses} onSettings={onSettings} />
           )
         ) : !status ? (
           <p className="ai-checking">Checking connections…</p>
@@ -636,7 +693,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               </div>
             )}
             <Conversation messages={messages} busy={busy} docName={docName} context={context} onGoToPage={onGoToPage}
-              provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} />
+              provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions} />
           </>
         )}
         {setupError && <div className="msg-error"><p>{setupError}</p></div>}
@@ -681,7 +738,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           </div>
         )}
         <form
-          className="composer"
+          className="composer copilot-composer"
           onSubmit={(e) => {
             e.preventDefault();
             void send(input);
@@ -701,28 +758,28 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               }
             }}
           />
-          {busy ? (
-            <button type="button" className="send-btn" onClick={stop} title="Stop" aria-label="Stop">
-              <Icon name="stop" size={15} />
+          <div className="composer-actions">
+            <button ref={newConversationRef} type="button" className="composer-chip" aria-label="New conversation" title="New conversation"
+              disabled={!messages.length || !!busy} onClick={() => setConfirmNew(true)}><Icon name="plus" size={15} /></button>
+            <button type="button" className="composer-chip chip-model" title="Choose a model" onClick={() => setModelDrawer(true)}>
+              {mode === "offline" ? (localModel?.name ?? "Copilot Fusion") : provider}
             </button>
-          ) : (
-            <button type="submit" className="send-btn" disabled={!ready || !input.trim()} title="Send (Enter)" aria-label="Send">
-              <Icon name="send" size={16} />
+            <button type="button" className="composer-chip chip-mode" title="Change mode" onClick={() => saveMode(mode === "offline" ? "online" : "offline")}>Standard</button>
+            <button type="button" className={`composer-chip ${listening ? "listening" : ""}`} aria-label="Voice input" title="Voice input" onClick={startVoice}>
+              <Icon name="mic" size={15} />
             </button>
-          )}
-        </form>
-        {ready && (mode === "offline" ? (
-          <div className="ai-meta">
-            <select value={localModel?.id ?? ""} aria-label="Local model"
-              onChange={(e) => {
-                const chosen = availableLocal.find(entry => `${entry.baseUrl}\u0000${entry.id}` === e.target.value);
-                setLocalChoice(chosen ? { id: chosen.id, baseUrl: chosen.baseUrl, bytes: chosen.bytes } : null);
-              }}>
-              {availableLocal.map(entry => <option key={`${entry.baseUrl}:${entry.id}`} value={`${entry.baseUrl}\u0000${entry.id}`}>{entry.name}</option>)}
-            </select>
-            <span>Offline · runs on this device · 4K context</span>
+            {busy ? (
+              <button type="button" className="composer-chip send" onClick={stop} title="Stop" aria-label="Stop">
+                <Icon name="stop" size={15} />
+              </button>
+            ) : (
+              <button type="submit" className="composer-chip send" disabled={!ready || !input.trim()} title="Send (Enter)" aria-label="Send">
+                <Icon name="send" size={16} />
+              </button>
+            )}
           </div>
-        ) : (
+        </form>
+        {ready && mode === "online" && (
           <div className="ai-meta">
             {askProvider === "gemini" || askProvider === "openrouter" || askProvider === "custom" ? <button className="link small router-model-link" title={model} onClick={onSettings}>{model}</button> :
             <select value={model} onChange={(e) => saveAiPreference(modelKey, e.target.value)} aria-label="Model">
@@ -736,7 +793,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               <span>{status?.claude.subscription ? "Using your Claude subscription via Claude Code" : "Using Claude Code"}</span>
             )}
           </div>
-        ))}
+        )}
       </footer>
       </> : (
         <StudyTools pdf={pdf} docId={docId} docName={docName} tab={studyTab}
@@ -747,6 +804,35 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         setMessages([]);
         inputRef.current?.focus();
       }} />, document.body)}
+      {modelDrawer && createPortal(<Modal title="Models" onClose={() => { setModelDrawer(false); setBrowseOpen(false); }}>
+        <div className="model-drawer">
+          <p className="fine">On this device</p>
+          <div className="model-grid">
+            {availableLocal.map(entry => (
+              <button key={`${entry.baseUrl}:${entry.id}`} className={`model-tile ${localModel?.id === entry.id ? "active" : ""}`}
+                onClick={() => { setLocalChoice({ id: entry.id, name: entry.name, baseUrl: entry.baseUrl, bytes: entry.bytes }); setModelDrawer(false); }}>
+                <strong>{entry.name}</strong><small>{entry.source} · {(entry.bytes / 1_000_000_000).toFixed(1)} GB</small>
+              </button>
+            ))}
+            <button className="model-tile add" onClick={() => setBrowseOpen(value => !value)}><Icon name="plus" size={18} /><strong>Add a model</strong></button>
+          </div>
+          {browseOpen && <>
+            <div className="model-search">
+              <input aria-label="Search models" placeholder="Search models" value={hfQuery} onChange={event => setHfQuery(event.target.value)} />
+              <button className="btn ghost" disabled={hfBusy} onClick={() => void scanModels()}>{hfBusy ? "Scanning…" : "Scan for models"}</button>
+            </div>
+            <div className="model-results">
+              {hfResults.map(entry => (
+                <div key={entry.id} className="model-result">
+                  <span>{entry.id}</span>
+                  <button className="link small" disabled={hfBusy} onClick={() => void pullModel(entry.id)}>Download</button>
+                </div>
+              ))}
+            </div>
+          </>}
+          {hfNotice && <p className="fine" role="status">{hfNotice}</p>}
+        </div>
+      </Modal>, document.body)}
     </aside>
   );
 }

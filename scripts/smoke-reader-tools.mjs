@@ -1258,7 +1258,7 @@ export async function checkReaderTools(app, page, folder, shots) {
     });
   }, answer);
   await page.getByRole("button", { name: "Ask AI", exact: true }).click();
-  await page.getByRole("button", { name: "Summarize this document" }).click();
+  await page.locator(".suggestions .suggestion").first().click();
   await page.evaluate(() => {
     navigator.clipboard.writeText = async text => { window.studyguideCopiedResponse = text; };
   });
@@ -1354,7 +1354,7 @@ export async function checkReaderTools(app, page, folder, shots) {
   assert.equal(await newConversation.isDisabled(), true);
   await page.getByRole("button", { name: "Close Ask AI" }).click();
   await page.getByRole("button", { name: "Ask AI", exact: true }).click();
-  await page.getByRole("button", { name: "Summarize this document" }).waitFor();
+  await page.locator(".suggestions .suggestion").first().waitFor();
   assert.equal(await copyResponse.count(), 0);
   console.log("ok  cancel, Escape, close and backdrop preserve chat; confirmed deletion clears saved history");
   await page.getByRole("button", { name: "Close Ask AI" }).click();

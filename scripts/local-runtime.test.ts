@@ -111,6 +111,48 @@ describe("local answering", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("unloads the previous model before switching", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (String(url).endsWith("/api/generate")) return Response.json({});
+      return new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
+        controller.close();
+      } }));
+    });
+    const client = local.createLocalRuntime({ fetch, availableBytes: 8 * 1024 ** 3,
+      endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    const req = (model: string) => ({ baseUrl: "http://127.0.0.1:11434", model, bytes: 500_000_000,
+      document: { name: "n.pdf", text: "[Page 1]\ntext", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "hi" }] });
+    await client.ask(req("qwen3:0.6b"), () => {}, new AbortController().signal);
+    await client.ask(req("qwen3:1.7b"), () => {}, new AbortController().signal);
+    const unload = fetch.mock.calls.find(call => String(call[0]).endsWith("/api/generate"));
+    expect(unload).toBeDefined();
+    expect(JSON.parse(unload![1].body)).toMatchObject({ model: "qwen3:0.6b", keep_alive: 0 });
+  });
+
+  it("routes only documents the model says the question needs", async () => {
+    const fetch = vi.fn(async () => Response.json({
+      choices: [{ message: { content: "HCI Basics" } }],
+    }));
+    const client = local.createLocalRuntime({ fetch, availableBytes: 8 * 1024 ** 3,
+      endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    const needed = await client.route({
+      baseUrl: "http://127.0.0.1:11434", model: "qwen3:1.7b", question: "What does the HCI Basics handout say?",
+      documents: [{ id: "a", name: "HCI Basics" }, { id: "b", name: "Design Patterns" }],
+    }, new AbortController().signal);
+    expect(needed).toEqual(["HCI Basics"]);
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.stream).toBe(false);
+  });
+
+  it("returns no document names when the model says none are needed", async () => {
+    const fetch = vi.fn(async () => Response.json({ choices: [{ message: { content: "NONE" } }] }));
+    const client = local.createLocalRuntime({ fetch, availableBytes: 8 * 1024 ** 3,
+      endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    expect(await client.route({ baseUrl: "http://127.0.0.1:11434", model: "qwen3:1.7b", question: "Explain this page", documents: [{ id: "a", name: "HCI Basics" }] }, new AbortController().signal)).toEqual([]);
+  });
+
   it("refuses a non-loopback endpoint before sending document text", async () => {
     const fetch = vi.fn();
     const runtime = local.createLocalRuntime({ fetch, endpoints: [] });

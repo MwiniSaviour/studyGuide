@@ -19,6 +19,7 @@ const { createGemini } = require("./gemini.cjs");
 const { createAgy } = require("./agy.cjs");
 const { createCustomEndpoint } = require("./custom-endpoint.cjs");
 const { createLocalRuntime, isLoopback } = require("./local-runtime.cjs");
+const { createHfClient, validModelId } = require("./hf.cjs");
 const { guardSession, resolveDestination } = require("./network.cjs");
 const { claudeChildPath, findClaude: lookUpClaude } = require("./claude-path.cjs");
 const { findAgy } = require("./agy-path.cjs");
@@ -579,10 +580,37 @@ function register(handle, send, { confirmLocal } = {}) {
   if (confirmLocal) confirmLocalAddress = confirmLocal;
   cleanStaleClaudeFolders();
   agy.cleanStaleFolders();
+  const hf = createHfClient({ fetch: (url, options) => net.fetch(url, options) });
   let local = createLocalRuntime({ fetch: (url, options) => net.fetch(url, options), endpoints: [] });
   handle("studyguide:ai-local-status", async (_event, endpoints) => {
     local = createLocalRuntime({ fetch: (url, options) => net.fetch(url, options), endpoints });
     return local.status();
+  });
+  handle("studyguide:hf-scan", async (_event, query, maxBytes) => {
+    try { return { ok: true, models: await hf.scan(query, maxBytes) }; }
+    catch (error) { return { ok: false, error: error.message || "Couldn't search for models." }; }
+  });
+  handle("studyguide:hf-pull", async (_event, id) => {
+    if (!validModelId(id)) return { ok: false, error: "Choose a model from the list." };
+    try {
+      await new Promise((resolve, reject) => execFile("ollama", ["pull", id], { timeout: 30 * 60_000, windowsHide: true },
+        error => error ? reject(error) : resolve()));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Couldn't download the model. Check that Ollama is installed and running." };
+    }
+  });
+  handle("studyguide:local-route", async (_event, req) => {
+    if (!req || typeof req.baseUrl !== "string" || !isLoopback(req.baseUrl) || typeof req.model !== "string") {
+      return { ok: false, error: "Invalid routing request." };
+    }
+    try {
+      const names = await local.route({ baseUrl: req.baseUrl, model: req.model, question: req.question, documents: req.documents },
+        AbortSignal.timeout(20_000));
+      return { ok: true, names };
+    } catch (error) {
+      return { ok: false, error: error.message || "Couldn't check which documents are needed." };
+    }
   });
   handle("studyguide:vision-describe", async (_event, req) => {
     if (!validVisionRequest(req)) throw new Error("Invalid vision request");
