@@ -6,15 +6,25 @@ function allowed(url) {
     && url.pathname === "/api/models";
 }
 
-function parse(rows, maxBytes) {
+function sizeOf(info) {
+  return info?.gguf?.totalFileSize ?? info?.gguf?.total ?? info?.safetensors?.total ?? 0;
+}
+
+async function parse(rows, maxBytes, fetchImpl) {
   if (!Array.isArray(rows)) return [];
-  return rows.filter(row => row && typeof row.id === "string" && ID.test(row.id)
-    && Array.isArray(row.tags) && row.tags.some(tag => tag === "gguf" || tag === "litertlm")
-    && row.safetensors && typeof row.safetensors.total === "number"
-    && row.safetensors.total > 0 && row.safetensors.total <= maxBytes)
-    .map(row => ({ id: row.id, downloads: Number.isFinite(row.downloads) ? row.downloads : 0, size: row.safetensors.total }))
-    .sort((a, b) => b.downloads - a.downloads)
-    .slice(0, 20);
+  const candidates = rows.filter(row => row && typeof row.id === "string" && ID.test(row.id)
+    && Array.isArray(row.tags) && row.tags.some(tag => tag === "gguf" || tag === "litertlm")).slice(0, 12);
+  const details = await Promise.all(candidates.map(async row => {
+    try {
+      const response = await fetchImpl(`https://${HOST}/api/models/${row.id}`);
+      if (!response.ok) return null;
+      const info = await response.json();
+      const size = sizeOf(info);
+      if (!(size > 0) || size > maxBytes) return null;
+      return { id: row.id, downloads: Number.isFinite(row.downloads) ? row.downloads : 0, size };
+    } catch { return null; }
+  }));
+  return details.filter(Boolean).sort((a, b) => b.downloads - a.downloads).slice(0, 20);
 }
 
 function createHfClient({ fetch: fetchImpl }) {
@@ -24,7 +34,7 @@ function createHfClient({ fetch: fetchImpl }) {
         sort: "downloads", direction: "-1", limit: "30" });
       const response = await fetchImpl(`https://${HOST}/api/models?${params}`);
       if (!response.ok) throw new Error(`Hugging Face returned ${response.status}.`);
-      return parse(await response.json(), maxBytes);
+      return parse(await response.json(), maxBytes, fetchImpl);
     },
     async scanFromUrl(input, maxBytes = 2_000_000_000) {
       let url;
@@ -32,7 +42,7 @@ function createHfClient({ fetch: fetchImpl }) {
       if (!allowed(url)) throw new Error("Only Hugging Face model searches are allowed.");
       const response = await fetchImpl(url.toString());
       if (!response.ok) throw new Error(`Hugging Face returned ${response.status}.`);
-      return parse(await response.json(), maxBytes);
+      return parse(await response.json(), maxBytes, fetchImpl);
     },
   };
 }

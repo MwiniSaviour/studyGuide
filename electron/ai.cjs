@@ -580,7 +580,7 @@ function register(handle, send, { confirmLocal } = {}) {
   if (confirmLocal) confirmLocalAddress = confirmLocal;
   cleanStaleClaudeFolders();
   agy.cleanStaleFolders();
-  const hf = createHfClient({ fetch: (url, options) => net.fetch(url, options) });
+  const hf = createHfClient({ fetch: (url, options) => net.fetch(url, { ...options, signal: AbortSignal.timeout(10_000) }) });
   let local = createLocalRuntime({ fetch: (url, options) => net.fetch(url, options), endpoints: [] });
   handle("studyguide:ai-local-status", async (_event, endpoints) => {
     local = createLocalRuntime({ fetch: (url, options) => net.fetch(url, options), endpoints });

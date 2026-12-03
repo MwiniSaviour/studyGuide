@@ -28,6 +28,7 @@ import { Welcome } from "./Welcome";
 import { Sidebar, type SidebarTab } from "./Sidebar";
 import { MarkupController, type Mark, type MarkupState } from "./markup";
 import { HighlightMenu, NoteBox, SelectionPopover, useTextSelection, type SelectionInfo } from "./Selection";
+import { QuickDiscuss, type QuickPassage } from "./quickDiscuss";
 import { NotesPanel } from "./NotesPanel";
 import { notesJson, notesMarkdown } from "./noteExport";
 import { copyText } from "./clipboard";
@@ -1121,6 +1122,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     flash("Highlight removed");
   };
 
+  const [quickPassage, setQuickPassage] = useState<QuickPassage | null>(null);
+
   const askAbout = (text: string, pageNumber: number) => {
     setAiContext({ text, page: pageNumber });
     setAiOpen(true);
@@ -2023,6 +2026,11 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               current={highlightColor}
               onHighlight={(hex, note) => void quickHighlight(hex, note)}
               onAsk={() => { setPinned(null); askAbout(selection.text, selection.page); }}
+              onQuickDiscuss={() => {
+                setPinned(null);
+                setQuickPassage({ text: selection.text, page: selection.page });
+                document.getSelection()?.removeAllRanges();
+              }}
               onPin={() => setPinned(selection)}
               onDismiss={dismissSelection}
             />
@@ -2051,6 +2059,10 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
                 setHighlightMenu(null);
               }}
               onAsk={() => { askAbout(menuMark.text, menuMark.page + 1); setHighlightMenu(null); }}
+              onQuickDiscuss={() => {
+                setQuickPassage({ text: menuMark.text, page: menuMark.page + 1, markId: menuMark.id });
+                setHighlightMenu(null);
+              }}
               onRemove={() => removeHighlight(menuMark.id)}
             />
           )}
@@ -2097,6 +2109,12 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             studyPersist={persistRef.current}
             onRecognizeText={() => pageOcrRef.current?.retry()}
             currentPage={page}
+            onOpenHistoryDocument={id => {
+              void getRecent(id).then(file => {
+                if (file) tabs.open([{ kind: "blob", name: file.name, blob: file.data, recentId: file.id }]);
+                else setError("That document is no longer in Recent. Open the original file first.");
+              }).catch(() => setError("Couldn't open that conversation's document."));
+            }}
           />
         )}
       </div>
@@ -2199,6 +2217,14 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           {error ?? toast}
         </div>
       )}
+      {quickPassage && <QuickDiscuss passage={quickPassage}
+        onClose={() => setQuickPassage(null)}
+        onSave={answer => {
+          if (quickPassage.markId) markupRef.current?.setNote(quickPassage.markId, answer);
+          else void quickHighlight(highlightColor, answer);
+          setQuickPassage(null);
+          flash("Discussion saved as a note");
+        }} />}
     </div>
   );
 }

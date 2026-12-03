@@ -85,16 +85,17 @@ interface PopoverProps {
   /** Highlights the selection in a color, with the note typed so far (may be empty). */
   onHighlight: (hex: string, note: string) => void;
   onAsk: () => void;
+  onQuickDiscuss: () => void;
   /** The note field took focus (which clears the page selection): keep the popover open. */
   onPin: () => void;
   onDismiss: () => void;
 }
 
 /** Shown as soon as text is selected: one-click colors, plus a note field that's ready to type in. */
-export function SelectionPopover({ info, stageWidth, colors, current, onHighlight, onAsk, onPin, onDismiss }: PopoverProps) {
+export function SelectionPopover({ info, stageWidth, colors, current, onHighlight, onAsk, onQuickDiscuss, onPin, onDismiss }: PopoverProps) {
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
   const [note, setNote] = useState("");
-  const width = 30 * colors.length + 210;
+  const width = 30 * colors.length + 290;
   return (
     <div
       className="selection-popover"
@@ -118,6 +119,9 @@ export function SelectionPopover({ info, stageWidth, colors, current, onHighligh
         <span className="divider" />
         <button className="pop-btn" onClick={onAsk} title="Ask AI about this passage">
           <Icon name="sparkle" size={15} /> Ask AI
+        </button>
+        <button className="pop-btn" onClick={onQuickDiscuss} title="Discuss this passage here">
+          <Icon name="note" size={15} /> Discuss
         </button>
         <button
           className="pop-btn icon-only"
@@ -157,12 +161,13 @@ interface HighlightMenuProps {
   onRecolor: (hex: string) => void;
   onNote: () => void;
   onAsk: () => void;
+  onQuickDiscuss: () => void;
   onRemove: () => void;
 }
 
 /** Shown when clicking an existing highlight. */
-export function HighlightMenu({ rect, stageWidth, colors, current, hasNote, onRecolor, onNote, onAsk, onRemove }: HighlightMenuProps) {
-  const width = 30 * colors.length + 300;
+export function HighlightMenu({ rect, stageWidth, colors, current, hasNote, onRecolor, onNote, onAsk, onQuickDiscuss, onRemove }: HighlightMenuProps) {
+  const width = 30 * colors.length + 380;
   const anchor = { x: (rect.left + rect.right) / 2, top: rect.top, bottom: rect.bottom };
   return (
     <div className="selection-popover" role="toolbar" aria-label="Highlight" style={place(anchor, width, 44, stageWidth)}>
@@ -183,6 +188,9 @@ export function HighlightMenu({ rect, stageWidth, colors, current, hasNote, onRe
         </button>
         <button className="pop-btn" onClick={onAsk} title="Ask AI about this highlight">
           <Icon name="sparkle" size={15} /> Ask AI
+        </button>
+        <button className="pop-btn" onClick={onQuickDiscuss} title="Discuss this highlight here">
+          <Icon name="note" size={15} /> Discuss
         </button>
         <button className="pop-btn danger" onClick={onRemove} title="Remove highlight (Delete)">
           <Icon name="trash" size={15} /> Remove

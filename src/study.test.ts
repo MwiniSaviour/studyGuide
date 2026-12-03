@@ -74,6 +74,15 @@ describe("study material generation", () => {
     expect(buildFlashcards(source)[0].hint).toBeTruthy();
   });
 
+  it("lists saved conversations newest first", async () => {
+    const { saveAiHistory, listAiConversations } = await import("./recent");
+    await saveAiHistory("one", [{ role: "user", content: "old question" }], 0);
+    await saveAiHistory("two", [{ role: "user", content: "new question" }], 0);
+    const list = await listAiConversations();
+    expect(list[0].preview).toBe("new question");
+    expect(list.some(entry => entry.preview === "old question")).toBe(true);
+  });
+
   it("calculates course progress from reading, quiz scores, and reviewed cards", () => {
     const course = {
       id: "course-1",

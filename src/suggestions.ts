@@ -1,10 +1,9 @@
-const STOPWORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "about", "when", "where", "which", "would", "could", "should", "have", "has", "are", "was", "were", "its", "their"]);
+const STOPWORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "about", "when", "where", "which", "would", "could", "should", "have", "has", "are", "was", "were", "its", "their", "press", "studyguide", "document", "page", "text", "try", "use", "read", "make"]);
 
 function topics(text: string): string[] {
   const lines = text.split(/\r?\n/).map(line => line.trim())
-    .filter(line => line && !/^\[Page \d+\]$/.test(line) && line.length <= 60);
-  const headings = lines.filter(line => /^[A-Z][A-Z0-9 &'-]{2,}$/.test(line)
-    || /^[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3}$/.test(line));
+    .filter(line => line && !/^\[Page \d+\]$/.test(line) && line.length <= 60 && !/[.!?]$/.test(line));
+  const headings = lines.filter(line => /^[A-Z]/.test(line) && line.split(/\s+/).length <= 8);
   const words = (text.toLowerCase().match(/\b[a-z][a-z'-]{4,}\b/g) ?? [])
     .filter(word => !STOPWORDS.has(word));
   const counts = new Map<string, number>();

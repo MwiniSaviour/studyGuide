@@ -1270,7 +1270,7 @@ export async function checkReaderTools(app, page, folder, shots) {
   await copyResponse.click();
   await page.getByRole("button", { name: "Copy failed" }).waitFor();
   await page.evaluate(() => { delete navigator.clipboard.writeText; });
-  const newConversation = page.getByRole("button", { name: "New conversation", exact: true });
+  const newConversation = page.getByRole("button", { name: "New chat", exact: true });
   const composer = page.locator(".composer textarea");
   const confirmation = page.getByRole("dialog", { name: "Start a new conversation?" });
   const savedAnswer = () => page.evaluate(answer => new Promise((resolve, reject) => {

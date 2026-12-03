@@ -352,6 +352,28 @@ export function saveAiHistory(id: string, messages: StoredAiMessage[], generatio
   return saveStored(AI, id, messages.length ? { id, messages, updatedAt: Date.now() } : undefined, generation);
 }
 
+export interface AiConversationSummary { id: string; updatedAt: number; preview: string }
+
+export async function listAiConversations(): Promise<AiConversationSummary[]> {
+  const db = await openStudyGuideDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(AI, "readonly");
+    const request = transaction.objectStore(AI).openCursor();
+    const rows: AiConversationSummary[] = [];
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const value = cursor.value as { messages?: StoredAiMessage[]; updatedAt?: number } | undefined;
+      const messages = Array.isArray(value?.messages) ? value.messages : [];
+      rows.push({ id: String(cursor.key), updatedAt: Number(value?.updatedAt) || 0,
+        preview: String(messages[0]?.content ?? "").slice(0, 80) });
+      cursor.continue();
+    };
+    transaction.oncomplete = () => resolve(rows.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30));
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
 // ── Per-page visual notes ──────────────────────────────────────────────
 
 export interface StoredVisualNotes { notes: { page: number; text: string; createdAt: number }[] }

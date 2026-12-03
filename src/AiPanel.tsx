@@ -6,9 +6,11 @@ import type { PDFDocumentProxy } from "./pdf";
 import { getAiHistory, getRecent, saveAiHistory } from "./recent";
 import { ocrSession } from "./lib/ocr";
 import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, saveAiPreference, saveMode, saveVisionEnabled, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
-import { getVisualNotes, onStoredDataCleared, saveVisualNotes } from "./recent";
+import { getVisualNotes, listAiConversations, onStoredDataCleared, saveVisualNotes } from "./recent";
 import { capNotes, pageOrder, renderPageImage, visibleNotes, type VisualNote } from "./visualNotes";
 import { suggestionsFor } from "./suggestions";
+import { attachmentReference, referencesFor, type AttachmentReference } from "./attachments";
+import { suggestModels } from "./phoneModels";
 import { Modal } from "./Dialogs";
 import { readSetting } from "./preferences";
 import { loadPdf } from "./pdf";
@@ -210,9 +212,10 @@ interface Props {
   studyPersist: boolean;
   onRecognizeText: () => void;
   currentPage: number;
+  onOpenHistoryDocument: (id: string) => void;
 }
 
-export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText, currentPage }: Props) {
+export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText, currentPage, onOpenHistoryDocument }: Props) {
   const ai = window.studyGuideDesktop?.ai;
   const [status, setStatus] = useState<AiStatus | null>(null);
   const mode = useSyncExternalStore(subscribeAiPreferences, savedMode);
@@ -233,6 +236,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [hfNotice, setHfNotice] = useState("");
   const [listening, setListening] = useState(false);
   const [browseOpen, setBrowseOpen] = useState(false);
+  const [attachments, setAttachments] = useState<AttachmentReference[]>([]);
+  const [imageData, setImageData] = useState<string | null>(null);
+  const [attachmentMenu, setAttachmentMenu] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof listAiConversations>>>([]);
+  const [cloudKey, setCloudKey] = useState("");
+  const [cloudBaseUrl, setCloudBaseUrl] = useState("");
   const provider = useSyncExternalStore(subscribeAiPreferences, savedProvider);
   const geminiMode = useSyncExternalStore(subscribeAiPreferences, savedGeminiMode);
   const askProvider = mode === "offline" ? "local" : provider === "gemini" && geminiMode === "agy" ? "agy" : provider;
@@ -246,7 +256,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const availableLocal = localStatuses.filter(entry => entry.ok).flatMap(entry => entry.models.map(entryModel => ({ ...entryModel, baseUrl: entry.baseUrl })));
   const localModel = localChoice && availableLocal.some(entry => entry.id === localChoice.id && entry.baseUrl === localChoice.baseUrl)
     ? localChoice : availableLocal[0] ?? null;
-  const vlm = availableLocal.find(entry => entry.id === visionModel) ?? null;
+  const vlm = availableLocal.find(entry => entry.id === visionModel)
+    ?? availableLocal.find(entry => /vl|vision|smolvl/i.test(entry.name)) ?? null;
   const visionReady = mode === "offline" && !!ai && !!vlm && visionEnabled && !visionPaused;
   const model = mode === "offline" ? (localModel?.id ?? "") : cloudModel;
   const [messages, setMessages] = useState<Message[]>(() => conversations.get(docId)?.messages ?? []);
@@ -445,6 +456,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     setBusy(id);
     setMessages([...messages, turn, { role: "assistant", content: "" }]);
     setInput("");
+    setAttachments([]);
+    setImageData(null);
     setLoadedContext([]);
     onClearContext();
     try {
@@ -488,6 +501,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           document = { text: parts.join("\n\n"), truncated, recognized };
         }
       }
+      if (imageData && vlm && mode === "offline") {
+        const seen = await ai.visionDescribe({ baseUrl: vlm.baseUrl, model: vlm.id, image: imageData, bytes: vlm.bytes,
+          question: "Describe this image in two short sentences." });
+        if (seen.ok && seen.text) document = { ...document, text: `[Attached image]\n${seen.text}\n\n${document.text}` };
+      }
+      const attachmentRefs = referencesFor(question, attachments);
+      if (attachmentRefs) document = { ...document, text: `${document.text}\n${attachmentRefs}\n` };
       if (mode === "offline" && notes.length) {
         const chosen = capNotes(visibleNotes(document.text, question, notes));
         if (chosen.length) {
@@ -515,7 +535,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         return next;
       });
     }
-  }, [ai, pdf, context, messages, askProvider, model, mode, localModel, docName, docId, course, notes, onClearContext, ready]);
+  }, [ai, pdf, context, messages, askProvider, model, mode, localModel, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready]);
 
   const signIn = async () => {
     if (!ai) return;
@@ -572,6 +592,33 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     } finally { setHfBusy(false); }
   };
 
+  const pickAttachment = (files: FileList | null, image: boolean) => {
+    if (!files?.length) return;
+    const file = files[0];
+    setAttachments(list => [...list, attachmentReference(file)].slice(-4));
+    if (image && file.type.startsWith("image/")) {
+      const reader = new FileReader();
+      reader.onload = () => setImageData(String(reader.result));
+      reader.readAsDataURL(file);
+    }
+    setAttachmentMenu(false);
+  };
+
+  const showHistory = () => {
+    void listAiConversations().then(setHistory).catch(() => setHistory([]));
+    setHistoryOpen(true);
+  };
+
+  const saveCloudKey = async () => {
+    if (!ai || !cloudKey.trim()) return;
+    if (provider === "openrouter") await ai.openRouterKey("save", cloudKey.trim());
+    else if (provider === "gemini") await ai.geminiKey("save", cloudKey.trim());
+    else if (provider === "custom") await ai.customEndpoint("save", { baseUrl: cloudBaseUrl.trim(), key: cloudKey.trim() });
+    setCloudKey("");
+    setCloudBaseUrl("");
+  };
+
+  const recommended = suggestModels((navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8);
   const placeholder = context ? "Ask about this passage…" : "Chat with studyGuide";
 
   return (
@@ -583,6 +630,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>}
         <div className="ai-head-actions">
+          <button ref={newConversationRef} className="pill-btn" title="New chat" aria-label="New chat"
+            disabled={!messages.length || !!busy} onClick={() => setConfirmNew(true)}>
+            <Icon name="plus" size={15} />
+          </button>
+          <button className="pill-btn" title="Chat history" aria-label="Chat history" onClick={showHistory}>
+            <Icon name="history" size={15} />
+          </button>
           <button className="pill-btn" title="Close" aria-label="Close Ask AI" onClick={onClose}>
             <Icon name="close" size={15} />
           </button>
@@ -759,12 +813,23 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             }}
           />
           <div className="composer-actions">
-            <button ref={newConversationRef} type="button" className="composer-chip" aria-label="New conversation" title="New conversation"
-              disabled={!messages.length || !!busy} onClick={() => setConfirmNew(true)}><Icon name="plus" size={15} /></button>
+            <div className="attachment-wrap">
+              <button type="button" className="composer-chip" aria-label="Attach image or file" title="Attach image or file"
+                onClick={() => setAttachmentMenu(value => !value)}><Icon name="plus" size={15} /></button>
+              {attachmentMenu && <div className="attachment-menu">
+                <button type="button" onClick={() => document.querySelector<HTMLInputElement>("#attach-image")?.click()}>Image</button>
+                <button type="button" onClick={() => document.querySelector<HTMLInputElement>("#attach-file")?.click()}>File</button>
+                <input id="attach-image" hidden type="file" accept="image/*" onChange={event => pickAttachment(event.target.files, true)} />
+                <input id="attach-file" hidden type="file" onChange={event => pickAttachment(event.target.files, false)} />
+                {attachments.length > 0 && <small>{attachments.length} reference{attachments.length === 1 ? "" : "s"}</small>}
+              </div>}
+            </div>
             <button type="button" className="composer-chip chip-model" title="Choose a model" onClick={() => setModelDrawer(true)}>
-              {mode === "offline" ? (localModel?.name ?? "Copilot Fusion") : provider}
+              {mode === "offline" ? (localModel?.name ?? "Select model") : provider}
             </button>
-            <button type="button" className="composer-chip chip-mode" title="Change mode" onClick={() => saveMode(mode === "offline" ? "online" : "offline")}>Standard</button>
+            <button type="button" className="composer-chip chip-mode" title="Change mode" onClick={() => saveMode(mode === "offline" ? "online" : "offline")}>
+              {mode === "offline" ? "local" : "cloud"}
+            </button>
             <button type="button" className={`composer-chip ${listening ? "listening" : ""}`} aria-label="Voice input" title="Voice input" onClick={startVoice}>
               <Icon name="mic" size={15} />
             </button>
@@ -806,6 +871,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }} />, document.body)}
       {modelDrawer && createPortal(<Modal title="Models" onClose={() => { setModelDrawer(false); setBrowseOpen(false); }}>
         <div className="model-drawer">
+          <p className="fine">Recommended for this device</p>
+          <div className="model-grid">
+            {recommended.map(entry => (
+              <div key={entry.id} className="model-tile">
+                <strong>{entry.id}</strong><small>{entry.kind} · {entry.paramsB}B</small>
+                <button className="link small" disabled={hfBusy} onClick={() => void pullModel(entry.id)}>Download</button>
+              </div>
+            ))}
+          </div>
           <p className="fine">On this device</p>
           <div className="model-grid">
             {availableLocal.map(entry => (
@@ -830,7 +904,36 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               ))}
             </div>
           </>}
+          {mode === "online" && <>
+            <p className="fine">Cloud provider</p>
+            <div className="model-search">
+              <select aria-label="Cloud provider" value={provider} onChange={event => saveAiPreference("studyguide:ai-provider", event.target.value)}>
+                {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+              {(provider === "openrouter" || provider === "gemini" || provider === "custom") && <>
+                {provider === "custom" && <input aria-label="Endpoint address" value={cloudBaseUrl} placeholder="https://…/v1"
+                  onChange={event => setCloudBaseUrl(event.target.value)} />}
+                <input aria-label="API key" type="password" value={cloudKey} placeholder="Paste API key"
+                  onChange={event => setCloudKey(event.target.value)} />
+                <button className="btn ghost" disabled={!cloudKey.trim() || (provider === "custom" && !cloudBaseUrl.trim())}
+                  onClick={() => void saveCloudKey()}>Import key</button>
+              </>}
+            </div>
+          </>}
           {hfNotice && <p className="fine" role="status">{hfNotice}</p>}
+        </div>
+      </Modal>, document.body)}
+      {historyOpen && createPortal(<Modal title="Chat history" onClose={() => setHistoryOpen(false)}>
+        <div className="history-list">
+          {history.length === 0 ? <p className="fine">No saved conversations yet.</p> : history.map(item => (
+            <div key={item.id} className="history-row">
+              <button className="link small" disabled={item.id === docId} onClick={() => {
+                onOpenHistoryDocument(item.id);
+                setHistoryOpen(false);
+              }}>{item.preview || "Untitled chat"}</button>
+              <small>{new Date(item.updatedAt).toLocaleString()}</small>
+            </div>
+          ))}
         </div>
       </Modal>, document.body)}
     </aside>
