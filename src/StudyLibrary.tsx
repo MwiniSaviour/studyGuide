@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { listRecent, type RecentFile } from "./recent";
 import { CourseOrganizer } from "./CourseOrganizer";
 import { Icon } from "./icons";
 import { getStudyWorkspace, normalizeCourseUrl, updateStudyWorkspace, type StudyCourse, type StudyDocument } from "./study";
@@ -22,14 +21,12 @@ interface Props {
 
 export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, onOpenLink, onCourseChange, onPickFolder, onImportFolder }: Props) {
   const [courses, setCourses] = useState<StudyCourse[]>([]);
-  const [recent, setRecent] = useState<RecentFile[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [expanded, setExpanded] = useState<string[]>([]);
   const [courseName, setCourseName] = useState("");
   const [addingCourse, setAddingCourse] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [recentError, setRecentError] = useState("");
   const [addingLinkTo, setAddingLinkTo] = useState("");
   const [linkName, setLinkName] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
@@ -47,7 +44,6 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
       setCourses(workspace.courses);
       setSelectedId(current => workspace.courses.some(course => course.id === current)
         ? current : workspace.courses[0]?.id ?? "");
-      setRecent(await listRecent());
     } catch {
       setError("Couldn't load saved courses. Check storage access and try again.");
     } finally {
@@ -153,7 +149,6 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
   });
 
   const openDocument = (document: StudyDocument) => {
-    setRecentError("");
     onOpenDocument(document);
   };
 
@@ -213,11 +208,10 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
                     </div>
                     {folderError && <p className="study-library-error" role="alert">{folderError}</p>}
                   </>}
-                  {!reviewing && <CourseOrganizer course={course} recent={recent}
+                  {!reviewing && <CourseOrganizer course={course}
                     onOpenDocument={openDocument}
                     onRemoveDocument={documentId => void save(list => list.map(item => item.id === course.id
                       ? { ...item, documents: item.documents.filter(file => file.id !== documentId) } : item))}
-                    onAddRecent={file => void addDocument(course.id, { id: file.id, name: file.name })}
                     onUpdate={update => void save(list => list.map(item => item.id === course.id ? update(item) : item))} />}
                   {(course.links ?? []).map(link => (
                     <div className="study-course-document study-course-link" key={link.id}>
@@ -256,20 +250,6 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
                     </button>
                   )}
                   {!canSaveCurrent && <p className="study-course-empty">Password-protected files cannot be added to saved courses.</p>}
-                  {recent.some(file => !course.documents.some(document => document.id === file.id)) && (
-                    <label className="study-add-recent">
-                      <Icon name="plus" size={13} />
-                      <span>Add from Recent</span>
-                      <select aria-label={`Add a recent document to ${course.name}`} value="" onChange={event => {
-                        const document = recent.find(file => file.id === event.target.value);
-                        if (document) void addDocument(course.id, document);
-                      }}>
-                        <option value="">Choose document</option>
-                        {recent.filter(file => !course.documents.some(document => document.id === file.id))
-                          .map(file => <option key={file.id} value={file.id}>{file.name}</option>)}
-                      </select>
-                    </label>
-                  )}
                   {course.documents.length === 0 && (course.links?.length ?? 0) === 0 &&
                     <p className="study-course-empty">Add a PDF, Word document, presentation, or link to get started.</p>}
                 </div>
@@ -279,7 +259,6 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
         })}
       </div>
       {error && <p className="study-library-error" role="alert">{error}</p>}
-      {recentError && <p className="study-library-error" role="alert">{recentError}</p>}
     </div>
   );
 }

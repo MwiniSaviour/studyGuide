@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import {
   EventBus,
   LinkTarget,
@@ -251,6 +251,14 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   wheelPagingRef.current = wheelPaging;
   const [rotation, setRotation] = useState(0);
   const [sidebar, setSidebar] = useState(() => readSetting("studyguide:sidebar") !== "0" && window.innerWidth > 760);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const value = Number(readSetting("studyguide:sidebar-width"));
+    return Number.isFinite(value) && value > 0 ? Math.min(480, Math.max(210, value)) : 264;
+  });
+  const [aiWidth, setAiWidth] = useState(() => {
+    const value = Number(readSetting("studyguide:ai-width"));
+    return Number.isFinite(value) && value > 0 ? Math.min(720, Math.max(300, value)) : 380;
+  });
   const [searchOpen, setSearchOpen] = useState(false);
   const [find, setFind] = useState<FindResult>({ current: 0, total: 0, state: null });
   const [theme, setTheme] = useState(document.documentElement.dataset.theme || "light");
@@ -1761,6 +1769,31 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     setSidebarTab(entering ? "courses" : "pages");
     setAiOpen(entering);
   };
+  const beginPanelResize = (side: "left" | "right", event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = side === "left" ? sidebarWidth : aiWidth;
+    let next = startWidth;
+    const move = (pointer: PointerEvent) => {
+      const delta = side === "left" ? pointer.clientX - startX : startX - pointer.clientX;
+      next = side === "left"
+        ? Math.min(480, Math.max(210, startWidth + delta))
+        : Math.min(720, Math.max(300, Math.min(startWidth + delta, window.innerWidth - 360)));
+      if (side === "left") setSidebarWidth(next);
+      else setAiWidth(next);
+    };
+    const finish = () => {
+      window.removeEventListener("pointermove", move);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      writeSetting(side === "left" ? "studyguide:sidebar-width" : "studyguide:ai-width", String(Math.round(next)));
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish, { once: true });
+  };
+
   const reading = useMemo(() => doc ? readingStats(studyActivities, doc.id, pageWords) : null,
     [studyActivities, doc?.id, pageWords]);
   const hasReading = reading?.avgMinutesPerPage != null;
@@ -1782,6 +1815,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       data-night={night || undefined}
       data-content-edit={contentEditing || undefined}
       data-tool={tool}
+      style={{ "--sidebar-w": `${sidebarWidth}px`, "--ai-w": `${aiWidth}px` } as CSSProperties}
     >
       <header className="topbar" ref={headerRef}>
         <div className="topbar-left">
@@ -1913,6 +1947,11 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               />
             }
           />
+        )}
+        {doc && sidebar && !focus && (
+          <div className="panel-resizer left" role="separator" aria-orientation="vertical"
+            aria-label="Resize document panel" onPointerDown={event => beginPanelResize("left", event)}
+            onDoubleClick={() => { setSidebarWidth(264); writeSetting("studyguide:sidebar-width", "264"); }} />
         )}
 
         <main className="stage">
@@ -2119,6 +2158,11 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           onOpen={(v, blob) => tabs.open([{ kind: "blob", name: v.name, blob }])}
           onDownload={(v, blob) => saveBlob(blob, v.name.replace(/\.pdf$/i, "") + ` (v${v.number}).pdf`)}
           onClose={() => setHistoryOpen(false)} />}
+        {doc && aiOpen && !focus && (
+          <div className="panel-resizer right" role="separator" aria-orientation="vertical"
+            aria-label="Resize Ask AI panel" onPointerDown={event => beginPanelResize("right", event)}
+            onDoubleClick={() => { setAiWidth(380); writeSetting("studyguide:ai-width", "380"); }} />
+        )}
         {doc && aiOpen && !focus && (
           <AiPanel
             key={`${doc.sourceId ?? doc.id}:${doc.password ? 0 : chatGeneration}`}

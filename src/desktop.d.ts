@@ -64,6 +64,17 @@ interface AiStatus {
 interface LocalEndpoint { kind: "ollama" | "llama-server"; baseUrl: string }
 interface LocalModel { id: string; name: string; bytes: number; source: "ollama" | "llama-server" }
 interface LocalRuntimeStatus { kind: "ollama" | "llama-server"; baseUrl: string; ok: boolean; models: LocalModel[]; error?: string }
+interface SpeechModelStatus {
+  kind: "asr" | "tts";
+  id: string;
+  name: string;
+  license: string;
+  source: string;
+  installed: boolean;
+  state: "missing" | "ready" | "damaged";
+  bytes: number;
+  totalBytes: number;
+}
 interface OfflineRuntimeStatus {
   totalRamBytes: number;
   model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string } | null;
@@ -111,6 +122,14 @@ interface StudyGuideAi {
   customEndpoint(action: "save" | "check" | "remove", input?: { baseUrl: string; key: string }): Promise<{ ok: boolean; status?: CustomEndpointStatus; error?: string }>;
   customModels(): Promise<{ ok: boolean; models?: OpenRouterModel[]; error?: string }>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
+  speechStatus?(): Promise<{ asr: SpeechModelStatus | null; tts: SpeechModelStatus | null }>;
+  speechDownload?(kind: "asr" | "tts"): Promise<{ ok: boolean; error?: string }>;
+  speechCancel?(): Promise<{ ok: boolean }>;
+  speechRemove?(kind: "asr" | "tts"): Promise<{ ok: boolean; error?: string }>;
+  speechStop?(): Promise<{ ok: boolean }>;
+  transcribe?(wav: string): Promise<{ ok: boolean; text?: string; error?: string }>;
+  speakText?(text: string): Promise<{ ok: boolean; audio?: string; mime?: string; error?: string }>;
+  onSpeechProgress?(callback: (progress: { kind: "asr" | "tts"; file: string; at: number; total: number }) => void): () => void;
   offlineStatus(): Promise<OfflineRuntimeStatus>;
   offlineDownload(id?: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   offlineCancel(): Promise<{ ok: boolean }>;

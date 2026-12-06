@@ -82,6 +82,18 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     customEndpoint: (action, input) => ipcRenderer.invoke("studyguide:ai-custom-endpoint", action, input),
     customModels: () => ipcRenderer.invoke("studyguide:ai-custom-models"),
     localStatus: (endpoints) => ipcRenderer.invoke("studyguide:ai-local-status", endpoints),
+    speechStatus: () => ipcRenderer.invoke("studyguide:speech-status"),
+    speechDownload: (kind) => ipcRenderer.invoke("studyguide:speech-download", kind),
+    speechCancel: () => ipcRenderer.invoke("studyguide:speech-cancel"),
+    speechRemove: (kind) => ipcRenderer.invoke("studyguide:speech-remove", kind),
+    speechStop: () => ipcRenderer.invoke("studyguide:speech-stop"),
+    transcribe: (wav) => ipcRenderer.invoke("studyguide:speech-transcribe", wav),
+    speakText: (text) => ipcRenderer.invoke("studyguide:speech-speak", text),
+    onSpeechProgress(callback) {
+      const listener = (_e, progress) => callback(progress);
+      ipcRenderer.on("studyguide:speech-progress", listener);
+      return () => ipcRenderer.removeListener("studyguide:speech-progress", listener);
+    },
     offlineStatus: () => ipcRenderer.invoke("studyguide:offline-status"),
     offlineDownload: (id) => ipcRenderer.invoke("studyguide:offline-download", id),
     offlineCancel: () => ipcRenderer.invoke("studyguide:offline-cancel"),

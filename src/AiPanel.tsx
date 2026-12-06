@@ -17,6 +17,7 @@ import { loadPdf } from "./pdf";
 import { StudyTools } from "./StudyTools";
 import type { StudyCourse } from "./study";
 import { documentText, MAX_DOC_CHARS } from "./documentText";
+import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
 
 export { documentText } from "./documentText";
 
@@ -39,6 +40,29 @@ type SpeechRecognitionLike = {
 };
 
 const MICROPHONE_KEY = "studyguide:microphone";
+const VOICE_CHAT_KEY = "studyguide:voice-chat";
+
+function blobToBase64(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+    reader.onerror = () => reject(reader.error ?? new Error("The recording couldn't be read."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function speakable(text: string) {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^[#>*+-]+\s*/gm, "")
+    .replace(/[*_~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 4000);
+}
 
 interface Message extends AiMessage {
   context?: AiContext;
@@ -301,6 +325,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const listeningRef = useRef(false);
   const microphoneStream = useRef<MediaStream | null>(null);
   const voiceRecognition = useRef<SpeechRecognitionLike | null>(null);
+  const voiceRecorder = useRef<VoiceRecording | null>(null);
+  const voiceAudio = useRef<HTMLAudioElement | null>(null);
+  const [voiceStatus, setVoiceStatus] = useState("");
+  const [voiceLevel, setVoiceLevel] = useState(0);
+  const [voiceSetup, setVoiceSetup] = useState(false);
+  const [voiceDownload, setVoiceDownload] = useState<{ kind: "asr" | "tts"; at: number; total: number } | null>(null);
+  const [voiceChat, setVoiceChat] = useState(() => readSetting(VOICE_CHAT_KEY) === "1");
+  const voiceChatRef = useRef(voiceChat);
+  const voiceTurn = useRef(false);
   const [browseOpen, setBrowseOpen] = useState(false);
   const [attachments, setAttachments] = useState<AttachmentReference[]>([]);
   const [imageData, setImageData] = useState<string | null>(null);
@@ -694,6 +727,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   };
 
   const releaseVoice = () => {
+    voiceRecorder.current?.cancel();
+    voiceRecorder.current = null;
     const recognition = voiceRecognition.current;
     voiceRecognition.current = null;
     if (recognition) {
@@ -705,13 +740,76 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     microphoneStream.current?.getTracks().forEach(track => track.stop());
     microphoneStream.current = null;
     setVoiceListening(false);
+    setVoiceLevel(0);
+    setVoiceStatus("");
+  };
+
+  const finishVoice = async () => {
+    const recorder = voiceRecorder.current;
+    if (!recorder) { setVoiceListening(false); return; }
+    voiceRecorder.current = null;
+    setVoiceListening(false);
+    setVoiceLevel(0);
+    setVoiceStatus("Transcribing…");
+    try {
+      const blob = await recorder.stop();
+      const result = await ai?.transcribe?.(await blobToBase64(blob));
+      if (!result?.ok || !result.text) {
+        setVoiceNotice(result?.error || "No speech was detected.");
+        return;
+      }
+      if (voiceChatRef.current) {
+        voiceTurn.current = true;
+        void send(result.text);
+      } else appendSpoken(result.text);
+    } catch (error) {
+      setVoiceNotice(error instanceof Error ? error.message : "Voice input couldn't transcribe the audio.");
+    } finally {
+      setVoiceStatus("");
+    }
+  };
+
+  const startLocalVoice = async (deviceId = microphoneId) => {
+    if (!ai?.transcribe) return false;
+    setVoiceListening(true);
+    setVoiceStatus("Checking voice model…");
+    try {
+      const status = await ai.speechStatus?.();
+      if (!status?.asr?.installed) {
+        setVoiceListening(false);
+        setVoiceStatus("");
+        setVoiceSetup(true);
+        setVoiceNotice("Download the offline voice model to use voice input.");
+        return true;
+      }
+      setVoiceSetup(false);
+      const recording = await startVoiceRecording({
+        deviceId,
+        onLevel: setVoiceLevel,
+        onSilence: () => { void finishVoice(); },
+      });
+      if (!listeningRef.current) { recording.cancel(); return true; }
+      voiceRecorder.current = recording;
+      setVoiceStatus("Listening…");
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "audioinput");
+      setMicrophones(devices.map((device, index) => ({
+        id: device.deviceId,
+        label: device.label || `Microphone ${index + 1}`,
+      })));
+      return true;
+    } catch (error) {
+      releaseVoice();
+      setVoiceNotice(error instanceof Error ? error.message : "Voice input isn't available here.");
+      return true;
+    }
   };
 
   const startVoice = async (deviceId = microphoneId) => {
-    if (listeningRef.current) { releaseVoice(); return; }
+    if (voiceStatus === "Transcribing…" || voiceStatus === "Speaking…") return;
+    if (listeningRef.current) { void finishVoice(); return; }
     setVoiceNotice("");
-    setVoiceListening(true);
     if (ai?.listen) {
+      setVoiceListening(true);
       try {
         const result = await ai.listen({ model: "phone" });
         if (result.ok && result.text) appendSpoken(result.text);
@@ -725,6 +823,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }
       return;
     }
+    if (await startLocalVoice(deviceId)) return;
     const Recognition = (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike })
       .SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
     if (!Recognition) {
@@ -783,14 +882,105 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     setMicrophoneId(id);
     writeSetting(MICROPHONE_KEY, id);
     if (listeningRef.current && !ai?.listen) {
-      releaseVoice();
-      void startVoice(id);
+      voiceRecorder.current?.cancel();
+      voiceRecorder.current = null;
+      setVoiceListening(false);
+      void startLocalVoice(id);
     }
   };
 
+  const downloadVoiceModels = async () => {
+    if (!ai?.speechDownload || voiceDownload) return;
+    setVoiceNotice("");
+    setVoiceDownload({ kind: "asr", at: 0, total: 0 });
+    try {
+      for (const kind of ["asr", "tts"] as const) {
+        const result = await ai.speechDownload(kind);
+        if (!result.ok) { setVoiceNotice(result.error || "The voice model could not be downloaded."); return; }
+      }
+      setVoiceSetup(false);
+      setVoiceNotice("Voice models are ready.");
+    } finally {
+      setVoiceDownload(null);
+    }
+  };
+
+  const speakReply = async (text: string) => {
+    const clean = speakable(text);
+    if (!clean) return;
+    setVoiceStatus("Speaking…");
+    try {
+      const result = await ai?.speakText?.(clean);
+      if (result?.ok && result.audio) {
+        const audio = new Audio(`data:${result.mime ?? "audio/wav"};base64,${result.audio}`);
+        voiceAudio.current = audio;
+        await new Promise<void>(resolve => {
+          audio.onended = () => resolve();
+          audio.onerror = () => resolve();
+          void audio.play().catch(() => resolve());
+        });
+        voiceAudio.current = null;
+      } else {
+        await new Promise<void>(resolve => {
+          const utterance = new SpeechSynthesisUtterance(clean);
+          utterance.onend = () => resolve();
+          utterance.onerror = () => resolve();
+          speechSynthesis.speak(utterance);
+        });
+      }
+    } finally {
+      setVoiceStatus("");
+    }
+    if (voiceChatRef.current) window.setTimeout(() => { void startVoice(); }, 400);
+  };
+
+  const toggleVoiceChat = async () => {
+    if (voiceChat) {
+      setVoiceChat(false);
+      voiceChatRef.current = false;
+      voiceTurn.current = false;
+      writeSetting(VOICE_CHAT_KEY, "");
+      releaseVoice();
+      voiceAudio.current?.pause();
+      voiceAudio.current = null;
+      speechSynthesis.cancel();
+      return;
+    }
+    const status = await ai?.speechStatus?.();
+    if (!status?.asr?.installed || !status?.tts?.installed) {
+      setVoiceSetup(true);
+      setVoiceNotice("Download the offline voice models for voice conversation.");
+      return;
+    }
+    setVoiceChat(true);
+    voiceChatRef.current = true;
+    voiceTurn.current = false;
+    writeSetting(VOICE_CHAT_KEY, "1");
+    void startVoice();
+  };
+
+  useEffect(() => { voiceChatRef.current = voiceChat; }, [voiceChat]);
+  useEffect(() => ai?.onSpeechProgress?.(progress => setVoiceDownload({
+    kind: progress.kind, at: progress.at, total: progress.total,
+  })), [ai]);
+
+  const lastSpoken = useRef("");
+  useEffect(() => {
+    if (!voiceChat || busy || !ready || !voiceTurn.current) return;
+    const last = [...messages].reverse().find(message => message.role === "assistant" && message.content && !message.error);
+    if (last && last.content !== lastSpoken.current) {
+      lastSpoken.current = last.content;
+      voiceTurn.current = false;
+      void speakReply(last.content);
+    }
+  }, [busy, messages, voiceChat, ready]);
+
   useEffect(() => () => {
+    voiceRecorder.current?.cancel();
     voiceRecognition.current?.stop();
     microphoneStream.current?.getTracks().forEach(track => track.stop());
+    voiceAudio.current?.pause();
+    speechSynthesis.cancel();
   }, []);
 
   const scanModels = async () => {
@@ -856,6 +1046,12 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>}
         <div className="ai-head-actions">
+          {!ai?.listen && (
+            <button className={`pill-btn${voiceChat ? " on" : ""}`} title="Voice conversation" aria-label="Voice conversation"
+              aria-pressed={voiceChat} onClick={() => void toggleVoiceChat()}>
+              <Icon name="voice" size={15} />
+            </button>
+          )}
           <button ref={newConversationRef} className="pill-btn" title="New chat" aria-label="New chat"
             disabled={!messages.length || !!busy} onClick={() => setConfirmNew(true)}>
             <Icon name="plus" size={15} />
@@ -1040,14 +1236,25 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               }
             }}
           />
-          {(listening || (voiceNotice && microphones.length > 0)) && (
+          {(listening || voiceStatus || voiceSetup || (voiceNotice && microphones.length > 0)) && (
             <div className="voice-bar">
               {listening && (
                 <div className="voice-wave" aria-hidden="true">
                   {Array.from({ length: 7 }, (_, index) => <span key={index} style={{ animationDelay: `${index * 0.08}s` }} />)}
                 </div>
               )}
-              <span className="voice-status" role="status" aria-live="polite">{listening ? "Listening…" : "Voice input"}</span>
+              <span className="voice-status" role="status" aria-live="polite">
+                {voiceStatus || (listening ? "Listening…" : voiceChat ? "Voice chat" : "Voice input")}
+              </span>
+              {voiceDownload ? (
+                <span className="voice-progress">
+                  {voiceDownload.total ? `${Math.min(100, Math.round(voiceDownload.at / voiceDownload.total * 100))}%` : "Starting…"}
+                </span>
+              ) : voiceSetup ? (
+                <button type="button" className="voice-stop" onClick={() => void downloadVoiceModels()} title="Download offline voice models">
+                  Download voice model
+                </button>
+              ) : null}
               {!ai?.listen && microphones.length > 0 && (
                 <label className="voice-device" title="Choose microphone">
                   <Icon name="mic" size={13} />
@@ -1060,7 +1267,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
                 </label>
               )}
               {listening && (
-                <button type="button" className="voice-stop" onClick={releaseVoice} title="Stop voice input" aria-label="Stop voice input">
+                <button type="button" className="voice-stop" onClick={() => void finishVoice()} title="Stop voice input" aria-label="Stop voice input">
                   Stop
                 </button>
               )}

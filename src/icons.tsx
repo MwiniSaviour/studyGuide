@@ -43,6 +43,7 @@ const paths = {
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   send: <><path d="M12 19V5M6 11l6-6 6 6" /></>,
   mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" /></>,
+  voice: <><path d="M4 9v6M8 6v12M12 3v18M16 7v10M20 9v6" /></>,
   stop: <rect x="7" y="7" width="10" height="10" rx="2" />,
   play: <path d="m8 5 11 7-11 7z" />,
   pause: <><path d="M8 5h3v14H8z" /><path d="M15 5h3v14h-3z" /></>,

@@ -223,8 +223,8 @@ kbd {
   letter-spacing: -0.01em;
 }
 
-.doc-title { display: flex; align-items: center; gap: 7px; min-width: 0; margin-inline-start: 6px; font-weight: 550; }
-.doc-title span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.doc-title { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: min(460px, 34vw); flex: 1 1 auto; margin-inline-start: 6px; font-weight: 550; }
+.doc-title span:first-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dirty-dot {
   width: 7px;
   height: 7px;
@@ -291,6 +291,26 @@ kbd {
   display: flex;
   min-height: 0;
   position: relative;
+}
+
+.panel-resizer {
+  flex: none;
+  width: 6px;
+  margin-inline: -3px;
+  z-index: 15;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+}
+.panel-resizer:hover,
+.panel-resizer:active {
+  background: var(--accent-soft);
+}
+@media (max-width: 900px) {
+  .panel-resizer.right { display: none; }
+}
+@media (max-width: 760px) {
+  .panel-resizer.left { display: none; }
 }
 
 /* Desktop app: the top bar doubles as the window title bar (Windows draws min/max/close on the right). */
@@ -2054,6 +2074,51 @@ button.library-document-row:hover {
   border-top: 1px solid var(--line);
   color: var(--text-3);
   font-size: 11px;
+}
+.library-add-files {
+  position: relative;
+  margin-top: 5px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.library-add-files .library-add-recent {
+  width: 100%;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  background: transparent;
+}
+.library-add-files .library-add-recent:hover {
+  color: var(--text);
+}
+.library-add-files-menu {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  bottom: calc(100% + 4px);
+  display: grid;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+.library-add-files-menu button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  text-align: left;
+}
+.library-add-files-menu button:hover {
+  background: var(--hover);
 }
 .library-add-recent select {
   max-width: 56%;

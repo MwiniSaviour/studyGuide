@@ -276,7 +276,7 @@
 
 /* ── Ask AI ─────────────────────────────────────────────────────────── */
 .ai-panel {
-  width: 380px;
+  width: var(--ai-w, 380px);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -848,11 +848,21 @@
   background: var(--hover);
   color: var(--text);
 }
+.voice-progress {
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .voice-notice {
   margin: 4px 2px 0;
   color: var(--accent-text);
   font-size: 11px;
   line-height: 1.4;
+}
+.study-panel .ai-head-actions .pill-btn.on {
+  color: var(--accent-text);
+  background: var(--accent-soft);
 }
 @media (prefers-reduced-motion: reduce) {
   .voice-wave span {
@@ -2051,7 +2061,7 @@
   --accent: #f0664f;
   --accent-soft: rgba(240, 102, 79, 0.16);
   --accent-text: #ff8a75;
-  width: 336px;
+  width: var(--ai-w, 336px);
   background: #191919;
   color: #e8e7e4;
   border-left: 1px solid #343434;

@@ -1,15 +1,12 @@
 import { useState } from "react";
 import { Icon } from "./icons";
-import type { RecentFile } from "./recent";
 import type { CourseTreeNode, StudyCourse, StudyDocument } from "./study";
 import { addFolder, deleteFolder, fileDocumentIds, folderPaths, moveFile, renameFolder } from "./courseTree";
 
 interface Props {
   course: StudyCourse;
-  recent: RecentFile[];
   onOpenDocument: (document: StudyDocument) => void;
   onRemoveDocument: (id: string) => void;
-  onAddRecent: (file: RecentFile) => void;
   onUpdate: (update: (course: StudyCourse) => StudyCourse) => void;
 }
 
@@ -23,9 +20,8 @@ function NewFolder({ onAdd }: { onAdd: (name: string) => void }) {
   </form>;
 }
 
-export function CourseOrganizer({ course, recent, onOpenDocument, onRemoveDocument, onAddRecent, onUpdate }: Props) {
+export function CourseOrganizer({ course, onOpenDocument, onRemoveDocument, onUpdate }: Props) {
   const tree = treeOf(course);
-  const paths = folderPaths(tree);
   const grouped = fileDocumentIds(tree);
   const [addingTo, setAddingTo] = useState<string | null | undefined>(undefined);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -46,6 +42,7 @@ export function CourseOrganizer({ course, recent, onOpenDocument, onRemoveDocume
         onDragOver={event => event.preventDefault()}
         onDrop={event => {
           event.preventDefault();
+          event.stopPropagation();
           const id = event.dataTransfer.getData("text/course-document");
           if (id) updateTree(moveFile(tree, id, node.id));
         }}>
@@ -91,28 +88,21 @@ export function CourseOrganizer({ course, recent, onOpenDocument, onRemoveDocume
       }}>
         <Icon name="file" size={14} />
         <span title={name}>{name}</span>
-        <select aria-label={`Move ${name} into a folder`} value="" onClick={event => event.stopPropagation()}
-          onChange={event => { if (event.target.value) updateTree(moveFile(tree, id, event.target.value)); }}>
-          <option value="">Move…</option>
-          {paths.map(folder => <option key={folder.id} value={folder.id}>{folder.path}</option>)}
-        </select>
       </button>
       <button className="library-icon-button" title={`Remove ${name}`} aria-label={`Remove ${name}`}
         onClick={() => onRemoveDocument(id)}><Icon name="close" size={13} /></button>
     </div>
   );
 
-  const availableRecent = recent.filter(file => !course.documents.some(document => document.id === file.id));
-  return <div className="library-organizer">
+  return <div className="library-organizer"
+    onDragOver={event => event.preventDefault()}
+    onDrop={event => {
+      event.preventDefault();
+      const id = event.dataTransfer.getData("text/course-document");
+      if (id) updateTree(moveFile(tree, id, null));
+    }}>
     <div className="library-organizer-head">
       <button className="library-import-url" onClick={() => setAddingTo(null)}><Icon name="folder" size={14} /> New folder</button>
-      {availableRecent.length > 0 && <select aria-label={`Add a recent document to ${course.name}`} value="" onChange={event => {
-        const file = availableRecent.find(item => item.id === event.target.value);
-        if (file) onAddRecent(file);
-      }}>
-        <option value="">Add from Recent…</option>
-        {availableRecent.map(file => <option key={file.id} value={file.id}>{file.name}</option>)}
-      </select>}
     </div>
     {addingTo === null && <NewFolder onAdd={name => { updateTree(addFolder(tree, null, name)); setAddingTo(undefined); }} />}
     {tree.map(node => node.kind === "folder" ? renderFolder(node, 0) : renderFile(node.documentId, node.name, node.path, 0))}

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clearRecent, listRecent, type RecentFile } from "./recent";
-import { saveCourseDocument } from "./courseFiles";
 import { CourseOrganizer } from "./CourseOrganizer";
 import { FolderReview } from "./CourseExplorer";
 import { folderFiles, type FolderSelection } from "./folderImport";
@@ -117,7 +116,6 @@ interface CourseCardProps {
   onToggle: () => void;
   onImport: (files: FileList) => void;
   onImportUrl: () => void;
-  onAddRecent: (file: RecentFile) => void;
   onOpenRecent: (file: RecentFile) => void;
   onOpenCourseDocument: (document: StudyDocument) => void;
   onAddLink: (name: string, url: string) => void;
@@ -140,7 +138,6 @@ function CourseCard({
   onToggle,
   onImport,
   onImportUrl,
-  onAddRecent,
   onOpenRecent,
   onOpenCourseDocument,
   onAddLink,
@@ -166,8 +163,7 @@ function CourseCard({
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
-  const filesInCourse = new Set(course.documents.map(document => document.id));
-  const availableRecent = recent.filter(file => !filesInCourse.has(file.id));
+  const [addOpen, setAddOpen] = useState(false);
 
   const saveName = () => {
     const name = draftName.trim();
@@ -342,11 +338,11 @@ function CourseCard({
 
       {expanded && (
         <div className="library-course-detail">
-          <CourseOrganizer course={course} recent={recent} onOpenDocument={document => {
+          <CourseOrganizer course={course} onOpenDocument={document => {
             const file = recent.find(item => item.id === document.id);
             if (file) onOpenRecent(file);
             else onOpenCourseDocument(document);
-          }} onRemoveDocument={onRemoveDocument} onAddRecent={onAddRecent} onUpdate={onUpdateCourse} />
+          }} onRemoveDocument={onRemoveDocument} onUpdate={onUpdateCourse} />
           {(course.links ?? []).length > 0 && (
             <div className="library-document-list library-link-list">
               {(course.links ?? []).map(link => (
@@ -364,19 +360,17 @@ function CourseCard({
               ))}
             </div>
           )}
-          {availableRecent.length > 0 && (
-            <label className="library-add-recent">
+          <div className="library-add-files">
+            <button type="button" className="library-add-recent" onClick={() => setAddOpen(value => !value)}>
               <Icon name="plus" size={14} />
-              <span>Add from Recent</span>
-              <select aria-label={`Add a recent document to ${course.name}`} value="" onChange={event => {
-                const file = availableRecent.find(item => item.id === event.target.value);
-                if (file) onAddRecent(file);
-              }}>
-                <option value="">Choose a document</option>
-                {availableRecent.map(file => <option key={file.id} value={file.id}>{file.name}</option>)}
-              </select>
-            </label>
-          )}
+              <span>Add file or folder</span>
+              <Icon name="chevronDown" size={12} />
+            </button>
+            {addOpen && <div className="library-add-files-menu">
+              <button type="button" onClick={() => { setAddOpen(false); inputRef.current?.click(); }}><Icon name="file" size={14} /> Files</button>
+              <button type="button" onClick={() => { setAddOpen(false); void chooseFolder(); }}><Icon name="folder" size={14} /> Folder</button>
+            </div>}
+          </div>
         </div>
       )}
 
@@ -512,14 +506,6 @@ export function Welcome({
     setExpanded(id);
     setCourseName("");
     setCreating(false);
-  };
-
-  const addRecentToCourse = async (courseId: string, file: RecentFile) => {
-    const document = { id: file.id, name: file.name };
-    await saveCourseDocument(file.id);
-    if (await persistCourses(current => current.map(course => course.id !== courseId ||
-      course.documents.some(item => item.id === document.id) ? course :
-      { ...course, documents: [...course.documents, document] }))) setExpanded(courseId);
   };
 
   const addLink = (courseId: string, name: string, url: string) => {
@@ -721,7 +707,7 @@ export function Welcome({
                 onToggle={() => setExpanded(current => current === course.id ? null : course.id)}
                 onImport={files => onImportToCourse(course.id, files)}
                 onImportUrl={() => onImportUrlToCourse(course.id)}
-  onAddRecent={file => void addRecentToCourse(course.id, file)}
+
   onOpenRecent={onOpenRecent}
   onOpenCourseDocument={onOpenCourseDocument}
   onPickFolder={onPickFolder}
