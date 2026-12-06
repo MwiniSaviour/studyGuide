@@ -123,7 +123,7 @@ interface StudyGuideAi {
   customModels(): Promise<{ ok: boolean; models?: OpenRouterModel[]; error?: string }>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
   speechStatus?(): Promise<{ asr: SpeechModelStatus | null; tts: SpeechModelStatus | null }>;
-  speechWarm?(kind: "asr" | "tts"): Promise<{ ok: boolean; error?: string }>;
+
   speechDownload?(kind: "asr" | "tts"): Promise<{ ok: boolean; error?: string }>;
   speechCancel?(): Promise<{ ok: boolean }>;
   speechRemove?(kind: "asr" | "tts"): Promise<{ ok: boolean; error?: string }>;
@@ -162,4 +162,3 @@ interface CustomEndpointStatus { configured: boolean; baseUrl: string; hasKey: b
 interface Window {
   studyGuideDesktop?: StudyGuideDesktop;
 }
-

@@ -1,17 +1,22 @@
 const path = require("node:path");
 const { app, net } = require("electron");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs/promises");
+const crypto = require("node:crypto");
 const modelStore = require("./model-store.cjs");
-const { createRuntimeManager } = require("./runtime-manager.cjs");
 const { speechModel } = require("./speech-models.cjs");
+
+const RUN_TIMEOUT = 120_000;
 
 function register(handle, send) {
   const dir = path.join(app.getPath("userData"), "offline-speech");
   const root = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), "build");
-  const executable = path.join(root, "llama-server", `${process.platform}-${process.arch}`,
-    process.platform === "win32" ? "llama.exe" : "llama");
-  const fetch = (url, options) => net.fetch(url, options);
-  const runtimes = new Map();
+  const bin = name => path.join(root, "llama-server", `${process.platform}-${process.arch}`,
+    process.platform === "win32" ? `${name}.exe` : name);
+  const children = new Set();
   let download = null;
+  let asrChat = null;
+  let asrQueue = Promise.resolve();
 
   const status = async kind => {
     const model = speechModel(kind);
@@ -26,28 +31,82 @@ function register(handle, send) {
       totalBytes: model.files.reduce((sum, file) => sum + file.sizeBytes, 0),
     };
   };
-  const stopRuntime = async kind => {
-    const runtime = runtimes.get(kind);
-    runtimes.delete(kind);
-    if (runtime) await runtime.stop();
-  };
-  const ensureRuntime = async kind => {
+  const paths = kind => {
     const model = speechModel(kind);
-    const current = await status(kind);
-    if (!current?.installed) throw Object.assign(new Error("The offline voice model is not installed yet."), { code: "missing" });
-    const modelPath = modelStore.modelPath(dir, model.files.find(file => file.id === model.runtime.model));
-    const mmprojPath = modelStore.modelPath(dir, model.files.find(file => file.id === model.runtime.mmproj));
-    const existing = runtimes.get(kind);
-    if (existing?.status().modelPath === modelPath) return existing.ensureStarted();
-    if (existing) await existing.stop();
-    const runtime = createRuntimeManager({
-      binaryPath: executable, argsPrefix: ["serve"],
-      modelPath, mmprojPath, contextTokens: model.contextTokens,
-      idleMs: 120_000, fetch,
-      extraArgs: kind === "asr" ? ["--jinja", "-ngl", "0"] : ["-ngl", "0"],
+    return {
+      model: modelStore.modelPath(dir, model.files.find(file => file.id === model.runtime.model)),
+      mmproj: modelStore.modelPath(dir, model.files.find(file => file.id === model.runtime.mmproj)),
+    };
+  };
+  const run = (name, args, timeout = RUN_TIMEOUT) => new Promise((resolve, reject) => {
+    const child = spawn(bin(name), args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    children.add(child);
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { }
+      reject(new Error("The voice model took too long to answer."));
+    }, timeout);
+    child.stdout.on("data", chunk => { stdout += String(chunk); });
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    child.once("error", error => {
+      clearTimeout(timer);
+      children.delete(child);
+      reject(error);
     });
-    runtimes.set(kind, runtime);
-    return runtime.ensureStarted();
+    child.once("exit", code => {
+      clearTimeout(timer);
+      children.delete(child);
+      if (code === 0) resolve({ stdout, stderr });
+      else reject(new Error(stderr.trim().split(/\r?\n/).slice(-3).join(" ") || `The voice model exited with code ${code}.`));
+    });
+  });
+  const startAsrChat = () => {
+    if (asrChat?.child && asrChat.child.exitCode == null) return asrChat.ready;
+    const { model, mmproj } = paths("asr");
+    const child = spawn(bin("llama-mtmd-cli"), ["-m", model, "-mm", mmproj, "-c", "4096", "-ngl", "0", "--no-mmproj-offload"],
+      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    children.add(child);
+    let buffer = "";
+    let stderr = "";
+    let idle = null;
+    const waitForPrompt = (start, timeout = RUN_TIMEOUT) => new Promise((resolve, reject) => {
+      const deadline = Date.now() + timeout;
+      const check = () => {
+        const index = buffer.indexOf("\n> ", start);
+        if (index >= 0) return resolve(buffer.slice(start, index));
+        if (child.exitCode != null) return reject(new Error(stderr.trim().split(/\r?\n/).slice(-2).join(" ") || "The voice model stopped."));
+        if (Date.now() > deadline) return reject(new Error("The voice model took too long to answer."));
+        setTimeout(check, 50);
+      };
+      check();
+    });
+    const resetIdle = () => {
+      if (idle) clearTimeout(idle);
+      idle = setTimeout(() => { if (asrChat?.child === child) { asrChat = null; try { child.kill(); } catch { } } }, 120_000);
+      idle.unref?.();
+    };
+    child.stdout.on("data", chunk => { buffer += String(chunk); });
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    child.once("exit", () => { children.delete(child); if (asrChat?.child === child) asrChat = null; });
+    const chat = {
+      child,
+      ready: waitForPrompt(0, 180_000).then(() => { resetIdle(); }),
+      async command(line) {
+        const start = buffer.length;
+        child.stdin.write(`${line}\n`);
+        const output = await waitForPrompt(start);
+        resetIdle();
+        return output;
+      },
+    };
+    asrChat = chat;
+    return chat.ready;
+  };
+  const withAsr = (work) => {
+    const task = asrQueue.then(work, work);
+    asrQueue = task.catch(() => {});
+    return task;
   };
   const downloadModel = async kind => {
     const model = speechModel(kind);
@@ -64,7 +123,7 @@ function register(handle, send) {
         if (existing.state === "ready") { completed += file.sizeBytes; continue; }
         if (existing.state === "damaged") await modelStore.removeModel(dir, file);
         await modelStore.downloadModel({
-          dir, model: file, fetch, signal: controller.signal,
+          dir, model: file, fetch: (url, options) => net.fetch(url, options), signal: controller.signal,
           onProgress: progress => send("studyguide:speech-progress", {
             kind, file: file.id, at: completed + progress.at, total: current.totalBytes,
           }),
@@ -80,11 +139,6 @@ function register(handle, send) {
   };
 
   handle("studyguide:speech-status", async () => ({ asr: await status("asr"), tts: await status("tts") }));
-  handle("studyguide:speech-warm", async (_event, kind) => {
-    if (kind !== "asr" && kind !== "tts") return { ok: false, error: "Unknown voice model." };
-    try { await ensureRuntime(kind); return { ok: true }; }
-    catch (error) { return { ok: false, error: error?.message || "The voice model could not start." }; }
-  });
   handle("studyguide:speech-download", async (_event, kind) => {
     try { return await downloadModel(kind); }
     catch (error) { return { ok: false, error: error?.message || "The voice model could not be downloaded." }; }
@@ -97,74 +151,64 @@ function register(handle, send) {
   handle("studyguide:speech-remove", async (_event, kind) => {
     const model = speechModel(kind);
     if (!model) return { ok: false, error: "Unknown voice model." };
-    await stopRuntime(kind);
     for (const file of model.files) await modelStore.removeModel(dir, file);
     return { ok: true };
   });
   handle("studyguide:speech-stop", async () => {
-    await Promise.all([...runtimes.keys()].map(stopRuntime));
+    for (const child of children) { try { child.kill(); } catch { } }
     return { ok: true };
   });
   handle("studyguide:speech-transcribe", async (_event, wav) => {
     if (typeof wav !== "string" || wav.length < 32 || wav.length > 24_000_000) return { ok: false, error: "Invalid audio." };
+    const current = await status("asr");
+    if (!current?.installed) return { ok: false, error: "Download the offline voice model to use voice input.", code: "missing" };
+    const file = path.join(app.getPath("temp"), `studyguide-voice-${crypto.randomUUID()}.wav`);
     try {
-      const runtime = await ensureRuntime("asr");
-      const response = await fetch(`${runtime.baseUrl}/v1/chat/completions`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${runtime.token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "qwen3-asr",
-          messages: [{
-            role: "user",
-            content: [
-              { type: "input_audio", input_audio: { data: wav } },
-              { type: "text", text: "Transcribe this audio." },
-            ],
-          }],
-          max_tokens: 2048,
-          temperature: 0,
-          chat_template_kwargs: { enable_thinking: false },
-        }),
-        signal: AbortSignal.timeout(120_000),
+      await fs.writeFile(file, Buffer.from(wav, "base64"));
+      const text = await withAsr(async () => {
+        await startAsrChat();
+        const chat = asrChat;
+        if (!chat) throw new Error("The voice model could not start.");
+        await chat.command("/clear");
+        await chat.command(`/audio ${file}`);
+        const output = await chat.command("Transcribe this audio.");
+        const clean = output.replace(/\x1b\[[0-9;]*m/g, "");
+        const marker = clean.lastIndexOf("<asr_text>");
+        return marker < 0 ? "" : clean.slice(marker + "<asr_text>".length).replace(/\[end of text\]/gi, "").trim();
       });
-      const body = await response.text();
-      if (!response.ok) return { ok: false, error: `The voice model returned HTTP ${response.status}: ${body.slice(0, 300)}` };
-      const payload = JSON.parse(body);
-      const content = payload?.choices?.[0]?.message?.content;
-      let text = Array.isArray(content)
-        ? content.map(part => typeof part === "string" ? part : part?.text ?? "").join(" ")
-        : String(content ?? "");
-      text = text.replace(/^\s*language\s+[^\n]+\n?/i, "").trim();
       return text ? { ok: true, text } : { ok: false, error: "No speech was detected." };
     } catch (error) {
-      return { ok: false, error: error?.code === "missing"
-        ? "Download the offline voice model to use voice input."
-        : error?.message || "Voice input could not transcribe the audio." };
+      if (asrChat) {
+        try { asrChat.child.kill(); } catch { }
+        asrChat = null;
+      }
+      return { ok: false, error: error?.message || "Voice input could not transcribe the audio." };
+    } finally {
+      await fs.rm(file, { force: true }).catch(() => {});
     }
   });
   handle("studyguide:speech-speak", async (_event, text) => {
     if (typeof text !== "string" || !text.trim()) return { ok: false, error: "Nothing to speak." };
-    if (text.length > 8000) text = text.slice(0, 8000);
+    const current = await status("tts");
+    if (!current?.installed) return { ok: false, error: "Download the offline voice model to hear replies.", code: "missing" };
+    const file = path.join(app.getPath("temp"), `studyguide-speech-${crypto.randomUUID()}.wav`);
     try {
-      const runtime = await ensureRuntime("tts");
-      const response = await fetch(`${runtime.baseUrl}/v1/audio/speech`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${runtime.token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "tts", input: text, voice: "af_heart", response_format: "wav" }),
-        signal: AbortSignal.timeout(120_000),
-      });
-      if (!response.ok) return { ok: false, error: `The speech model returned HTTP ${response.status}: ${(await response.text()).slice(0, 300)}` };
-      const audio = Buffer.from(await response.arrayBuffer()).toString("base64");
-      return { ok: true, audio, mime: response.headers.get("content-type") || "audio/wav" };
+      const { model, mmproj } = paths("tts");
+      await run("llama-tts", [
+        "-m", model, "-mm", mmproj, "-p", text.slice(0, 8000), "--tts-voice", "af_heart",
+        "-c", "512", "-ngl", "0", "--no-mmproj-offload", "-o", file,
+      ]);
+      const audio = Buffer.from(await fs.readFile(file)).toString("base64");
+      return { ok: true, audio, mime: "audio/wav" };
     } catch (error) {
-      return { ok: false, error: error?.code === "missing"
-        ? "Download the offline voice model to hear replies."
-        : error?.message || "The reply could not be spoken." };
+      return { ok: false, error: error?.message || "The reply could not be spoken." };
+    } finally {
+      await fs.rm(file, { force: true }).catch(() => {});
     }
   });
 
   app.once("before-quit", () => {
-    for (const runtime of runtimes.values()) void runtime.stop();
+    for (const child of children) { try { child.kill(); } catch { } }
   });
 }
 

@@ -759,7 +759,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         setVoiceNotice(result?.error || "No speech was detected.");
         return;
       }
-      void ai?.speechWarm?.("tts");
+
       if (voiceChatRef.current) {
         voiceTurn.current = true;
         void send(result.text);
@@ -788,7 +788,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         return true;
       }
       setVoiceSetup(false);
-      void ai.speechWarm?.("asr");
+
       const recording = await startVoiceRecording({
         deviceId,
         onLevel: setVoiceLevel,
@@ -916,7 +916,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     if (!clean) return;
     setVoiceStatus("Speaking…");
     try {
-      const result = await ai?.speakText?.(clean);
+      const lowMemory = ((navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8) < 8;
+      const result = lowMemory ? undefined : await ai?.speakText?.(clean);
       if (result?.ok && result.audio) {
         const audio = new Audio(`data:${result.mime ?? "audio/wav"};base64,${result.audio}`);
         voiceAudio.current = audio;
@@ -969,16 +970,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   useEffect(() => ai?.onSpeechProgress?.(progress => setVoiceDownload({
     kind: progress.kind, at: progress.at, total: progress.total,
   })), [ai]);
-  useEffect(() => {
-    if (!ai?.speechWarm) return;
-    const memoryGb = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
-    if (memoryGb < 8) return;
-    void ai.speechStatus?.().then(speech => {
-      if (speech?.asr?.installed) void ai.speechWarm?.("asr");
-      if (speech?.tts?.installed) void ai.speechWarm?.("tts");
-    });
-  }, [ai]);
-
   const lastSpoken = useRef("");
   useEffect(() => {
     if (busy || !ready || !voiceTurn.current) return;
@@ -1424,6 +1415,3 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     </aside>
   );
 }
-
-
-
