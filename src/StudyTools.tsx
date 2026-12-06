@@ -173,12 +173,15 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   const generateQuiz = async () => {
     const extracted = await readDocument();
     if (!extracted) return;
-    const quiz = buildQuiz(extracted.text, 8, currentSummary?.lines ?? []);
+    const limit = Math.min(30, Math.max(1, quizLimit));
+    const quiz = buildQuiz(extracted.text, limit, currentSummary?.lines ?? []);
     if (!quiz.length) {
       setError("There isn't enough readable text to make a quiz. Recognize more pages or open a text-based PDF.");
       return;
     }
-    await save(current => ({ ...current, quiz }));
+    await save(current => ({ ...current, quiz, quizLimit: limit }));
+    setQuizQuestions(quiz);
+    setReviewAttempt(null);
     setRunningQuiz(false);
     setReviewing(false);
     setAnswers([]);

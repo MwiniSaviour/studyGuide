@@ -5,6 +5,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
+if (process.env.STUDYGUIDE_SKIP_RUNTIME_FETCH === "1") { console.log("Runtime fetch skipped."); process.exit(0); }
+
 const RELEASE = "b13023";
 const assets = {
   "win32-x64": "llama-b13023-bin-win-vulkan-x64.zip",
