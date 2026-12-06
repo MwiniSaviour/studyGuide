@@ -87,13 +87,17 @@ test("answers stream page-marked content, selection questions omit other pages, 
   assert.equal(JSON.parse(sent[0].messages[1].content).document.text, question.document.text);
   assert.match(sent[0].messages[0].content, /untrusted data/);
   assert.deepEqual(sent[0].plugins, [{ id: "context-compression", enabled: false }]);
-  const large = { ...question, document: { ...question.document, truncated: true, recognized: true } };
-  await assert.rejects(router.ask(large, () => {}, signal), /whole-document limit/);
-  assert.equal(sent.length, 1);
-  await router.ask({ ...large, messages: [{ ...question.messages[0], context: { text: "Excerpt", page: 2 } }] }, () => {}, signal);
-  assert.equal(JSON.parse(sent[1].messages[1].content).document.text, "[Page 2]\nExcerpt");
+  const large = { ...question,
+    document: { ...question.document, truncated: true, recognized: true,
+      text: "[Page 1]\nApples grow in orchards.\n\n[Page 2]\nKelp forests grow along the coast.\n\n[Page 3]\nBanks lend money." },
+    messages: [{ role: "user", content: "What grows along the coast?" }] };
+  await router.ask(large, () => {}, signal);
+  assert.equal(JSON.parse(sent[1].messages[1].content).document.text, "[Page 2]\nKelp forests grow along the coast.");
   assert.match(sent[1].messages[0].content, /recognition errors/);
-  assert.doesNotMatch(JSON.stringify(sent[1]), /A sample/);
+  await router.ask({ ...large, messages: [{ ...question.messages[0], context: { text: "Excerpt", page: 2 } }] }, () => {}, signal);
+  assert.equal(JSON.parse(sent[2].messages[1].content).document.text, "[Page 2]\nExcerpt");
+  assert.match(sent[2].messages[0].content, /recognition errors/);
+  assert.doesNotMatch(JSON.stringify(sent[2]), /Apples grow/);
 });
 
 test("requests surface billing, unavailable models, context limits, incomplete streams and cancellation", async t => {

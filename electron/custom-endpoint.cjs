@@ -8,6 +8,7 @@
 // guarded session).
 const fs = require("node:fs");
 const { chatRequest } = require("./ai-prompt.cjs");
+const { cloudDocument } = require("./cloud-context.cjs");
 const { providerError, readAnswer, secureStorageAvailable, serial } = require("./chat-completions.cjs");
 
 const CONFIG_FILE = "custom-endpoint.json";
@@ -140,10 +141,7 @@ function createCustomEndpoint({ fetch, resolve, confirmLocal, safeStorage, file,
     ask: async ({ model, document, messages }, emit, signal) => {
       if (!validModel(model)) throw new Error("Choose a model for your custom endpoint in Settings.");
       const endpoint = await connection();
-      const passage = messages.at(-1)?.context;
-      if (document.truncated && !passage) throw new Error("This document exceeds studyGuide’s whole-document limit. Select a passage and ask again.");
-      const { instructions, input } = chatRequest(model, passage
-        ? { ...document, text: `[Page ${passage.page}]\n${passage.text}`, truncated: true } : document, messages);
+      const { instructions, input } = chatRequest(model, cloudDocument(document, messages), messages);
       const body = JSON.stringify({ model, messages: [{ role: "system", content: instructions }, ...input], stream: true });
       const name = nameOf(endpoint.baseUrl), timer = AbortSignal.timeout(5 * 60_000);
       try {

@@ -159,13 +159,17 @@ test("answers stream text while skipping thoughts, merge consecutive user turns,
   assert.equal(sent[0].contents[1].parts[0].text, "First answer");
   assert.equal(sent[0].contents[2].parts[0].text, "Follow up");
 
-  const large = { ...question, document: { ...question.document, truncated: true, recognized: true } };
-  await assert.rejects(gemini.ask(large, () => {}, signal), /whole-document limit/);
-  assert.equal(sent.length, 1);
-  await gemini.ask({ ...large, messages: [{ ...question.messages[0], context: { text: "Excerpt", page: 2 } }] }, () => {}, signal);
-  assert.equal(JSON.parse(sent[1].contents[0].parts[0].text).document.text, "[Page 2]\nExcerpt");
+  const large = { ...question,
+    document: { ...question.document, truncated: true, recognized: true,
+      text: "[Page 1]\nApples grow in orchards.\n\n[Page 2]\nKelp forests grow along the coast.\n\n[Page 3]\nBanks lend money." },
+    messages: [{ role: "user", content: "What grows along the coast?" }] };
+  await gemini.ask(large, () => {}, signal);
+  assert.equal(JSON.parse(sent[1].contents[0].parts[0].text).document.text, "[Page 2]\nKelp forests grow along the coast.");
   assert.match(sent[1].systemInstruction.parts[0].text, /recognition errors/);
-  assert.doesNotMatch(JSON.stringify(sent[1]), /A sample/);
+  await gemini.ask({ ...large, messages: [{ ...question.messages[0], context: { text: "Excerpt", page: 2 } }] }, () => {}, signal);
+  assert.equal(JSON.parse(sent[2].contents[0].parts[0].text).document.text, "[Page 2]\nExcerpt");
+  assert.match(sent[2].systemInstruction.parts[0].text, /recognition errors/);
+  assert.doesNotMatch(JSON.stringify(sent[2]), /Apples grow/);
 });
 
 test("requests surface quota, unavailable models, context limits, safety blocks, incomplete streams and cancellation", async t => {
