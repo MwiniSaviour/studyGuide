@@ -4,6 +4,7 @@ import {
   buildFlashcards,
   buildQuiz,
   buildSummary,
+  appendQuizAttempt,
   courseProgress,
   documentReadingPace,
   emptyDocumentStudy,
@@ -57,6 +58,21 @@ describe("study material generation", () => {
     expect(cards[0].back).toContain("measure of disorder");
   });
 
+  it("does not turn page headings into flashcard terms", () => {
+    const cards = buildFlashcards("[Page 1]\nIntroduction: Photosynthesis is the process by which plants convert light into chemical energy.");
+    expect(cards[0].front).toBe("Photosynthesis");
+    expect(cards[0].back).toContain("convert light");
+  });
+
+  it("finds the real term when a heading precedes it", () => {
+    const cards = buildFlashcards("[Page 1]\nOverview\nThe mitochondrion is the organelle that releases energy.");
+    expect(cards[0].front).toBe("mitochondrion");
+  });
+
+  it("skips structural captions that are not concepts", () => {
+    const cards = buildFlashcards("[Page 1]\nFigure 2 shows the stages of mitosis.\nLearning objectives\nStudents will compare plant and animal cells.");
+    expect(cards.some(card => /figure|objectives|students/i.test(card.front))).toBe(false);
+  });
   it("reuses a saved summary when making cards", () => {
     const cards = buildFlashcards("[Page 1]\nOrdinary paragraph with other words here.", 24, ["Mitochondria is the organelle that releases energy."]);
     expect(cards.some(card => card.front === "Mitochondria")).toBe(true);
@@ -83,6 +99,25 @@ describe("study material generation", () => {
     expect(list.some(entry => entry.preview === "old question")).toBe(true);
   });
 
+  it("keeps quiz history newest first and caps it", () => {
+    let study = emptyDocumentStudy("pdf-1");
+    for (let index = 0; index < 22; index++) {
+      study = appendQuizAttempt(study, {
+        id: `attempt-${index}`,
+        questions: [],
+        answers: [],
+        correct: index,
+        total: 10,
+        completedAt: index,
+        durationMs: 1000,
+      });
+    }
+    expect(study.quizHistory).toHaveLength(20);
+    expect(study.quizAttempts).toBe(22);
+    expect(study.quizHistory[0].id).toBe("attempt-21");
+    expect(study.quizHistory[0].correct).toBe(21);
+    expect(study.lastAttempt).toMatchObject({ correct: 21, total: 10 });
+  });
   it("calculates course progress from reading, quiz scores, and reviewed cards", () => {
     const course = {
       id: "course-1",

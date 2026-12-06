@@ -60,7 +60,7 @@ export interface StudyWorkspace {
   courses: StudyCourse[];
 }
 
-export interface SummaryLine { text: string; page: number }
+export interface SummaryLine { text: string; page: number; endPage?: number }
 
 export interface SummarySection {
   id: string;
@@ -99,9 +99,19 @@ export interface QuizAttempt {
   completedAt: number;
 }
 
+export interface QuizAttemptRecord extends QuizAttempt {
+  id: string;
+  questions: StudyQuestion[];
+  answers: (number | null)[];
+  durationMs: number;
+}
+
 export interface DocumentStudy {
   id: string;
   quiz: StudyQuestion[];
+  quizLimit: number;
+  quizAttempts: number;
+  quizHistory: QuizAttemptRecord[];
   flashcards: StudyFlashcard[];
   summaries: SummarySection[];
   summaryIndex: number;
@@ -291,11 +301,23 @@ const EMPTY_WORKSPACE: StudyWorkspace = { id: "workspace", courses: [] };
 export const emptyDocumentStudy = (docId: string): DocumentStudy => ({
   id: `document:${docId}`,
   quiz: [],
+  quizLimit: 8,
+  quizAttempts: 0,
+  quizHistory: [],
   flashcards: [],
   summaries: [],
   summaryIndex: 0,
   lastAttempt: null,
 });
+
+export function appendQuizAttempt(study: DocumentStudy, attempt: QuizAttemptRecord, limit = 20): DocumentStudy {
+  return {
+    ...study,
+    lastAttempt: { correct: attempt.correct, total: attempt.total, completedAt: attempt.completedAt },
+    quizAttempts: study.quizAttempts + 1,
+    quizHistory: [attempt, ...study.quizHistory.filter(item => item.id !== attempt.id)].slice(0, Math.max(1, limit)),
+  };
+}
 
 function sanitizeTree(value: unknown, depth = 0): CourseTreeNode[] | null {
   if (!Array.isArray(value) || depth > 12) return null;
@@ -354,9 +376,13 @@ export async function getDocumentStudy(docId: string) {
   const summaries = parsed.length ? parsed : migrateSummarySections(normalizeSummary(legacy));
   const summaryIndex = Number.isInteger(saved.summaryIndex)
     ? Math.min(Math.max(0, saved.summaryIndex), Math.max(0, summaries.length - 1)) : 0;
+  const quiz = Array.isArray(saved.quiz) ? saved.quiz.filter(isStudyQuestion) : [];
   return {
     id: `document:${docId}`,
-    quiz: Array.isArray(saved.quiz) ? saved.quiz.filter(isStudyQuestion) : [],
+    quiz,
+    quizLimit: Number.isInteger(saved.quizLimit) ? Math.min(30, Math.max(1, saved.quizLimit)) : Math.min(30, Math.max(1, quiz.length || 8)),
+    quizAttempts: Number.isInteger(saved.quizAttempts) ? Math.max(0, saved.quizAttempts) : (Array.isArray(saved.quizHistory) ? saved.quizHistory.length : 0),
+    quizHistory: Array.isArray(saved.quizHistory) ? saved.quizHistory.filter(isQuizAttemptRecord).slice(0, 20) : [],
     flashcards: Array.isArray(saved.flashcards) ? saved.flashcards.filter(isFlashcard) : [],
     summaries,
     summaryIndex,
@@ -375,6 +401,8 @@ export function updateDocumentStudy(docId: string, update: (study: DocumentStudy
       ...emptyDocumentStudy(docId),
       ...(current ?? emptyDocumentStudy(docId)),
       quiz: Array.isArray(current?.quiz) ? current.quiz.filter(isStudyQuestion) : [],
+      quizLimit: Number.isInteger(current?.quizLimit) ? Math.min(30, Math.max(1, current!.quizLimit)) : 8,
+      quizHistory: Array.isArray(current?.quizHistory) ? current.quizHistory.filter(isQuizAttemptRecord).slice(0, 20) : [],
       flashcards: Array.isArray(current?.flashcards) ? current.flashcards.filter(isFlashcard) : [],
       summaries,
       summaryIndex: Number.isInteger(current?.summaryIndex) ? current!.summaryIndex : 0,
@@ -432,6 +460,15 @@ function isStudyQuestion(value: unknown): value is StudyQuestion {
     (question.hint === undefined || typeof question.hint === "string");
 }
 
+function isQuizAttemptRecord(value: unknown): value is QuizAttemptRecord {
+  if (!value || typeof value !== "object") return false;
+  const attempt = value as QuizAttemptRecord;
+  return typeof attempt.id === "string" &&
+    Array.isArray(attempt.questions) && attempt.questions.every(isStudyQuestion) &&
+    Array.isArray(attempt.answers) && attempt.answers.every(answer => answer === null || Number.isInteger(answer)) &&
+    Number.isInteger(attempt.correct) && Number.isInteger(attempt.total) &&
+    Number.isFinite(attempt.completedAt) && Number.isFinite(attempt.durationMs);
+}
 function isFlashcard(value: unknown): value is StudyFlashcard {
   if (!value || typeof value !== "object") return false;
   const card = value as StudyFlashcard;
@@ -514,62 +551,81 @@ function trimSummaryLine(text: string) {
   const cut = clean.slice(0, 280);
   const boundary = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("; "), cut.lastIndexOf(", "));
   if (boundary >= 100) return cut.slice(0, boundary + 1).trim();
-  return `${cut.replace(/\s+\S*$/, "").trim()}…`;
+  return `${cut.replace(/\s+\S*$/, "").trim()}.`;
 }
 
-/** Builds one coherent extractive summary from the sentences inside a page window. */
-export function buildSectionSummary(text: string, startPage: number, endPage: number, limit = 6, variant = 0) {
+function pageTexts(text: string) {
+  const pages = new Map<number, string>();
+  const blocks = [...text.matchAll(/\[Page\s+(\d+)\]\s*([\s\S]*?)(?=\n\[Page\s+\d+\]|\s*$)/g)];
+  if (!blocks.length) {
+    pages.set(1, text);
+    return pages;
+  }
+  for (const block of blocks) pages.set(Number(block[1]), block[2].trim());
+  return pages;
+}
+
+function pageSummary(text: string, limit: number, variant: number) {
   const sentences = sourceSentences(text)
-    .filter(sentence => sentence.page >= startPage && sentence.page <= endPage)
     .map((sentence, index) => ({ ...sentence, index, terms: termsSet(sentence.text) }))
     .filter(sentence => sentence.terms.size > 0);
-  if (!sentences.length) return [];
-
+  if (!sentences.length) return "";
   const frequencies = new Map<string, number>();
   for (const sentence of sentences) {
     for (const term of sentence.terms) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
   }
-  const raw = sentences.map(sentence => {
+  const ranked = sentences.map(sentence => {
     const terms = termsIn(sentence.text);
-    const termScore = terms.reduce((sum, term) => sum + 1 / (frequencies.get(term.toLowerCase()) ?? 1), 0)
+    const score = terms.reduce((sum, term) => sum + 1 / (frequencies.get(term.toLowerCase()) ?? 1), 0)
       / Math.sqrt(terms.length || 1);
-    const centrality = sentences.length === 1 ? 1
-      : sentences.reduce((sum, other) => other === sentence ? sum : sum + jaccard(sentence.terms, other.terms), 0)
-        / (sentences.length - 1);
-    return { sentence, termScore, centrality };
-  });
-  const maxTerm = Math.max(...raw.map(item => item.termScore), 1);
-  const maxCentral = Math.max(...raw.map(item => item.centrality), 1);
-  const scored = raw.map(item => ({
-    ...item,
-    base: item.centrality / maxCentral + 0.15 * item.termScore / maxTerm,
-  }));
-  const ranked = [...scored].sort((a, b) => b.base - a.base || a.sentence.index - b.sentence.index);
-  const start = ranked[Math.min(Math.abs(Math.trunc(variant)), Math.min(2, ranked.length - 1))];
-  const chosen = [start];
-  const remaining = ranked.filter(item => item !== start);
-  const eligible = ranked.slice(0, Math.max(1, Math.ceil(ranked.length * 0.75)));
-
-  while (chosen.length < Math.max(1, limit)) {
-    let best: typeof scored[number] | null = null;
-    let bestScore = -Infinity;
-    for (const candidate of remaining) {
-      if (!eligible.includes(candidate)) continue;
-      const relatedness = Math.max(...chosen.map(item => jaccard(candidate.sentence.terms, item.sentence.terms)), 0);
-      const redundancy = chosen.reduce((sum, item) => sum + jaccard(candidate.sentence.terms, item.sentence.terms), 0) / chosen.length;
-      const score = 0.6 * candidate.base + 0.3 * relatedness - 0.2 * redundancy;
-      if (score > bestScore) { bestScore = score; best = candidate; }
-    }
-    if (!best || bestScore < 0.08) break;
-    chosen.push(best);
+    return { sentence, score };
+  }).sort((a, b) => b.score - a.score || a.sentence.index - b.sentence.index);
+  const first = ranked[Math.min(Math.abs(Math.trunc(variant)), Math.min(2, ranked.length - 1))];
+  const chosen = [first];
+  const max = Math.max(1, Math.min(limit, ranked.length));
+  for (const candidate of ranked) {
+    if (chosen.length >= max) break;
+    if (chosen.some(item => item === candidate)) continue;
+    const related = Math.max(...chosen.map(item => jaccard(candidate.sentence.terms, item.sentence.terms)), 0);
+    if (related > 0) chosen.push(candidate);
   }
-
   return chosen
     .sort((a, b) => a.sentence.index - b.sentence.index)
-    .map(item => ({ text: trimSummaryLine(item.sentence.text), page: item.sentence.page }));
+    .map(item => item.sentence.text)
+    .join(" ");
 }
 
-export function buildSummarySections(text: string, numPages: number, limit = 6, variant = 0): SummarySection[] {
+function continuesPrevious(previous: string, next: string) {
+  const before = previous.trim();
+  const after = next.trim();
+  if (!before || !after) return false;
+  if (/^(?:continued|cont['’]?d|cont\.)\b/i.test(after)) return true;
+  if (/[.!?]["')\]]?$/.test(before)) return false;
+  const first = after.match(/^[\s"'(\[]*([A-Za-z])/)?.[1];
+  return !!first && first === first.toLowerCase();
+}
+
+/** Builds one summary line per page, linking pages that continue the same passage. */
+export function buildSectionSummary(text: string, startPage: number, endPage: number, limit = 2, variant = 0) {
+  const pages = pageTexts(text);
+  const lines: SummaryLine[] = [];
+  let previousText = "";
+  for (let page = startPage; page <= endPage; page++) {
+    const source = pages.get(page) ?? "";
+    const summary = pageSummary(source, Math.max(1, limit), variant);
+    const next = summary || "No readable text was found on this page.";
+    const last = lines[lines.length - 1];
+    if (last && summary && continuesPrevious(previousText, source)) {
+      last.text = trimSummaryLine(`${last.text} ${next}`);
+      last.endPage = page;
+    } else {
+      lines.push({ text: trimSummaryLine(next), page });
+    }
+    previousText = source;
+  }
+  return lines;
+}
+export function buildSummarySections(text: string, numPages: number, limit = 2, variant = 0): SummarySection[] {
   return summaryWindows(numPages).map(window => ({
     id: `summary-${window.startPage}-${window.endPage}`,
     startPage: window.startPage,
@@ -635,14 +691,30 @@ export function buildQuiz(text: string, limit = 8, summary: (string | SummaryLin
   return questions;
 }
 
+const CARD_NOISE = new Set([
+  "introduction", "overview", "summary", "conclusion", "background", "objectives", "objective",
+  "learning", "terms", "term", "discussion", "references", "reference", "contents", "agenda",
+  "notes", "note", "recap", "review", "chapter", "section", "unit", "lecture", "part",
+  "figure", "figures", "table", "tables", "example", "examples", "process", "system",
+  "students", "student", "this", "these", "those", "they", "there",
+]);
+
+function cleanCardText(text: string) {
+  return text
+    .replace(/^\s*(?:chapter|section|unit|lecture|part)\s+\d+(?:\.\d+)*\s*[:.\-–—]?\s*/i, "")
+    .replace(/^\s*(?:introduction|overview|summary|conclusion|background|objectives?|learning objectives?|key terms?|discussion|references?|contents?|agenda|notes?|recap|review)\s*[:.\-–—]\s*/i, "")
+    .replace(/^\s*(?:introduction|overview|summary|conclusion|background|objectives?|learning objectives?|key terms?|discussion|references?|contents?|agenda|notes?|recap|review)\s+(?=[A-Z])/i, "");
+}
 function cardFrom(sentence: SourceSentence, used: Set<string>): StudyFlashcard | null {
+  const cleaned = cleanCardText(sentence.text);
+  const firstWord = cleaned.match(/^[A-Za-z]+/)?.[0]?.toLowerCase() ?? "";
+  if (CARD_NOISE.has(firstWord)) return null;
   const pattern = /^(.*?)\s+(?:is|are|means|refers to)\s+(.+)$/i;
-  const match = sentence.text.match(pattern);
-  const lead = match ? match[1] : termsIn(sentence.text)[0] ?? "";
-  const term = lead.replace(/^(?:a|an|the)\s+/i, "").split(/\s+/)[0].replace(/[^A-Za-z0-9-]/g, "");
-  if (!term || used.has(term.toLowerCase())) return null;
-  const definition = (match ? match[2] : sentence.text)
-    .replace(/[.;,:\s]+$/, "").trim().slice(0, 120);
+  const match = cleaned.match(pattern);
+  const candidates = termsIn(match ? match[1] : cleaned).filter(term => !CARD_NOISE.has(term.toLowerCase()));
+  const term = (candidates[0] ?? "").replace(/[^A-Za-z0-9-]/g, "");
+  if (!term || CARD_NOISE.has(term.toLowerCase()) || used.has(term.toLowerCase())) return null;
+  const definition = (match ? match[2] : cleaned).replace(/[.;,:\s]+$/, "").trim().slice(0, 120);
   if (!definition) return null;
   used.add(term.toLowerCase());
   return {
@@ -680,5 +752,5 @@ export function buildFlashcards(text: string, limit = 24, summary: (string | Sum
 export function buildSummary(text: string, limit = 5) {
   const pages = sourceSentences(text).map(sentence => sentence.page);
   const lastPage = Math.max(1, ...pages);
-  return buildSectionSummary(text, 1, lastPage, limit, 0);
+  return buildSectionSummary(text, 1, lastPage, Math.min(2, limit), 0);
 }

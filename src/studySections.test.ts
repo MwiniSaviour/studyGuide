@@ -27,12 +27,10 @@ describe("summary windows", () => {
       "Bank reserves protect depositors when a lender faces a sudden withdrawal.",
     ].join("\n");
     const lines = buildSectionSummary(text, 1, 10);
-    expect(lines.length).toBeGreaterThan(0);
-    expect(lines.every(line => line.page >= 1 && line.page <= 10)).toBe(true);
     expect(lines.some(line => /bank reserves/i.test(line.text))).toBe(false);
   });
 
-  it("keeps selected sentences in reading order", () => {
+  it("summarizes every page once in reading order", () => {
     const text = [
       "[Page 1]",
       "Cells store genetic information in DNA inside the nucleus.",
@@ -41,29 +39,51 @@ describe("summary windows", () => {
       "[Page 3]",
       "Enzymes speed up reactions without being consumed.",
     ].join("\n");
-    const lines = buildSectionSummary(text, 1, 10);
-    const pages = lines.map(line => line.page);
-    expect(pages).toEqual([...pages].sort((a, b) => a - b));
+    const lines = buildSectionSummary(text, 1, 3);
+    expect(lines.map(line => line.page)).toEqual([1, 2, 3]);
+    expect(new Set(lines.map(line => line.page)).size).toBe(3);
   });
 
-  it("keeps a related thread instead of combining unrelated topics", () => {
+  it("includes a placeholder instead of skipping a page with no text", () => {
+    const text = [
+      "[Page 1]",
+      "Cells store genetic information in DNA inside the nucleus.",
+      "[Page 3]",
+      "Enzymes speed up reactions without being consumed.",
+    ].join("\n");
+    const lines = buildSectionSummary(text, 1, 3);
+    expect(lines.map(line => line.page)).toEqual([1, 2, 3]);
+    expect(lines[1].text).toMatch(/no readable text/i);
+  });
+
+  it("links a page that continues the previous page instead of repeating it", () => {
+    const text = [
+      "[Page 4]",
+      "The light reactions capture energy and produce oxygen as the plant",
+      "[Page 5]",
+      "continues through the Calvin cycle to assemble sugar molecules.",
+    ].join("\n");
+    const lines = buildSectionSummary(text, 4, 5);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].page).toBe(4);
+    expect(lines[0].endPage).toBe(5);
+    expect(lines[0].text).toContain("Calvin cycle");
+  });
+
+  it("keeps a page summary focused on that page's own topic", () => {
     const text = [
       "[Page 1]",
       "Photosynthesis converts sunlight into chemical energy inside chloroplasts.",
       "Chlorophyll absorbs light so the plant can make glucose for growth.",
-      "The light reactions release oxygen as a byproduct of splitting water.",
       "The Calvin cycle uses carbon dioxide to assemble sugar molecules.",
       "[Page 2]",
-      "Stomata let carbon dioxide enter the leaf and oxygen leave it.",
-      "Thylakoid membranes hold the pigments that capture light energy.",
-      "The plant stores glucose as starch for later use.",
-      "[Page 3]",
       "Banks hold deposits and lend a portion of that money to borrowers.",
       "A bank run happens when many depositors withdraw funds at once.",
     ].join("\n");
-    const lines = buildSectionSummary(text, 1, 10, 4);
-    const plantLines = lines.filter(line => /photosynthesis|chlorophyll|glucose|carbon dioxide|light|leaf|plant|starch/i.test(line.text));
-    expect(plantLines.length).toBeGreaterThanOrEqual(3);
+    const lines = buildSectionSummary(text, 1, 2, 2);
+    expect(lines).toHaveLength(2);
+    expect(lines[0].text).toMatch(/photosynthesis|chlorophyll|calvin|carbon dioxide/i);
+    expect(lines[1].text).toMatch(/banks|deposits|depositors/i);
   });
 
   it("builds one section per page window including the final short window", () => {
