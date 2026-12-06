@@ -44,10 +44,10 @@ describe("local vision", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("refuses a vision call that exceeds the memory budget", async () => {
-    const fetch = vi.fn();
+  it("surfaces the vision runtime error instead of inventing a memory failure", async () => {
+    const fetch = vi.fn(async () => new Response("vision model failed", { status: 500 }));
     await expect(runtime(fetch, 100_000_000).describe(request, () => {}, new AbortController().signal))
-      .rejects.toThrow(/memory|context/i);
-    expect(fetch).not.toHaveBeenCalled();
+      .rejects.toThrow(/500.*vision model failed/i);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

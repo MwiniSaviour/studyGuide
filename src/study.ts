@@ -62,6 +62,15 @@ export interface StudyWorkspace {
 
 export interface SummaryLine { text: string; page: number }
 
+export interface SummarySection {
+  id: string;
+  startPage: number;
+  endPage: number;
+  lines: SummaryLine[];
+  updatedAt: number;
+  variant: number;
+}
+
 export interface StudyQuestion {
   id: string;
   prompt: string;
@@ -94,7 +103,8 @@ export interface DocumentStudy {
   id: string;
   quiz: StudyQuestion[];
   flashcards: StudyFlashcard[];
-  summary: SummaryLine[];
+  summaries: SummarySection[];
+  summaryIndex: number;
   lastAttempt: QuizAttempt | null;
 }
 
@@ -282,7 +292,8 @@ export const emptyDocumentStudy = (docId: string): DocumentStudy => ({
   id: `document:${docId}`,
   quiz: [],
   flashcards: [],
-  summary: [],
+  summaries: [],
+  summaryIndex: 0,
   lastAttempt: null,
 });
 
@@ -338,11 +349,17 @@ export function updateStudyWorkspace(update: (workspace: StudyWorkspace) => Stud
 export async function getDocumentStudy(docId: string) {
   const saved = await getStudyRecord<DocumentStudy>(`document:${docId}`);
   if (!saved) return emptyDocumentStudy(docId);
+  const legacy = (saved as DocumentStudy & { summary?: unknown }).summary;
+  const parsed = normalizeSummarySections(saved.summaries);
+  const summaries = parsed.length ? parsed : migrateSummarySections(normalizeSummary(legacy));
+  const summaryIndex = Number.isInteger(saved.summaryIndex)
+    ? Math.min(Math.max(0, saved.summaryIndex), Math.max(0, summaries.length - 1)) : 0;
   return {
     id: `document:${docId}`,
     quiz: Array.isArray(saved.quiz) ? saved.quiz.filter(isStudyQuestion) : [],
     flashcards: Array.isArray(saved.flashcards) ? saved.flashcards.filter(isFlashcard) : [],
-    summary: normalizeSummary(saved.summary),
+    summaries,
+    summaryIndex,
     lastAttempt: saved.lastAttempt && Number.isFinite(saved.lastAttempt.correct) && Number.isFinite(saved.lastAttempt.total)
       ? saved.lastAttempt : null,
   };
@@ -350,13 +367,26 @@ export async function getDocumentStudy(docId: string) {
 
 export function updateDocumentStudy(docId: string, update: (study: DocumentStudy) => DocumentStudy) {
   const id = `document:${docId}`;
-  return updateStudyRecord<DocumentStudy>(id, current => update(current ? {
-    ...emptyDocumentStudy(docId),
-    ...current,
-    quiz: Array.isArray(current.quiz) ? current.quiz.filter(isStudyQuestion) : [],
-    flashcards: Array.isArray(current.flashcards) ? current.flashcards.filter(isFlashcard) : [],
-    summary: normalizeSummary(current.summary),
-  } : emptyDocumentStudy(docId)));
+  return updateStudyRecord<DocumentStudy>(id, current => {
+    const raw = (current ?? {}) as DocumentStudy & { summary?: unknown };
+    const parsed = normalizeSummarySections(raw.summaries);
+    const summaries = parsed.length ? parsed : migrateSummarySections(normalizeSummary(raw.summary));
+    const next = update({
+      ...emptyDocumentStudy(docId),
+      ...(current ?? emptyDocumentStudy(docId)),
+      quiz: Array.isArray(current?.quiz) ? current.quiz.filter(isStudyQuestion) : [],
+      flashcards: Array.isArray(current?.flashcards) ? current.flashcards.filter(isFlashcard) : [],
+      summaries,
+      summaryIndex: Number.isInteger(current?.summaryIndex) ? current!.summaryIndex : 0,
+    });
+    const nextSummaries = normalizeSummarySections(next.summaries);
+    return {
+      ...next,
+      summaries: nextSummaries,
+      summaryIndex: Number.isInteger(next.summaryIndex)
+        ? Math.min(Math.max(0, next.summaryIndex), Math.max(0, nextSummaries.length - 1)) : 0,
+    };
+  });
 }
 
 function normalizeSummary(value: unknown): SummaryLine[] {
@@ -369,6 +399,27 @@ function normalizeSummary(value: unknown): SummaryLine[] {
     }
     return null;
   }).filter((line): line is SummaryLine => line !== null);
+}
+
+function normalizeSummarySections(value: unknown): SummarySection[] {
+  if (!Array.isArray(value)) return [];
+  const sections: SummarySection[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const section = raw as Partial<SummarySection>;
+    const startPage = Number(section.startPage);
+    const endPage = Number(section.endPage);
+    if (!Number.isInteger(startPage) || !Number.isInteger(endPage) || startPage < 1 || endPage < startPage) continue;
+    sections.push({
+      id: typeof section.id === "string" && section.id ? section.id : `summary-${startPage}-${endPage}`,
+      startPage,
+      endPage,
+      lines: normalizeSummary(section.lines),
+      updatedAt: Number.isFinite(section.updatedAt) ? Number(section.updatedAt) : 0,
+      variant: Number.isFinite(section.variant) ? Math.max(0, Math.trunc(Number(section.variant))) : 0,
+    });
+  }
+  return sections.sort((a, b) => a.startPage - b.startPage || a.endPage - b.endPage);
 }
 
 function isStudyQuestion(value: unknown): value is StudyQuestion {
@@ -434,6 +485,118 @@ function escapeRegex(text: string) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const SUMMARY_WINDOW = 10;
+
+export function summaryWindows(numPages: number, size = SUMMARY_WINDOW) {
+  const pages = Math.max(1, Math.trunc(numPages));
+  const step = Math.max(1, Math.trunc(size));
+  const windows: { startPage: number; endPage: number }[] = [];
+  for (let start = 1; start <= pages; start += step) {
+    windows.push({ startPage: start, endPage: Math.min(pages, start + step - 1) });
+  }
+  return windows;
+}
+
+function termsSet(text: string) {
+  return new Set(termsIn(text).map(term => term.toLowerCase()));
+}
+
+function jaccard(left: Set<string>, right: Set<string>) {
+  if (!left.size || !right.size) return 0;
+  let shared = 0;
+  for (const term of left) if (right.has(term)) shared++;
+  return shared / (left.size + right.size - shared);
+}
+
+function trimSummaryLine(text: string) {
+  const clean = text.trim();
+  if (clean.length <= 280) return clean;
+  const cut = clean.slice(0, 280);
+  const boundary = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("; "), cut.lastIndexOf(", "));
+  if (boundary >= 100) return cut.slice(0, boundary + 1).trim();
+  return `${cut.replace(/\s+\S*$/, "").trim()}…`;
+}
+
+/** Builds one coherent extractive summary from the sentences inside a page window. */
+export function buildSectionSummary(text: string, startPage: number, endPage: number, limit = 6, variant = 0) {
+  const sentences = sourceSentences(text)
+    .filter(sentence => sentence.page >= startPage && sentence.page <= endPage)
+    .map((sentence, index) => ({ ...sentence, index, terms: termsSet(sentence.text) }))
+    .filter(sentence => sentence.terms.size > 0);
+  if (!sentences.length) return [];
+
+  const frequencies = new Map<string, number>();
+  for (const sentence of sentences) {
+    for (const term of sentence.terms) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
+  }
+  const raw = sentences.map(sentence => {
+    const terms = termsIn(sentence.text);
+    const termScore = terms.reduce((sum, term) => sum + 1 / (frequencies.get(term.toLowerCase()) ?? 1), 0)
+      / Math.sqrt(terms.length || 1);
+    const centrality = sentences.length === 1 ? 1
+      : sentences.reduce((sum, other) => other === sentence ? sum : sum + jaccard(sentence.terms, other.terms), 0)
+        / (sentences.length - 1);
+    return { sentence, termScore, centrality };
+  });
+  const maxTerm = Math.max(...raw.map(item => item.termScore), 1);
+  const maxCentral = Math.max(...raw.map(item => item.centrality), 1);
+  const scored = raw.map(item => ({
+    ...item,
+    base: item.centrality / maxCentral + 0.15 * item.termScore / maxTerm,
+  }));
+  const ranked = [...scored].sort((a, b) => b.base - a.base || a.sentence.index - b.sentence.index);
+  const start = ranked[Math.min(Math.abs(Math.trunc(variant)), Math.min(2, ranked.length - 1))];
+  const chosen = [start];
+  const remaining = ranked.filter(item => item !== start);
+  const eligible = ranked.slice(0, Math.max(1, Math.ceil(ranked.length * 0.75)));
+
+  while (chosen.length < Math.max(1, limit)) {
+    let best: typeof scored[number] | null = null;
+    let bestScore = -Infinity;
+    for (const candidate of remaining) {
+      if (!eligible.includes(candidate)) continue;
+      const relatedness = Math.max(...chosen.map(item => jaccard(candidate.sentence.terms, item.sentence.terms)), 0);
+      const redundancy = chosen.reduce((sum, item) => sum + jaccard(candidate.sentence.terms, item.sentence.terms), 0) / chosen.length;
+      const score = 0.6 * candidate.base + 0.3 * relatedness - 0.2 * redundancy;
+      if (score > bestScore) { bestScore = score; best = candidate; }
+    }
+    if (!best || bestScore < 0.08) break;
+    chosen.push(best);
+  }
+
+  return chosen
+    .sort((a, b) => a.sentence.index - b.sentence.index)
+    .map(item => ({ text: trimSummaryLine(item.sentence.text), page: item.sentence.page }));
+}
+
+export function buildSummarySections(text: string, numPages: number, limit = 6, variant = 0): SummarySection[] {
+  return summaryWindows(numPages).map(window => ({
+    id: `summary-${window.startPage}-${window.endPage}`,
+    startPage: window.startPage,
+    endPage: window.endPage,
+    lines: buildSectionSummary(text, window.startPage, window.endPage, limit, variant),
+    updatedAt: Date.now(),
+    variant,
+  }));
+}
+
+export function migrateSummarySections(lines: (string | SummaryLine)[]): SummarySection[] {
+  const groups = new Map<number, SummaryLine[]>();
+  for (const line of normalizeSummary(lines)) {
+    const start = Math.max(1, Math.floor((Math.max(1, line.page) - 1) / SUMMARY_WINDOW) * SUMMARY_WINDOW + 1);
+    const list = groups.get(start) ?? [];
+    list.push(line);
+    groups.set(start, list);
+  }
+  return [...groups.entries()].sort(([a], [b]) => a - b).map(([start, grouped]) => ({
+    id: `summary-${start}-${start + SUMMARY_WINDOW - 1}`,
+    startPage: start,
+    endPage: start + SUMMARY_WINDOW - 1,
+    lines: grouped.sort((a, b) => a.page - b.page),
+    updatedAt: 0,
+    variant: 0,
+  }));
+}
 export function buildQuiz(text: string, limit = 8, summary: (string | SummaryLine)[] = []): StudyQuestion[] {
   const saved = summary.map(line => {
     const raw = typeof line === "string" ? line : line.text;
@@ -515,21 +678,7 @@ export function buildFlashcards(text: string, limit = 24, summary: (string | Sum
 }
 
 export function buildSummary(text: string, limit = 5) {
-  const sentences = sourceSentences(text);
-  const frequencies = new Map<string, number>();
-  for (const sentence of sentences) {
-    for (const term of termsIn(sentence.text)) {
-      const key = term.toLowerCase();
-      frequencies.set(key, (frequencies.get(key) ?? 0) + 1);
-    }
-  }
-  return sentences.map((sentence, index) => {
-    const terms = termsIn(sentence.text);
-    const score = terms.reduce((sum, term) => sum + 1 / (frequencies.get(term.toLowerCase()) ?? 1), 0);
-    return { ...sentence, index, score: score / Math.sqrt(terms.length || 1) };
-  })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
-    .sort((a, b) => a.index - b.index)
-    .map(sentence => ({ text: sentence.text, page: sentence.page }));
+  const pages = sourceSentences(text).map(sentence => sentence.page);
+  const lastPage = Math.max(1, ...pages);
+  return buildSectionSummary(text, 1, lastPage, limit, 0);
 }

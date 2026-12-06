@@ -35,6 +35,15 @@ describe("local runtime model parsing", () => {
   });
 });
 
+describe("local runtime health", () => {
+  it("surfaces an HTTP error body instead of a guessed memory problem", async () => {
+    const fetch = vi.fn(async () => new Response("ollama exploded", { status: 500 }));
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    const [status] = await runtime.status();
+    expect(status.ok).toBe(false);
+    expect(status.error).toMatch(/500.*ollama exploded/i);
+  });
+});
 describe("local memory budget", () => {
   const available = 8 * 1024 ** 3;
 
@@ -100,15 +109,15 @@ describe("local answering", () => {
     expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:11434/v1/chat/completions", expect.objectContaining({ method: "POST" }));
   });
 
-  it("refuses an oversized request before contacting the runtime", async () => {
-    const fetch = vi.fn();
+  it("lets the runtime report its own failure instead of inventing a memory error", async () => {
+    const fetch = vi.fn(async () => new Response("model failed to load", { status: 500 }));
     const runtime = local.createLocalRuntime({ fetch, availableBytes: 100_000_000,
       endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
     await expect(runtime.ask({ baseUrl: "http://127.0.0.1:11434", model: "huge:70b", bytes: 90_000_000,
       document: { name: "notes.pdf", text: "[Page 1]\nHello.\n\n", truncated: false, recognized: false },
       messages: [{ role: "user", content: "question" }] }, () => {}, new AbortController().signal))
-      .rejects.toThrow(/memory|context/i);
-    expect(fetch).not.toHaveBeenCalled();
+      .rejects.toThrow(/500.*model failed to load/i);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("unloads the previous model before switching", async () => {

@@ -64,6 +64,13 @@ interface AiStatus {
 interface LocalEndpoint { kind: "ollama" | "llama-server"; baseUrl: string }
 interface LocalModel { id: string; name: string; bytes: number; source: "ollama" | "llama-server" }
 interface LocalRuntimeStatus { kind: "ollama" | "llama-server"; baseUrl: string; ok: boolean; models: LocalModel[]; error?: string }
+interface OfflineRuntimeStatus {
+  totalRamBytes: number;
+  model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string } | null;
+  installed: boolean;
+  modelState: "missing" | "ready" | "damaged";
+  runtime: { state: string; baseUrl: string; token: string; modelPath: string; error: string };
+}
 
 interface ReadingActionResult { ok: boolean; error?: string }
 interface VisionDescribeResult { ok: boolean; text?: string; error?: string }
@@ -104,6 +111,12 @@ interface StudyGuideAi {
   customEndpoint(action: "save" | "check" | "remove", input?: { baseUrl: string; key: string }): Promise<{ ok: boolean; status?: CustomEndpointStatus; error?: string }>;
   customModels(): Promise<{ ok: boolean; models?: OpenRouterModel[]; error?: string }>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
+  offlineStatus(): Promise<OfflineRuntimeStatus>;
+  offlineDownload(id?: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  offlineCancel(): Promise<{ ok: boolean }>;
+  offlineRemove(): Promise<{ ok: boolean }>;
+  offlineStop(): Promise<{ ok: boolean }>;
+  onOfflineProgress(callback: (progress: { id: string; at: number; total: number }) => void): () => void;
   visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
   speak?(request: { text: string; model: string; rate?: number }): Promise<{ ok: boolean; error?: string }>;
   stopSpeech?(): Promise<boolean>;
@@ -116,7 +129,7 @@ interface StudyGuideAi {
   localRoute(request: { baseUrl: string; model: string; question: string; documents: { id: string; name: string }[] }): Promise<{ ok: boolean; names?: string[]; error?: string }>;
   hfScan(query: string, maxBytes?: number): Promise<{ ok: boolean; models?: { id: string; downloads: number; size: number }[]; error?: string }>;
   hfPull(id: string): Promise<{ ok: boolean; error?: string }>;
-  ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number; document: { name: string; text: string; truncated: boolean; recognized: boolean };
+  ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local" | "bundled"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number; document: { name: string; text: string; truncated: boolean; recognized: boolean };
     messages: AiMessage[] }): Promise<boolean>;
   cancel(id: string): Promise<boolean>;
   onEvent(callback: (event: AiEvent) => void): () => void;

@@ -82,6 +82,11 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     customEndpoint: (action, input) => ipcRenderer.invoke("studyguide:ai-custom-endpoint", action, input),
     customModels: () => ipcRenderer.invoke("studyguide:ai-custom-models"),
     localStatus: (endpoints) => ipcRenderer.invoke("studyguide:ai-local-status", endpoints),
+    offlineStatus: () => ipcRenderer.invoke("studyguide:offline-status"),
+    offlineDownload: (id) => ipcRenderer.invoke("studyguide:offline-download", id),
+    offlineCancel: () => ipcRenderer.invoke("studyguide:offline-cancel"),
+    offlineRemove: () => ipcRenderer.invoke("studyguide:offline-remove"),
+    offlineStop: () => ipcRenderer.invoke("studyguide:offline-stop"),
     visionDescribe: (request) => ipcRenderer.invoke("studyguide:vision-describe", request),
     localRoute: (request) => ipcRenderer.invoke("studyguide:local-route", request),
     hfScan: (query, maxBytes) => ipcRenderer.invoke("studyguide:hf-scan", query, maxBytes),
@@ -93,6 +98,11 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
       const listener = (_e, event) => callback(event);
       ipcRenderer.on("studyguide:ai-event", listener);
       return () => ipcRenderer.removeListener("studyguide:ai-event", listener);
+    },
+    onOfflineProgress(callback) {
+      const listener = (_e, progress) => callback(progress);
+      ipcRenderer.on("studyguide:offline-progress", listener);
+      return () => ipcRenderer.removeListener("studyguide:offline-progress", listener);
     },
   },
 });

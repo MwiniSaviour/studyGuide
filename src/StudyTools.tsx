@@ -5,12 +5,14 @@ import { Icon } from "./icons";
 import {
   buildFlashcards,
   buildQuiz,
-  buildSummary,
+  buildSectionSummary,
+  buildSummarySections,
   emptyDocumentStudy,
   getDocumentStudy,
   recordStudyActivity,
   updateDocumentStudy,
   type DocumentStudy,
+  type SummarySection,
 } from "./study";
 
 type StudyTab = "quiz" | "flashcards" | "summary";
@@ -47,6 +49,8 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   const [flipped, setFlipped] = useState(false);
   const [answers, setAnswers] = useState<(number | null)[]>([]);
   const [reviewing, setReviewing] = useState(false);
+  const [summaryIndex, setSummaryIndex] = useState(0);
+  const currentSummary = study?.summaries[summaryIndex] ?? null;
   const quizDurationMs = useRef(0);
   const quizLastTick = useRef(Date.now());
   const cardDurationMs = useRef(0);
@@ -119,6 +123,10 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
     return () => { active = false; channel.close(); };
   }, [docId, persist]);
 
+  useEffect(() => {
+    if (!study) return;
+    setSummaryIndex(index => Math.min(Math.max(0, index), Math.max(0, study.summaries.length - 1)));
+  }, [study?.summaries.length]);
   const save = async (update: (current: DocumentStudy) => DocumentStudy) => {
     setError("");
     if (!persist) {
@@ -157,7 +165,7 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   const generateQuiz = async () => {
     const extracted = await readDocument();
     if (!extracted) return;
-    const quiz = buildQuiz(extracted.text, 8, study?.summary ?? []);
+    const quiz = buildQuiz(extracted.text, 8, currentSummary?.lines ?? []);
     if (!quiz.length) {
       setError("There isn't enough readable text to make a quiz. Recognize more pages or open a text-based PDF.");
       return;
@@ -171,7 +179,7 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   const generateFlashcards = async () => {
     const extracted = await readDocument();
     if (!extracted) return;
-    const flashcards = buildFlashcards(extracted.text, 24, study?.summary ?? []);
+    const flashcards = buildFlashcards(extracted.text, 24, currentSummary?.lines ?? []);
     if (!flashcards.length) {
       setError("There isn't enough readable text to make flashcards. Recognize more pages or open a text-based PDF.");
       return;
@@ -182,15 +190,38 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
     setFlipped(false);
   };
 
-  const generateSummary = async () => {
+  const generateSummary = async (target?: SummarySection) => {
     const extracted = await readDocument();
     if (!extracted) return;
-    const summary = buildSummary(extracted.text);
-    if (!summary.length) {
-      setError("There isn't enough readable text to summarize. Recognize more pages or open a text-based PDF.");
+    if (!target) {
+      const summaries = buildSummarySections(extracted.text, pdf.numPages);
+      if (!summaries.some(section => section.lines.length)) {
+        setError("There isn't enough readable text to summarize. Recognize more pages or open a text-based PDF.");
+        return;
+      }
+      setSummaryIndex(0);
+      await save(current => ({ ...current, summaries, summaryIndex: 0 }));
       return;
     }
-    await save(current => ({ ...current, summary }));
+    const next: SummarySection = {
+      ...target,
+      lines: buildSectionSummary(extracted.text, target.startPage, target.endPage, 6, target.variant + 1),
+      updatedAt: Date.now(),
+      variant: target.variant + 1,
+    };
+    await save(current => ({
+      ...current,
+      summaries: current.summaries.map(section => section.id === target.id ? next : section),
+      summaryIndex: current.summaries.findIndex(section => section.id === target.id),
+    }));
+  };
+
+  const moveSummary = (delta: number) => {
+    if (!study) return;
+    const next = Math.min(Math.max(0, summaryIndex + delta), Math.max(0, study.summaries.length - 1));
+    if (next === summaryIndex) return;
+    setSummaryIndex(next);
+    void save(current => ({ ...current, summaryIndex: next }));
   };
 
   useEffect(() => {
@@ -413,20 +444,38 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
             <span className="study-tool-icon"><Icon name="list" size={16} /></span>
             <div><h2>Document summary</h2></div>
           </div>
-          {!study.summary.length ? (
+          {!study.summaries.length ? (
             <div className="study-tool-empty">
               <p>Create a short summary from the most relevant passages in this document.</p>
               {actionButton("Create summary", () => void generateSummary())}
             </div>
           ) : (
             <div className="study-summary">
-              {study.summary.map((line, index) => (
+              <div className="study-summary-range">
+                <strong>Pages {currentSummary?.startPage ?? 1}-{currentSummary?.endPage ?? pdf.numPages}</strong>
+                <small>Summary {summaryIndex + 1} of {study.summaries.length}</small>
+              </div>
+              {currentSummary?.lines.length ? currentSummary.lines.map((line, index) => (
                 <p key={`${index}-${line.text}`}>
                   {line.text}{" "}
                   <button className="link small" onClick={() => reveal(line.page, line.text.slice(0, 80))}>page {line.page}</button>
                 </p>
-              ))}
-              {actionButton("Refresh summary", () => void generateSummary())}
+              )) : (
+                <p className="study-summary-empty">No readable text was found in pages {currentSummary?.startPage ?? 1}-{currentSummary?.endPage ?? pdf.numPages}. Recognize these pages or refresh this range.</p>
+              )}
+              <div className="study-summary-nav">
+                <button className="study-summary-arrow" aria-label="Previous summary" title="Previous summary"
+                  disabled={summaryIndex <= 0} onClick={() => moveSummary(-1)}>
+                  <Icon name="chevronLeft" size={15} />
+                </button>
+                <button className="study-summary-refresh" disabled={busy} onClick={() => void generateSummary(currentSummary ?? undefined)}>
+                  <Icon name="rotate" size={13} /> {busy ? "Reading document." : "Refresh summary"}
+                </button>
+                <button className="study-summary-arrow" aria-label="Next summary" title="Next summary"
+                  disabled={summaryIndex >= study.summaries.length - 1} onClick={() => moveSummary(1)}>
+                  <Icon name="chevronRight" size={15} />
+                </button>
+              </div>
             </div>
           )}
         </section>

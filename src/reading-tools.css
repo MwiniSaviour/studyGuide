@@ -439,6 +439,38 @@
   font-size: 11.5px;
   overflow-wrap: anywhere;
 }
+.local-engine {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+}
+.local-engine-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.local-engine-head strong { color: var(--text); font-size: 12px; }
+.local-engine-head small { color: var(--text-3); font-size: 10.5px; }
+.local-progress { display: grid; gap: 6px; }
+.local-progress > div {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--line-strong);
+}
+.local-progress > div span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.2s var(--ease);
+}
+.local-progress small { color: var(--text-2); font-size: 10.5px; }
+.local-progress .link { justify-self: start; padding: 0; font-size: 11px; }
 .local-models {
   margin: 0 0 4px;
   padding-left: 16px;
@@ -2219,6 +2251,53 @@
 }
 .study-summary p + p { border-top: 1px solid #383838; }
 .study-summary .study-generate { margin-top: 10px; }
+.study-summary-range {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 9px;
+  border-bottom: 1px solid #383838;
+  color: #d5d3ce;
+}
+.study-summary-range strong { font-size: 11.5px; font-weight: 620; }
+.study-summary-range small { color: #85827c; font-size: 10.5px; white-space: nowrap; }
+.study-summary-empty { color: #aaa8a3 !important; font-size: 11.5px !important; line-height: 1.5 !important; }
+.study-summary-nav {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 34px;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #383838;
+}
+.study-summary-arrow,
+.study-summary-refresh {
+  min-height: 32px;
+  border: 1px solid #3b3b3b;
+  border-radius: 8px;
+}
+.study-summary-arrow {
+  display: grid;
+  place-items: center;
+  color: #d3d1cc;
+  background: #242424;
+}
+.study-summary-arrow:hover:not(:disabled) { border-color: #6b514a; background: #302522; color: #fff; }
+.study-summary-arrow:disabled { opacity: 0.35; }
+.study-summary-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 9px;
+  background: #e96d56;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.study-summary-refresh:hover:not(:disabled) { background: #f27b64; }
+.study-summary-refresh:disabled { opacity: 0.55; }
 .study-tool-error {
   margin-top: 12px;
   padding: 9px;

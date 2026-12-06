@@ -1,4 +1,4 @@
-const os = require("node:os");
+
 const { chatRequest } = require("./ai-prompt.cjs");
 const { readAnswer } = require("./chat-completions.cjs");
 
@@ -103,11 +103,9 @@ function buildRequest(model, document, messages, maxChars) {
   return { model, stream: true, messages: [{ role: "system", content: instructions }, ...input] };
 }
 
-function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }) {
+function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
   const allowed = parseLocalEndpoints(endpoints);
   const resident = new Map();
-  const memory = Number.isFinite(availableBytes) && availableBytes > 0
-    ? availableBytes : Math.min(os.freemem(), os.totalmem() * 0.6) || 4 * 1024 ** 3;
   const unload = async (baseUrl, model) => {
     if (resident.get(baseUrl) !== model) return;
     resident.delete(baseUrl);
@@ -134,7 +132,10 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }
         const path = endpoint.kind === "ollama" ? "/api/tags" : "/v1/models";
         try {
           const response = await fetchImpl(endpoint.baseUrl + path, { signal: AbortSignal.timeout(3000) });
-          if (!response.ok) throw new Error(`status ${response.status}`);
+          if (!response.ok) {
+            const detail = await response.text().catch(() => "");
+            throw new Error(`status ${response.status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}`);
+          }
           const json = await response.json();
           const models = endpoint.kind === "ollama" ? parseOllamaTags(json) : parseLlamaModels(json);
           results.push({ ...endpoint, ok: true, models });
@@ -144,11 +145,9 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }
       }
       return results;
     },
-    async ask({ baseUrl, model, bytes = 0, document, messages, contextTokens = 4096 }, emit, signal) {
+    async ask({ baseUrl, model, bytes = 0, token, document, messages, contextTokens = 4096 }, emit, signal) {
       if (!isLoopback(baseUrl)) throw new Error("Local answers can only go to a loopback address.");
       if (typeof model !== "string" || !model.trim()) throw new Error("Choose a local model first.");
-      const budget = localBudget({ model, bytes, contextTokens, availableBytes: memory });
-      if (!budget.ok) throw new Error(`Not enough memory for ${model} with a ${budget.contextTokens}-token context (about ${(budget.totalBytes / 1_000_000_000).toFixed(1)} GB). Choose a smaller model or reduce context.`);
       await makeRoom(baseUrl, model);
       const maxChars = contextTokens * 4;
       const body = JSON.stringify(buildRequest(model, document, messages, maxChars));
@@ -160,17 +159,22 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }
         redirect: "error",
         referrerPolicy: "no-referrer",
         signal,
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
       });
-      if (!response.ok) throw new Error(`The local runtime returned ${response.status}. Check that the model is loaded.`);
+      if (!response.ok) {
+        const detail = await response.text().catch(() => "");
+        throw new Error(`The local runtime returned HTTP ${response.status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}.`);
+      }
       await readAnswer("Local model", response, emit);
     },
     async describe({ baseUrl, model, bytes = 0, image, question = "Describe this page" }, emit, signal) {
       if (!isLoopback(baseUrl)) throw new Error("Vision can only use a loopback address.");
       if (typeof model !== "string" || !model.trim()) throw new Error("Choose a vision model first.");
       if (typeof image !== "string" || !image.startsWith("data:image/")) throw new Error("A page image is required.");
-      const budget = localBudget({ model, bytes, contextTokens: 2048, availableBytes: memory });
-      if (!budget.ok) throw new Error(`Not enough memory for ${model}. Choose a smaller vision model.`);
       await makeRoom(baseUrl, model);
       const body = JSON.stringify({ model, stream: true, messages: [
         { role: "system", content: VISION_INSTRUCTIONS },
@@ -180,7 +184,10 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [], availableBytes }
         method: "POST", body, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
         headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       });
-      if (!response.ok) throw new Error(`The vision model returned ${response.status}. Check that it supports images.`);
+      if (!response.ok) {
+        const detail = await response.text().catch(() => "");
+        throw new Error(`The vision model returned HTTP ${response.status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}. Check that it supports images.`);
+      }
       try { await readAnswer("Vision model", response, emit); }
       finally { await unload(baseUrl, model); }
     },

@@ -19,6 +19,9 @@ const { createGemini } = require("./gemini.cjs");
 const { createAgy } = require("./agy.cjs");
 const { createCustomEndpoint } = require("./custom-endpoint.cjs");
 const { createLocalRuntime, isLoopback } = require("./local-runtime.cjs");
+const { createRuntimeManager, binaryPath } = require("./runtime-manager.cjs");
+const modelCatalog = require("./model-catalog.cjs");
+const modelStore = require("./model-store.cjs");
 const { createHfClient, validModelId } = require("./hf.cjs");
 const { guardSession, resolveDestination } = require("./network.cjs");
 const { claudeChildPath, findClaude: lookUpClaude } = require("./claude-path.cjs");
@@ -555,8 +558,8 @@ const active = new Map();
 const MAX_CHARS = 1_500_000;
 
 function validRequest(req) {
-  return req && typeof req.id === "string" && req.id.length < 100 && ["chatgpt", "claude", "agy", "gemini", "openrouter", "custom", "local"].includes(req.provider)
-    && typeof req.model === "string" && req.model.length <= (req.provider === "agy" || req.provider === "gemini" || req.provider === "openrouter" || req.provider === "custom" || req.provider === "local" ? 256 : 99)
+  return req && typeof req.id === "string" && req.id.length < 100 && ["chatgpt", "claude", "agy", "gemini", "openrouter", "custom", "local", "bundled"].includes(req.provider)
+    && typeof req.model === "string" && req.model.length <= (req.provider === "agy" || req.provider === "gemini" || req.provider === "openrouter" || req.provider === "custom" || req.provider === "local" || req.provider === "bundled" ? 256 : 99)
     && (req.provider !== "local" || (typeof req.baseUrl === "string" && isLoopback(req.baseUrl) && req.model.trim().length > 0))
     && (req.bytes === undefined || (Number.isFinite(req.bytes) && req.bytes >= 0))
     && typeof req.document?.name === "string" && typeof req.document.text === "string" && typeof req.document.truncated === "boolean" && typeof req.document.recognized === "boolean"
@@ -581,7 +584,78 @@ function register(handle, send, { confirmLocal } = {}) {
   cleanStaleClaudeFolders();
   agy.cleanStaleFolders();
   const hf = createHfClient({ fetch: (url, options) => net.fetch(url, { ...options, signal: AbortSignal.timeout(10_000) }) });
-  let local = createLocalRuntime({ fetch: (url, options) => net.fetch(url, options), endpoints: [] });
+  let local = createLocalRuntime({ fetch: (url, options) => net.fetch(url, options), endpoints: [] });  const offlineDir = path.join(app.getPath("userData"), "offline-models");
+  let offlineRuntime = null;
+  let offlineRuntimeModel = "";
+  let offlineDownload = null;
+  const offlineModel = () => modelCatalog.chooseModel(os.totalmem());
+  const ensureOfflineRuntime = async () => {
+    const model = offlineModel();
+    if (!model) throw new Error("This device does not have enough memory for built-in offline AI.");
+    const status = await modelStore.modelStatus(offlineDir, model);
+    if (status.state !== "ready") throw new Error("The offline model is not installed yet.");
+    if (offlineRuntime && offlineRuntimeModel === status.path) return offlineRuntime.ensureStarted();
+    if (offlineRuntime) await offlineRuntime.stop();
+    offlineRuntime = createRuntimeManager({
+      binaryPath: binaryPath({ resourcesPath: app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), "build") }),
+      modelPath: status.path,
+      contextTokens: model.contextTokens,
+      fetch: (url, options) => net.fetch(url, options),
+    });
+    offlineRuntimeModel = status.path;
+    return offlineRuntime.ensureStarted();
+  };
+  handle("studyguide:offline-status", async () => {
+    const model = offlineModel();
+    const status = model ? await modelStore.modelStatus(offlineDir, model) : null;
+    return {
+      totalRamBytes: os.totalmem(),
+      model: model ? {
+        id: model.id, name: model.name, sizeBytes: model.sizeBytes,
+        contextTokens: model.contextTokens, license: model.license,
+      } : null,
+      installed: status?.state === "ready",
+      modelState: status?.state ?? "missing",
+      runtime: offlineRuntime?.status() ?? { state: "stopped" },
+    };
+  });
+  handle("studyguide:offline-download", async (_event, id) => {
+    const model = (typeof id === "string" && modelCatalog.modelById(id)) || offlineModel();
+    if (!model) return { ok: false, error: "This device does not have enough memory for built-in offline AI." };
+    offlineDownload?.abort();
+    const controller = new AbortController();
+    offlineDownload = controller;
+    try {
+      const result = await modelStore.downloadModel({
+        dir: offlineDir, model,
+        fetch: (url, options) => net.fetch(url, options),
+        signal: controller.signal,
+        onProgress: progress => send("studyguide:offline-progress", { id: model.id, ...progress }),
+      });
+      return { ok: true, path: result.path };
+    } catch (error) {
+      return { ok: false, error: controller.signal.aborted ? "Download cancelled." : error?.message || "The model could not be downloaded." };
+    } finally {
+      if (offlineDownload === controller) offlineDownload = null;
+    }
+  });
+  handle("studyguide:offline-cancel", async () => {
+    offlineDownload?.abort();
+    offlineDownload = null;
+    return { ok: true };
+  });
+  handle("studyguide:offline-remove", async () => {
+    const model = offlineModel();
+    if (offlineRuntime) { await offlineRuntime.stop(); offlineRuntime = null; offlineRuntimeModel = ""; }
+    if (model) await modelStore.removeModel(offlineDir, model);
+    return { ok: true };
+  });
+  handle("studyguide:offline-stop", async () => {
+    if (offlineRuntime) await offlineRuntime.stop();
+    return { ok: true };
+  });
+  app.once("before-quit", () => { if (offlineRuntime) void offlineRuntime.stop(); });
+
   handle("studyguide:ai-local-status", async (_event, endpoints) => {
     local = createLocalRuntime({ fetch: (url, options) => net.fetch(url, options), endpoints });
     return local.status();
@@ -694,7 +768,14 @@ function register(handle, send, { confirmLocal } = {}) {
     active.set(req.id, controller);
     const emit = (text) => send("studyguide:ai-event", { id: req.id, type: "delta", text });
     const ask = { chatgpt: askChatGPT, claude: askClaude, agy: agy.ask, gemini: gemini.ask, openrouter: openRouter.ask, custom: customEndpoint.ask,
-      local: (input, emit, signal) => local.ask({ baseUrl: req.baseUrl, model: input.model, bytes: req.bytes, document: input.document, messages: input.messages, contextTokens: req.contextTokens }, emit, signal) }[req.provider];
+      local: (input, emit, signal) => local.ask({ baseUrl: req.baseUrl, model: input.model, bytes: req.bytes, document: input.document, messages: input.messages, contextTokens: req.contextTokens }, emit, signal),
+      bundled: async (input, emit, signal) => {
+        const model = offlineModel();
+        if (!model) throw new Error("This device does not have enough memory for built-in offline AI.");
+        const runtime = await ensureOfflineRuntime();
+        return local.ask({ baseUrl: runtime.baseUrl, token: runtime.token, model: input.model || model.id,
+          bytes: model.sizeBytes, document: input.document, messages: input.messages, contextTokens: model.contextTokens }, emit, signal);
+      } }[req.provider];
     const { name, text, truncated, recognized } = req.document;
     const messages = req.messages.map(({ role, content, context }) => context
       ? { role, content, context: { text: context.text, page: context.page } } : { role, content });

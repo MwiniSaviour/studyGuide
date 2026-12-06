@@ -171,49 +171,87 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
   </>;
 }
 
-const LOCAL_SUGGESTIONS = [
-  { id: "ollama pull qwen3:0.6b", body: "4–6 GB devices — fastest, for short questions" },
-  { id: "ollama pull qwen3:1.7b", body: "8 GB devices — balanced default" },
-  { id: "ollama pull qwen3:4b", body: "12 GB and up — best answers on long documents" },
-];
-
-function LocalSetup({ statuses, onSettings }: {
+function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onSettings }: {
   statuses: LocalRuntimeStatus[];
+  offline: OfflineRuntimeStatus | null;
+  runtimeChoice: "bundled" | "ollama";
+  busy: boolean;
+  progress: { at: number; total: number } | null;
+  error: string;
+  onDownload: () => void;
+  onCancel: () => void;
+  onRemove: () => void;
+  onChooseOllama: () => void;
+  onChooseBundled: () => void;
   onSettings: () => void;
 }) {
   const detected = statuses.filter(status => status.ok);
   const models = detected.flatMap(status => status.models.map(model => ({ ...model, baseUrl: status.baseUrl })));
+  const percent = progress && progress.total ? Math.round(progress.at / progress.total * 100) : 0;
+  const model = offline?.model;
   return <div className="ai-card">
     <h3>Ask AI runs on this device</h3>
     <p>Questions, page passages and answers stay on this device.</p>
-    {models.length > 0 ? (
-      <>
-        <p><strong>Already on this device:</strong></p>
-        <ul className="local-models">
-          {models.map(model => <li key={`${model.baseUrl}:${model.id}`}><code>{model.id}</code> · {model.source}{model.bytes ? ` · ${(model.bytes / 1_000_000_000).toFixed(1)} GB` : ""}</li>)}
-        </ul>
-        <p className="fine">Choose one from the model list below to start asking.</p>
-      </>
-    ) : (
-      <>
-        <p>No local model is running. Install Ollama, then download a model in a terminal:</p>
-        <div className="suggestions local-suggestions">
-          {LOCAL_SUGGESTIONS.map(suggestion => (
-            <div key={suggestion.id} className="local-suggestion">
-              <code>{suggestion.id}</code>
-              <span className="fine">{suggestion.body}</span>
-            </div>
-          ))}
+    <div className="local-engine">
+      <div className="local-engine-head">
+        <strong>Built-in offline AI</strong>
+        {offline?.installed && runtimeChoice === "bundled" && <small>Ready</small>}
+        {!offline?.installed && runtimeChoice === "ollama" && models.length > 0 && <small>Ollama selected</small>}
+      </div>
+      {!model ? (
+        <p className="fine">This device does not have enough memory for built-in offline AI. Reading and OCR still work.</p>
+      ) : busy ? (
+        <div className="local-progress" role="status">
+          <div><span style={{ width: `${percent}%` }} /></div>
+          <small>{percent}% of {(model.sizeBytes / 1_000_000_000).toFixed(1)} GB</small>
+          <button className="link small" onClick={onCancel}>Cancel</button>
         </div>
-        <p className="fine">llama.cpp's <code>llama-server</code> works too. The network is used only to download a runtime or model.</p>
-      </>
+      ) : offline?.installed ? (
+        <>
+          <p className="fine">{model.name} is installed. No internet is used after setup.</p>
+          <div className="ai-card-actions">
+            {runtimeChoice !== "bundled" && <button className="btn primary" onClick={onChooseBundled}>Use built-in instead</button>}
+            <button className="btn ghost" onClick={onRemove}>Remove model</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="fine">Download {model.name} once ({(model.sizeBytes / 1_000_000_000).toFixed(1)} GB), then everything runs offline. No Ollama install needed.</p>
+          <div className="ai-card-actions">
+            <button className="btn primary" onClick={onDownload}>Set up offline AI</button>
+          </div>
+        </>
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {offline?.modelState === "damaged" && <p className="form-error">The downloaded model is damaged. Download it again.</p>}
+    </div>
+    {statuses.some(status => !status.ok && status.error) && (
+      <div className="local-engine">
+        <div className="local-engine-head"><strong>Local runtime unavailable</strong><small>Optional</small></div>
+        {statuses.filter(status => !status.ok && status.error).map(status => (
+          <p className="form-error" key={status.baseUrl} role="alert">{status.kind} at {status.baseUrl}: {status.error}</p>
+        ))}
+        <p className="fine">You can use the built-in runtime instead; Ollama is optional.</p>
+      </div>
+    )}    {models.length > 0 && (
+      <div className="local-engine">
+        <div className="local-engine-head">
+          <strong>Existing Ollama</strong>
+          {runtimeChoice === "ollama" && <small>Selected</small>}
+        </div>
+        <ul className="local-models">
+          {models.map(item => <li key={`${item.baseUrl}:${item.id}`}><code>{item.id}</code> � {item.source}{item.bytes ? ` � ${(item.bytes / 1_000_000_000).toFixed(1)} GB` : ""}</li>)}
+        </ul>
+        {runtimeChoice !== "ollama"
+          ? <div className="ai-card-actions"><button className="btn ghost" onClick={onChooseOllama}>Use existing Ollama</button></div>
+          : <p className="fine">studyGuide is using your existing Ollama. You can switch to the built-in runtime at any time.</p>}
+      </div>
     )}
     <div className="ai-card-actions">
       <button className="btn ghost" onClick={onSettings}>Local settings</button>
     </div>
   </div>;
 }
-
 interface Props {
   pdf: PDFDocumentProxy;
   docId: string;
@@ -238,7 +276,12 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const mode = useSyncExternalStore(subscribeAiPreferences, savedMode);
   const [endpoints, setEndpoints] = useState<LocalEndpoint[]>(() => savedLocalEndpoints());
   const [localStatuses, setLocalStatuses] = useState<LocalRuntimeStatus[]>([]);
-  const [localChoice, setLocalChoice] = useState<{ id: string; name: string; baseUrl: string; bytes: number } | null>(null);
+  const [localChoice, setLocalChoice] = useState<{ id: string; name: string; baseUrl: string; bytes: number } | null>(null);  const [offline, setOffline] = useState<OfflineRuntimeStatus | null>(null);
+  const [offlineBusy, setOfflineBusy] = useState(false);
+  const [offlineProgress, setOfflineProgress] = useState<{ at: number; total: number } | null>(null);
+  const [offlineError, setOfflineError] = useState("");
+  const [runtimeChoice, setRuntimeChoice] = useState<"bundled" | "ollama">(() =>
+    readSetting("studyguide:offline-runtime") === "ollama" ? "ollama" : "bundled");
   const [loadedContext, setLoadedContext] = useState<string[]>([]);
   const visionEnabled = useSyncExternalStore(subscribeAiPreferences, savedVisionEnabled);
   const visionModel = useSyncExternalStore(subscribeAiPreferences, savedVisionModel);
@@ -268,7 +311,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [cloudBaseUrl, setCloudBaseUrl] = useState("");
   const provider = useSyncExternalStore(subscribeAiPreferences, savedProvider);
   const geminiMode = useSyncExternalStore(subscribeAiPreferences, savedGeminiMode);
-  const askProvider = mode === "offline" ? "local" : provider === "gemini" && geminiMode === "agy" ? "agy" : provider;
+  const askProvider = mode === "offline" ? (runtimeChoice === "bundled" ? "bundled" : "local") : provider === "gemini" && geminiMode === "agy" ? "agy" : provider;
   const keyRevision = useSyncExternalStore(subscribeAiPreferences, () => readSetting("studyguide:ai-key-revision"));
   const [models, setModels] = useState<{ id: string; name: string }[]>([]);
   const agyModels = useMemo(() => [{ id: "", name: "Default model" }, ...(status?.agy?.models ?? [])], [status?.agy?.models]);
@@ -282,7 +325,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const vlm = availableLocal.find(entry => entry.id === visionModel)
     ?? availableLocal.find(entry => /vl|vision|smolvl/i.test(entry.name)) ?? null;
   const visionReady = mode === "offline" && !!ai && !!vlm && visionEnabled && !visionPaused;
-  const model = mode === "offline" ? (localModel?.id ?? "") : cloudModel;
+  const model = mode === "offline" ? (runtimeChoice === "bundled" ? offline?.model?.id ?? "" : localModel?.id ?? "") : cloudModel;
   const [messages, setMessages] = useState<Message[]>(() => conversations.get(docId)?.messages ?? []);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -330,6 +373,22 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const timer = window.setInterval(refresh, 30_000);
     return () => { current = false; window.clearInterval(timer); };
   }, [ai, mode, endpoints]);
+  useEffect(() => {
+    if (!ai || mode !== "offline" || !ai.offlineStatus) { setOffline(null); return; }
+    let current = true;
+    const refresh = () => {
+      void ai.offlineStatus!().then(value => { if (current) setOffline(value); })
+        .catch(() => { if (current) setOffline(null); });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 10_000);
+    const stop = ai.onOfflineProgress?.(progress => {
+      if (!current) return;
+      setOfflineProgress({ at: progress.at, total: progress.total });
+      if (progress.at >= progress.total) setOfflineBusy(false);
+    });
+    return () => { current = false; window.clearInterval(timer); stop?.(); };
+  }, [ai, mode]);
   useEffect(() => {
     if (!persist) { setNotes([]); setNotesGeneration(0); return; }
     let current = true;
@@ -412,7 +471,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     openrouter: !!status?.openrouter?.configured && !!model,
     custom: !!status?.custom?.configured && !!model,
   };
-  const ready = loaded && (mode === "offline" ? !!localModel : !!(connected as Record<string, boolean>)[askProvider]);
+  const offlineReady = runtimeChoice === "ollama" ? !!localModel : !!offline?.installed;
+  const ready = loaded && (mode === "offline" ? offlineReady : !!(connected as Record<string, boolean>)[askProvider]);
 
   // Closing the panel, entering focus mode, or opening another document ends an answer in progress the way Stop does.
   // Otherwise it keeps running unseen, holds one of the two answers allowed at a time, and comes back never finishing.
@@ -540,8 +600,10 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }
       if (preparing.current !== id) return;
       preparing.current = null;
-      await ai.ask({ id, provider: askProvider, model, baseUrl: mode === "offline" ? localModel?.baseUrl : undefined,
-        bytes: mode === "offline" ? localModel?.bytes : undefined, contextTokens: mode === "offline" ? 4096 : undefined,
+      await ai.ask({ id, provider: askProvider, model,
+        baseUrl: mode === "offline" && runtimeChoice === "ollama" ? localModel?.baseUrl : undefined,
+        bytes: mode === "offline" ? (runtimeChoice === "bundled" ? offline?.model?.sizeBytes : localModel?.bytes) : undefined,
+        contextTokens: mode === "offline" ? 4096 : undefined,
         document: { name: docName, ...document },
         messages: history.map(({ role, content, context }) => ({ role, content, ...(context ? { context } : {}) })) });
     } catch (error) {
@@ -551,15 +613,66 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       setBusy(null);
       setMessages((list) => {
         const next = list.slice();
-        const detail = error instanceof Error && error.message.startsWith("Couldn't load ") ? ` ${error.message}` : "";
+        const cause = error instanceof Error ? error.message.trim() : "";
+        const detail = cause.startsWith("Couldn't load ") ? ` ${cause}` : "";
         const message = course ? `studyGuide couldn't prepare the course documents.${detail} Check that course files are still in Recent and try again.`
-          : "studyGuide couldn't send that question.";
+          : cause || "studyGuide couldn't send that question.";
         next[next.length - 1] = { role: "assistant", content: "", error: { message } };
         return next;
       });
     }
-  }, [ai, pdf, context, messages, askProvider, model, mode, localModel, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready]);
+  }, [ai, pdf, context, messages, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready]);
 
+  const refreshOffline = async () => {
+    if (!ai?.offlineStatus) return;
+    try { setOffline(await ai.offlineStatus()); } catch { setOffline(null); }
+  };
+
+  const downloadOffline = async () => {
+    if (!ai?.offlineDownload) return;
+    setOfflineBusy(true);
+    setOfflineProgress(null);
+    setOfflineError("");
+    try {
+      const result = await ai.offlineDownload(offline?.model?.id);
+      if (!result.ok) setOfflineError(result.error || "The offline model could not be downloaded.");
+      else {
+        setRuntimeChoice("bundled");
+        writeSetting("studyguide:offline-runtime", "bundled");
+      }
+    } catch (error) {
+      setOfflineError(error instanceof Error ? error.message : "The offline model could not be downloaded.");
+    } finally {
+      setOfflineBusy(false);
+      setOfflineProgress(null);
+      await refreshOffline();
+    }
+  };
+
+  const cancelOffline = async () => {
+    await ai?.offlineCancel?.();
+    setOfflineBusy(false);
+    setOfflineProgress(null);
+    await refreshOffline();
+  };
+
+  const removeOffline = async () => {
+    await ai?.offlineRemove?.();
+    setRuntimeChoice("bundled");
+    writeSetting("studyguide:offline-runtime", "bundled");
+    setOfflineError("");
+    await refreshOffline();
+  };
+
+  const chooseOllamaRuntime = () => {
+    setRuntimeChoice("ollama");
+    writeSetting("studyguide:offline-runtime", "ollama");
+  };
+
+  const chooseBundledRuntime = () => {
+    setRuntimeChoice("bundled");
+    writeSetting("studyguide:offline-runtime", "bundled");
+  };
   const signIn = async () => {
     if (!ai) return;
     setSigningIn(true);
@@ -782,8 +895,10 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           ready ? (
             <Conversation messages={messages} busy={busy} docName={docName} context={context} onGoToPage={onGoToPage}
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions} />
+          ) : offline ? (
+            <LocalSetup statuses={localStatuses} offline={offline} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
           ) : (
-            <LocalSetup statuses={localStatuses} onSettings={onSettings} />
+            <p className="ai-checking">Checking offline AI.</p>
           )
         ) : !status ? (
           <p className="ai-checking">Checking connections…</p>
@@ -965,7 +1080,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               </div>}
             </div>
             <button type="button" className="composer-chip chip-model" title="Choose a model" onClick={() => setModelDrawer(true)}>
-              {mode === "offline" ? (localModel?.name ?? "Select model") : provider}
+              {mode === "offline" ? (runtimeChoice === "bundled" ? offline?.model?.name ?? "Built-in" : localModel?.name ?? "Select model") : provider}
             </button>
             <button type="button" className="composer-chip chip-mode" title="Change mode" onClick={() => saveMode(mode === "offline" ? "online" : "offline")}>
               {mode === "offline" ? "local" : "cloud"}
@@ -1022,7 +1137,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           </div>
           <p className="fine">On this device</p>
           <div className="model-grid">
-            {availableLocal.map(entry => (
+            {mode === "offline" && offline?.model && (
+              <button className={`model-tile ${runtimeChoice === "bundled" && offline.installed ? "active" : ""}`}
+                onClick={() => { chooseBundledRuntime(); setModelDrawer(false); }}>
+                <strong>{offline.model.name}</strong>
+                <small>Built-in {offline.installed ? "� installed" : "� not installed"}</small>
+              </button>
+            )}            {availableLocal.map(entry => (
               <button key={`${entry.baseUrl}:${entry.id}`} className={`model-tile ${localModel?.id === entry.id ? "active" : ""}`}
                 onClick={() => { setLocalChoice({ id: entry.id, name: entry.name, baseUrl: entry.baseUrl, bytes: entry.bytes }); setModelDrawer(false); }}>
                 <strong>{entry.name}</strong><small>{entry.source} · {(entry.bytes / 1_000_000_000).toFixed(1)} GB</small>

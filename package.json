@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "assets": "node scripts/copy-pdfjs-assets.mjs && node scripts/copy-ocr-assets.mjs",
-    "predev": "npm run assets",
-    "prebuild": "npm run assets",
+    "runtime:fetch": "node scripts/fetch-llama-runtime.mjs",
+    "predev": "npm run assets && npm run runtime:fetch",
+    "prebuild": "npm run assets && npm run runtime:fetch",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
@@ -141,6 +142,11 @@
       {
         "from": "dist/.vite/license.md",
         "to": "licenses/THIRD_PARTY_LICENSES.md"
+      },
+      {
+        "from": "build/llama-server",
+        "to": "llama-server",
+        "filter": ["**/*"]
       }
     ],
     "electronFuses": {
