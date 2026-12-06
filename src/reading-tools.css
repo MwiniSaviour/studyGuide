@@ -749,6 +749,85 @@
 .composer-chip.listening {
   color: var(--accent);
 }
+.voice-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 2px 1px;
+}
+.voice-wave {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+}
+.voice-wave span {
+  width: 3px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: voice-wave 0.9s ease-in-out infinite;
+}
+@keyframes voice-wave {
+  0%, 100% { height: 5px; opacity: 0.55; }
+  50% { height: 16px; opacity: 1; }
+}
+.voice-status {
+  flex: none;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 560;
+}
+.voice-device {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--text-3);
+}
+.voice-device select {
+  min-width: 0;
+  max-width: 150px;
+  padding: 3px 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+}
+.voice-stop {
+  flex: none;
+  margin-left: auto;
+  padding: 3px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+}
+.voice-device + .voice-stop {
+  margin-left: 0;
+}
+.voice-stop:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.voice-notice {
+  margin: 4px 2px 0;
+  color: var(--accent-text);
+  font-size: 11px;
+  line-height: 1.4;
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-wave span {
+    height: 10px;
+    animation: none;
+  }
+}
 .quick-discuss {
   --quick-panel: var(--surface);
   position: absolute;
@@ -1945,7 +2024,8 @@
   color: #e8e7e4;
   border-left: 1px solid #343434;
 }
-.study-panel .ai-head { min-height: 43px; padding: 8px 8px 8px 12px; gap: 6px; }
+.study-panel .study-tabs { order: -1; min-height: 46px; align-items: center; margin-top: 6px; }
+.study-panel .ai-head { min-height: 43px; padding: 8px 8px 8px 12px; gap: 6px; border-top: 1px solid #343434; }
 .study-panel .ai-title { min-width: 0; flex: 1; gap: 5px; font-size: 12.5px; white-space: nowrap; }
 .study-panel .ai-title svg { flex: none; color: var(--accent-text); }
 .study-panel .ai-provider { width: 78px; padding: 0 4px; background: #242424; border-color: #3b3b3b; }

@@ -291,16 +291,29 @@ function createWindow() {
   // studyGuide's own page may write (never read) the clipboard, for its Copy buttons.
   const clipboardWrite = (contents, permission, url) =>
     contents === cameraOwner && permission === "clipboard-sanitized-write" && isAppUrl(url ?? "");
-  cameraOwner.session.setPermissionCheckHandler((contents, permission, origin, details) =>
-    contents === cameraOwner && permission === "media" && trustedCameraOrigin(details.requestingUrl || origin) && details.mediaType === "video");
+  const appMedia = (contents, permission, origin, details) =>
+    contents === cameraOwner && permission === "media" && trustedCameraOrigin(details.requestingUrl || origin)
+      && (details.mediaTypes ?? [details.mediaType]).filter(Boolean).every(type => type === "audio" || type === "video")
+      && (details.mediaTypes ?? [details.mediaType]).some(Boolean);
+  cameraOwner.session.setPermissionCheckHandler((contents, permission, origin, details) => appMedia(contents, permission, origin, details));
   cameraOwner.session.setPermissionRequestHandler((contents, permission, callback, details) => {
     if (clipboardWrite(contents, permission, details.requestingUrl)) return callback(true);
-    if (contents !== cameraOwner || permission !== "media" || !details.isMainFrame
-      || !trustedCameraOrigin(details.requestingUrl) || !details.mediaTypes?.length
-      || details.mediaTypes.some(type => type !== "video")) return callback(false);
-    dialog.showMessageBox(win, { type: "question", title: "Use camera for signature?", message: "Allow studyGuide to use your camera to capture a signature?",
-      detail: "Camera images are processed on this device. No microphone is requested.", buttons: ["Allow camera", "Cancel"], defaultId: 1, cancelId: 1 })
-      .then(result => callback(result.response === 0)).catch(() => callback(false));
+    if (!appMedia(contents, permission, details.requestingUrl, details)) return callback(false);
+    if (TEST_HIDDEN) return callback(true);
+    const types = new Set(details.mediaTypes ?? [details.mediaType].filter(Boolean));
+    const audio = types.has("audio");
+    const video = types.has("video");
+    dialog.showMessageBox(win, {
+      type: "question",
+      title: audio ? "Use microphone for voice input?" : "Use camera for signature?",
+      message: audio
+        ? "Allow studyGuide to use your microphone for voice input?"
+        : "Allow studyGuide to use your camera to capture a signature?",
+      detail: audio
+        ? "Audio is used only while voice input is active."
+        : "Camera images are processed on this device. No microphone is requested.",
+      buttons: [audio ? "Allow microphone" : "Allow camera", "Cancel"], defaultId: 1, cancelId: 1,
+    }).then(result => callback(result.response === 0)).catch(() => callback(false));
   });
 
   win.once("ready-to-show", () => {

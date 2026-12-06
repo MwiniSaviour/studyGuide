@@ -299,7 +299,8 @@ kbd {
   padding-right: 150px;
 }
 .desktop .topbar button,
-.desktop .segmented {
+.desktop .segmented,
+.desktop .pomodoro {
   -webkit-app-region: no-drag;
 }
 
@@ -2964,6 +2965,14 @@ body:has(.signature-field-picker) .signature-suggestion { display: none; }
   display: flex;
   align-items: center;
   padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.pomodoro-readout:hover {
+  background: var(--hover);
 }
 .pomodoro-time {
   min-width: 58px;

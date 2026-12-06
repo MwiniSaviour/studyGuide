@@ -96,11 +96,12 @@ export function PomodoroTimer({ active, focusMode, onToggleFocusMode }: Props) {
 
   return (
     <div className="pomodoro" role="group" aria-label="Pomodoro timer" title={phaseLabel}>
-      <div className="pomodoro-readout">
+      <button type="button" className="pomodoro-readout" onClick={startOrPause}
+        aria-label={endAt === null ? "Start timer" : "Pause timer"} title={endAt === null ? "Start timer" : "Pause timer"}>
         <span className="pomodoro-time" role="timer" aria-label={`${minutes} minutes ${seconds} seconds remaining`}>
           {time}
         </span>
-      </div>
+      </button>
       <button className="pomodoro-control" onClick={startOrPause}
         aria-label={endAt === null ? "Start timer" : "Pause timer"} title={endAt === null ? "Start timer" : "Pause timer"}>
         <Icon name={endAt === null ? "play" : "pause"} size={16} />

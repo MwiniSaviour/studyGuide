@@ -12,7 +12,7 @@ import { suggestionsFor } from "./suggestions";
 import { attachmentReference, referencesFor, type AttachmentReference } from "./attachments";
 import { suggestModels } from "./phoneModels";
 import { Modal } from "./Dialogs";
-import { readSetting } from "./preferences";
+import { readSetting, writeSetting } from "./preferences";
 import { loadPdf } from "./pdf";
 import { StudyTools } from "./StudyTools";
 import type { StudyCourse } from "./study";
@@ -26,6 +26,19 @@ export interface AiContext {
   text: string;
   page: number;
 }
+
+type SpeechRecognitionLike = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start(track?: MediaStreamTrack): void;
+  stop(): void;
+};
+
+const MICROPHONE_KEY = "studyguide:microphone";
 
 interface Message extends AiMessage {
   context?: AiContext;
@@ -238,7 +251,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [hfResults, setHfResults] = useState<{ id: string; downloads: number; size: number }[]>([]);
   const [hfBusy, setHfBusy] = useState(false);
   const [hfNotice, setHfNotice] = useState("");
+  const [voiceNotice, setVoiceNotice] = useState("");
   const [listening, setListening] = useState(false);
+  const [microphones, setMicrophones] = useState<{ id: string; label: string }[]>([]);
+  const [microphoneId, setMicrophoneId] = useState(() => readSetting(MICROPHONE_KEY) ?? "");
+  const listeningRef = useRef(false);
+  const microphoneStream = useRef<MediaStream | null>(null);
+  const voiceRecognition = useRef<SpeechRecognitionLike | null>(null);
   const [browseOpen, setBrowseOpen] = useState(false);
   const [attachments, setAttachments] = useState<AttachmentReference[]>([]);
   const [imageData, setImageData] = useState<string | null>(null);
@@ -556,39 +575,110 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     inputRef.current?.focus();
   };
 
-  const startVoice = async () => {
+  const setVoiceListening = (value: boolean) => {
+    listeningRef.current = value;
+    setListening(value);
+  };
+
+  const releaseVoice = () => {
+    const recognition = voiceRecognition.current;
+    voiceRecognition.current = null;
+    if (recognition) {
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      try { recognition.stop(); } catch { /* It may already have ended. */ }
+    }
+    microphoneStream.current?.getTracks().forEach(track => track.stop());
+    microphoneStream.current = null;
+    setVoiceListening(false);
+  };
+
+  const startVoice = async (deviceId = microphoneId) => {
+    if (listeningRef.current) { releaseVoice(); return; }
+    setVoiceNotice("");
+    setVoiceListening(true);
     if (ai?.listen) {
-      setHfNotice("");
-      setListening(true);
       try {
         const result = await ai.listen({ model: "phone" });
         if (result.ok && result.text) appendSpoken(result.text);
-        else if (result.error) setHfNotice(result.error);
+        else if (result.error) setVoiceNotice(result.error);
       } catch (error) {
-        setHfNotice(error instanceof Error && error.message
+        setVoiceNotice(error instanceof Error && error.message
           ? error.message
           : "Voice input isn't available here.");
       } finally {
-        setListening(false);
+        setVoiceListening(false);
       }
       return;
     }
-    type RecognitionType = { lang: string; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-      onerror: (() => void) | null; onend: (() => void) | null; start(): void };
-    const Recognition = (window as unknown as { SpeechRecognition?: new () => RecognitionType; webkitSpeechRecognition?: new () => RecognitionType })
-      .SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => RecognitionType }).webkitSpeechRecognition;
-    if (!Recognition) { setHfNotice("Voice input isn't available here."); return; }
-    const recognition = new Recognition();
-    recognition.lang = navigator.language || "en-US";
-    recognition.onresult = event => {
-      appendSpoken(event.results[0][0].transcript);
-      setListening(false);
-    };
-    recognition.onerror = () => setListening(false);
-    recognition.onend = () => setListening(false);
-    setListening(true);
-    recognition.start();
+    const Recognition = (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike })
+      .SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
+    if (!Recognition) {
+      releaseVoice();
+      setVoiceNotice("Voice input isn't available here.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+      });
+      if (!listeningRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      microphoneStream.current = stream;
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "audioinput");
+      setMicrophones(devices.map((device, index) => ({
+        id: device.deviceId,
+        label: device.label || `Microphone ${index + 1}`,
+      })));
+      const recognition = new Recognition();
+      recognition.lang = navigator.language || "en-US";
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      const finish = () => {
+        if (voiceRecognition.current === recognition) releaseVoice();
+      };
+      recognition.onresult = event => {
+        const spoken = event.results[0]?.[0]?.transcript ?? "";
+        if (spoken) appendSpoken(spoken);
+        finish();
+      };
+      recognition.onerror = event => {
+        setVoiceNotice(event.error === "not-allowed"
+          ? "Microphone access was blocked."
+          : event.error === "network"
+            ? "Voice typing needs a speech service on this device. Try the phone app, or check your connection."
+            : "Voice input couldn't start. Check your microphone.");
+        finish();
+      };
+      recognition.onend = finish;
+      voiceRecognition.current = recognition;
+      const track = stream.getAudioTracks()[0];
+      try { recognition.start(track); }
+      catch { recognition.start(); }
+    } catch (error) {
+      releaseVoice();
+      setVoiceNotice(error instanceof Error && error.message
+        ? error.message
+        : "Voice input isn't available here.");
+    }
   };
+
+  const chooseMicrophone = (id: string) => {
+    setMicrophoneId(id);
+    writeSetting(MICROPHONE_KEY, id);
+    if (listeningRef.current && !ai?.listen) {
+      releaseVoice();
+      void startVoice(id);
+    }
+  };
+
+  useEffect(() => () => {
+    voiceRecognition.current?.stop();
+    microphoneStream.current?.getTracks().forEach(track => track.stop());
+  }, []);
 
   const scanModels = async () => {
     if (!ai?.hfScan) return;
@@ -835,6 +925,33 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               }
             }}
           />
+          {(listening || (voiceNotice && microphones.length > 0)) && (
+            <div className="voice-bar">
+              {listening && (
+                <div className="voice-wave" aria-hidden="true">
+                  {Array.from({ length: 7 }, (_, index) => <span key={index} style={{ animationDelay: `${index * 0.08}s` }} />)}
+                </div>
+              )}
+              <span className="voice-status" role="status" aria-live="polite">{listening ? "Listening…" : "Voice input"}</span>
+              {!ai?.listen && microphones.length > 0 && (
+                <label className="voice-device" title="Choose microphone">
+                  <Icon name="mic" size={13} />
+                  <select aria-label="Microphone" value={microphoneId} onChange={event => chooseMicrophone(event.target.value)}>
+                    <option value="">Default microphone</option>
+                    {microphones.map(microphone => (
+                      <option key={microphone.id} value={microphone.id}>{microphone.label}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {listening && (
+                <button type="button" className="voice-stop" onClick={releaseVoice} title="Stop voice input" aria-label="Stop voice input">
+                  Stop
+                </button>
+              )}
+            </div>
+          )}
+          {voiceNotice && <p className="voice-notice" role="status">{voiceNotice}</p>}
           <div className="composer-actions">
             <div className="attachment-wrap">
               <button type="button" className="composer-chip" aria-label="Attach image or file" title="Attach image or file"
@@ -853,7 +970,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             <button type="button" className="composer-chip chip-mode" title="Change mode" onClick={() => saveMode(mode === "offline" ? "online" : "offline")}>
               {mode === "offline" ? "local" : "cloud"}
             </button>
-            <button type="button" className={`composer-chip ${listening ? "listening" : ""}`} aria-label="Voice input" title="Voice input" onClick={startVoice}>
+            <button type="button" className={`composer-chip ${listening ? "listening" : ""}`} aria-label="Voice input" title="Voice input" onClick={() => void startVoice()}>
               <Icon name="mic" size={15} />
             </button>
             {busy ? (
