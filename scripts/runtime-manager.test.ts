@@ -26,7 +26,7 @@ describe("bundled llama-server runtime", () => {
 
   it("resolves the packaged binary per platform", () => {
     expect(runtime.binaryPath({ resourcesPath: "C:/app/resources", platform: "win32", arch: "x64" }))
-      .toMatch(/llama-server[\\/]win32-x64[\\/]llama-server\.exe$/);
+      .toMatch(/llama-server[\\/]win32-x64[\\/]studyguide-runtime\.exe$/);
     expect(runtime.binaryPath({ resourcesPath: "/app/resources", platform: "darwin", arch: "arm64" }))
       .toMatch(/llama-server[\\/]darwin-arm64[\\/]llama-server$/);
   });

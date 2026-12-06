@@ -7,7 +7,7 @@ const DEFAULT_TIMEOUT = 120_000;
 const DEFAULT_IDLE = 10 * 60_000;
 
 function binaryPath({ resourcesPath, platform = process.platform, arch = process.arch }) {
-  const name = platform === "win32" ? "llama-server.exe" : "llama-server";
+  const name = platform === "win32" ? "studyguide-runtime.exe" : "llama-server";
   return path.join(resourcesPath, "llama-server", `${platform}-${arch}`, name);
 }
 
