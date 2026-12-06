@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     customModels: () => ipcRenderer.invoke("studyguide:ai-custom-models"),
     localStatus: (endpoints) => ipcRenderer.invoke("studyguide:ai-local-status", endpoints),
     speechStatus: () => ipcRenderer.invoke("studyguide:speech-status"),
+    speechWarm: (kind) => ipcRenderer.invoke("studyguide:speech-warm", kind),
     speechDownload: (kind) => ipcRenderer.invoke("studyguide:speech-download", kind),
     speechCancel: () => ipcRenderer.invoke("studyguide:speech-cancel"),
     speechRemove: (kind) => ipcRenderer.invoke("studyguide:speech-remove", kind),
@@ -118,3 +119,4 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     },
   },
 });
+

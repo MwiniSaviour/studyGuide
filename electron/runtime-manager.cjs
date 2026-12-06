@@ -11,8 +11,9 @@ function binaryPath({ resourcesPath, platform = process.platform, arch = process
   return path.join(resourcesPath, "llama-server", `${platform}-${arch}`, name);
 }
 
-function buildArgs({ modelPath, mmprojPath, port, token, contextTokens, extraArgs = [] }) {
+function buildArgs({ modelPath, mmprojPath, port, token, contextTokens, extraArgs = [], argsPrefix = [] }) {
   return [
+    ...argsPrefix,
     "--host", "127.0.0.1",
     "--port", String(port),
     "--model", modelPath,
@@ -45,6 +46,7 @@ function createRuntimeManager({
   mmprojPath,
   contextTokens = 4096,
   extraArgs = [],
+  argsPrefix = [],
   spawn = defaultSpawn,
   fetch: fetchImpl = globalThis.fetch,
   findPort = freePort,
@@ -88,7 +90,7 @@ function createRuntimeManager({
     stderr = "";
     const port = await findPort();
     baseUrl = `http://127.0.0.1:${port}`;
-    const args = buildArgs({ modelPath, mmprojPath, port, token: sessionToken, contextTokens, extraArgs });
+    const args = buildArgs({ modelPath, mmprojPath, port, token: sessionToken, contextTokens, extraArgs, argsPrefix });
     const current = spawn(executable, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env });
     child = current;
     current.stdout?.on?.("data", chunk => { });

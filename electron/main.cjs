@@ -292,6 +292,8 @@ function createWindow() {
   // studyGuide's own page may write (never read) the clipboard, for its Copy buttons.
   const clipboardWrite = (contents, permission, url) =>
     contents === cameraOwner && permission === "clipboard-sanitized-write" && isAppUrl(url ?? "");
+  const microphoneFlag = path.join(app.getPath("userData"), "microphone-allowed");
+  const microphoneAllowed = () => { try { return fs.existsSync(microphoneFlag); } catch { return false; } };
   const appMedia = (contents, permission, origin, details) =>
     contents === cameraOwner && permission === "media" && trustedCameraOrigin(details.requestingUrl || origin)
       && (details.mediaTypes ?? [details.mediaType]).filter(Boolean).every(type => type === "audio" || type === "video")
@@ -303,6 +305,7 @@ function createWindow() {
     if (TEST_HIDDEN) return callback(true);
     const types = new Set(details.mediaTypes ?? [details.mediaType].filter(Boolean));
     const audio = types.has("audio");
+    if (audio && microphoneAllowed()) return callback(true);
     const video = types.has("video");
     dialog.showMessageBox(win, {
       type: "question",
@@ -314,7 +317,12 @@ function createWindow() {
         ? "Audio is used only while voice input is active."
         : "Camera images are processed on this device. No microphone is requested.",
       buttons: [audio ? "Allow microphone" : "Allow camera", "Cancel"], defaultId: 1, cancelId: 1,
-    }).then(result => callback(result.response === 0)).catch(() => callback(false));
+    }).then(result => {
+      if (result.response === 0 && audio) {
+        try { fs.writeFileSync(microphoneFlag, "1"); } catch { }
+      }
+      callback(result.response === 0);
+    }).catch(() => callback(false));
   });
 
   win.once("ready-to-show", () => {

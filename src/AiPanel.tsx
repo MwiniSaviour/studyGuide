@@ -141,7 +141,7 @@ function contextText(context: AiContext | null | undefined) {
   return typeof context?.text === "string" ? context.text : "";
 }
 
-function Conversation({ messages, busy, docName, context, onGoToPage, provider, onSignIn, onSuggestion, suggestions }: {
+function Conversation({ messages, busy, docName, context, onGoToPage, provider, onSignIn, onSuggestion, suggestions, onSpeak }: {
   messages: Message[];
   busy: string | null;
   docName: string;
@@ -151,6 +151,7 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
   onSignIn: () => void;
   onSuggestion: (question: string) => void;
   suggestions: string[];
+  onSpeak: (text: string) => void;
 }) {
   return <>
     {messages.length === 0 && (
@@ -185,7 +186,7 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
             <Suspense fallback={<p style={{ whiteSpace: "pre-wrap" }}>{m.content}</p>}>
               <AiMarkdown text={m.content} onPage={onGoToPage} />
             </Suspense>
-            {(!busy || i < messages.length - 1) && <CopyResponse text={m.content} />}
+            {(!busy || i < messages.length - 1) && <div className="msg-actions"><CopyResponse text={m.content} /><button className="link small" onClick={() => onSpeak(m.content)}>Speak</button></div>}
           </>
         ) : (
           <div className="typing" aria-label="Thinking"><span /><span /><span /></div>
@@ -758,10 +759,14 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         setVoiceNotice(result?.error || "No speech was detected.");
         return;
       }
+      void ai?.speechWarm?.("tts");
       if (voiceChatRef.current) {
         voiceTurn.current = true;
         void send(result.text);
-      } else appendSpoken(result.text);
+      } else {
+        voiceTurn.current = true;
+        appendSpoken(result.text);
+      }
     } catch (error) {
       setVoiceNotice(error instanceof Error ? error.message : "Voice input couldn't transcribe the audio.");
     } finally {
@@ -783,6 +788,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         return true;
       }
       setVoiceSetup(false);
+      void ai.speechWarm?.("asr");
       const recording = await startVoiceRecording({
         deviceId,
         onLevel: setVoiceLevel,
@@ -963,10 +969,19 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   useEffect(() => ai?.onSpeechProgress?.(progress => setVoiceDownload({
     kind: progress.kind, at: progress.at, total: progress.total,
   })), [ai]);
+  useEffect(() => {
+    if (!ai?.speechWarm) return;
+    const memoryGb = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
+    if (memoryGb < 8) return;
+    void ai.speechStatus?.().then(speech => {
+      if (speech?.asr?.installed) void ai.speechWarm?.("asr");
+      if (speech?.tts?.installed) void ai.speechWarm?.("tts");
+    });
+  }, [ai]);
 
   const lastSpoken = useRef("");
   useEffect(() => {
-    if (!voiceChat || busy || !ready || !voiceTurn.current) return;
+    if (busy || !ready || !voiceTurn.current) return;
     const last = [...messages].reverse().find(message => message.role === "assistant" && message.content && !message.error);
     if (last && last.content !== lastSpoken.current) {
       lastSpoken.current = last.content;
@@ -1090,7 +1105,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         ) : mode === "offline" ? (
           ready ? (
             <Conversation messages={messages} busy={busy} docName={docName} context={context} onGoToPage={onGoToPage}
-              provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions} />
+              provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
+              onSpeak={text => void speakReply(text)} />
           ) : offline ? (
             <LocalSetup statuses={localStatuses} offline={offline} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
           ) : (
@@ -1171,7 +1187,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               </div>
             )}
             <Conversation messages={messages} busy={busy} docName={docName} context={context} onGoToPage={onGoToPage}
-              provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions} />
+              provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
+              onSpeak={text => void speakReply(text)} />
           </>
         )}
         {setupError && <div className="msg-error"><p>{setupError}</p></div>}
@@ -1407,3 +1424,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     </aside>
   );
 }
+
+
+
