@@ -325,7 +325,11 @@ kbd {
 .sidebar-tabs {
   display: flex;
   gap: 2px;
-  padding: 10px 10px 6px;
+  margin: 8px 9px 0;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
 }
 /* One sidebar width for every tab, so switching tabs never resizes anything. */
 .sidebar-tabs button {

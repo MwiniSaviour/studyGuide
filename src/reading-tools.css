@@ -2024,8 +2024,7 @@
   color: #e8e7e4;
   border-left: 1px solid #343434;
 }
-.study-panel .study-tabs { order: -1; min-height: 46px; align-items: center; margin-top: 6px; }
-.study-panel .ai-head { min-height: 43px; padding: 8px 8px 8px 12px; gap: 6px; border-top: 1px solid #343434; }
+.study-panel .ai-head { min-height: 43px; padding: 8px 8px 8px 12px; gap: 6px; }
 .study-panel .ai-title { min-width: 0; flex: 1; gap: 5px; font-size: 12.5px; white-space: nowrap; }
 .study-panel .ai-title svg { flex: none; color: var(--accent-text); }
 .study-panel .ai-provider { width: 78px; padding: 0 4px; background: #242424; border-color: #3b3b3b; }
