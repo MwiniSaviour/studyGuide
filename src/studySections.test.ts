@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildSectionSummary,
   buildSummarySections,
+  ensureSummaryWindows,
   migrateSummarySections,
   summaryWindows,
 } from "./study";
@@ -94,6 +95,17 @@ describe("summary windows", () => {
     expect(sections[1].lines.some(line => line.page === 12)).toBe(true);
   });
 
+  it("fills every page-range slot for a 130-page document", () => {
+    const legacy = [
+      { id: "summary-1-10", startPage: 1, endPage: 10, lines: [{ text: "Early.", page: 1 }], updatedAt: 0, variant: 0 },
+      { id: "summary-21-30", startPage: 21, endPage: 30, lines: [{ text: "Middle.", page: 21 }], updatedAt: 0, variant: 0 },
+    ];
+    const sections = ensureSummaryWindows(legacy, 130);
+    expect(sections.map(section => section.startPage))
+      .toEqual([1, 11, 21, 31, 41, 51, 61, 71, 81, 91, 101, 111, 121]);
+    expect(sections[0].lines).toHaveLength(1);
+    expect(sections[1].lines).toEqual([]);
+  });
   it("migrates legacy summary lines into their page windows", () => {
     const sections = migrateSummarySections([
       { text: "A sentence from the early pages.", page: 3 },

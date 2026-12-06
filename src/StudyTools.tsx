@@ -9,6 +9,7 @@ import {
   buildSectionSummary,
   buildSummarySections,
   emptyDocumentStudy,
+  ensureSummaryWindows,
   getDocumentStudy,
   recordStudyActivity,
   updateDocumentStudy,
@@ -62,7 +63,7 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   const quizDurationMs = useRef(0);
   const quizLastTick = useRef(Date.now());
   const cardDurationMs = useRef(0);
-  const cardLastTick = useRef(Date.now());
+  const cardLastTick = useRef(Date.now());  const legacyRebuilt = useRef(false);
 
   useEffect(() => {
     if (!runningQuiz || tab !== "quiz") return;
@@ -104,22 +105,32 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
     let active = true;
     if (!persist) {
       setStudy(emptyDocumentStudy(docId));
+      setQuizLimit(8);
+      setQuizQuestions([]);
+      setSummaryIndex(0);
       setReviewQueue([]);
       setReviewTotal(0);
       return () => { active = false; };
     }
     const refresh = async () => {
       try {
-        const saved = await getDocumentStudy(docId);
+        let saved = await getDocumentStudy(docId);
+        const summaries = ensureSummaryWindows(saved.summaries, pdf.numPages);
+        if (summaries.length !== saved.summaries.length ||
+          summaries.some((section, index) => section.startPage !== saved.summaries[index]?.startPage)) {
+          saved = await updateDocumentStudy(docId, current => ({ ...current, summaries }));
+        }
         if (active) {
           setStudy(saved);
+          setQuizLimit(saved.quizLimit || Math.min(30, Math.max(1, saved.quiz.length || 8)));
+          setQuizQuestions(saved.quiz);
+          setSummaryIndex(Math.min(Math.max(0, saved.summaryIndex), Math.max(0, saved.summaries.length - 1)));
           const due = saved.flashcards.filter(card => card.dueAt <= Date.now());
           const queue = due.length ? due : saved.flashcards;
           setReviewQueue(queue);
           setReviewTotal(queue.length);
           setError("");
-        }
-      } catch {
+        }      } catch {
         if (active) setError("Couldn't load saved study materials. Check storage access and try again.");
       }
     };
@@ -235,6 +246,16 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
     void save(current => ({ ...current, summaryIndex: next }));
   };
 
+  useEffect(() => {
+    legacyRebuilt.current = false;
+  }, [docId]);
+
+  useEffect(() => {
+    if (tab !== "summary" || !study || busy || legacyRebuilt.current) return;
+    if (!study.summaries.some(section => section.updatedAt === 0)) return;
+    legacyRebuilt.current = true;
+    void generateSummary();
+  }, [tab, study, busy]);
   useEffect(() => {
     if (generationRequest?.tab === tab) {
       if (tab === "quiz") void generateQuiz();

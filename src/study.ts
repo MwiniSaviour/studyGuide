@@ -636,6 +636,17 @@ export function buildSummarySections(text: string, numPages: number, limit = 2, 
   }));
 }
 
+export function ensureSummaryWindows(sections: SummarySection[], numPages: number): SummarySection[] {
+  const byStart = new Map(sections.map(section => [section.startPage, section]));
+  return summaryWindows(numPages).map(window => byStart.get(window.startPage) ?? {
+    id: `summary-${window.startPage}-${window.endPage}`,
+    startPage: window.startPage,
+    endPage: window.endPage,
+    lines: [],
+    updatedAt: 0,
+    variant: 0,
+  });
+}
 export function migrateSummarySections(lines: (string | SummaryLine)[]): SummarySection[] {
   const groups = new Map<number, SummaryLine[]>();
   for (const line of normalizeSummary(lines)) {
