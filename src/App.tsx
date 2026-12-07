@@ -38,7 +38,7 @@ import { imageRegions, trackPageImages } from "./nightImages";
 import { recognizeScannedPages } from "./pageOcr";
 import { scanLanguagesFrom } from "./scanLanguage";
 import { ImageMenu, ImageViewer, type ImageTarget } from "./ImageViewer";
-import { pageTextFromDocument, type ImageSelection } from "./imageSelection";
+import { pageTextFromDocument, surroundingPageText, type ImageSelection } from "./imageSelection";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
 import { IS_MAC, keys } from "./platform";
 import { AiPanel, forgetClearedChats, type AiContext } from "./AiPanel";
@@ -324,6 +324,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   useEffect(() => () => { if (printCopy) void printCopy.pdf.loadingTask.destroy(); }, [printCopy]);
   const [dialog, setDialog] = useState<"info" | "shortcuts" | "about" | "url" | "settings" | "ai-settings" | "changelog" | "upgrade" | null>(
     upgradeNotes.length ? "upgrade" : null);
+  const [settingsSection, setSettingsSection] = useState<"General" | "Ask AI" | "Pomodoro">("General");
   // A pasted or dropped link waits in Open from URL, so the user sees where it goes before studyGuide contacts it.
   const [linkDraft, setLinkDraft] = useState("");
   const [urlCourseId, setUrlCourseId] = useState<string | undefined>();
@@ -1147,6 +1148,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const openImageAssistant = async (selection: ImageSelection) => {
     const current = docRef.current;
     let pageText = "";
+    let surroundingText = "";
     let pageTruncated = false;
     let pageRecognized = false;
     if (current) {
@@ -1154,6 +1156,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         const text = await documentText(current.pdf);
         if (docRef.current !== current) return;
         pageText = pageTextFromDocument(text.text, selection.pageNumber);
+        surroundingText = surroundingPageText(text.text, selection.pageNumber);
         pageTruncated = text.truncated;
         pageRecognized = text.recognized;
       } catch {
@@ -1161,7 +1164,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       }
     }
     setImageAssistant({ text: "", page: selection.pageNumber, image: selection,
-      pageText, pageTruncated, pageRecognized });
+      pageText, surroundingText, pageTruncated, pageRecognized });
   };
 
   useEffect(() => setContainer(containerRef.current), []);
@@ -1473,6 +1476,11 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     document.documentElement.dataset.theme = next;
     writeSetting("studyguide:theme", next);
     setTheme(next);
+  };
+
+  const openPomodoroSettings = () => {
+    setSettingsSection("Pomodoro");
+    setDialog("settings");
   };
 
   const toggleFocus = async () => {
@@ -1895,7 +1903,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         <div className="topbar-right">
           {doc && (
             <>
-              <PomodoroTimer active={active} focusMode={focus} onToggleFocusMode={toggleFocus} />
+              <PomodoroTimer active={active} focusMode={focus} onToggleFocusMode={toggleFocus} onOpenSettings={openPomodoroSettings} />
               <IconButton icon="sparkle" label="Ask AI" active={aiOpen} onClick={() => { setHistoryOpen(false); setAiOpen(!aiOpen); }} />
               <IconButton icon="search" label={keys("Search (Ctrl+F)")} active={searchOpen} onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))} />
             </>
@@ -1921,7 +1929,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
                     { kind: "action", icon: "expand", label: "Focus mode", shortcut: "F", onSelect: toggleFocus },
                   ] as MoreItem[])
                 : []),
-              { kind: "action", icon: "settings", label: "Settings", shortcut: keys("Ctrl ,"), onSelect: () => setDialog("settings") },
+              { kind: "action", icon: "settings", label: "Settings", shortcut: keys("Ctrl ,"), onSelect: () => { setSettingsSection("General"); setDialog("settings"); } },
               { kind: "action", icon: "keyboard", label: "Keyboard shortcuts", shortcut: "?", onSelect: () => setDialog("shortcuts") },
               { kind: "action", icon: "info", label: "About studyGuide", onSelect: () => setDialog("about") },
             ]}
@@ -2247,7 +2255,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         onPrint={() => { printPdfBytes(printCopy.bytes); setPrintCopy(null); }} onClose={() => setPrintCopy(null)} />}
       {dialog === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {dialog === "about" && <AboutDialog onClose={() => setDialog(null)} />}
-      {(dialog === "settings" || dialog === "ai-settings") && <SettingsDialog initialSection={dialog === "ai-settings" ? "Ask AI" : "General"}
+      {(dialog === "settings" || dialog === "ai-settings") && <SettingsDialog initialSection={dialog === "ai-settings" ? "Ask AI" : settingsSection}
         theme={theme} onTheme={setThemeTo} night={night} onNight={setNightTo}
         scanLanguages={scanLanguages} onScanLanguages={next => {
           setScanLanguages(next);
@@ -2335,6 +2343,3 @@ function IconButton({ icon, label, onClick, active }: { icon: IconName; label: s
     </button>
   );
 }
-
-
-

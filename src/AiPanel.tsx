@@ -18,6 +18,10 @@ import { StudyTools } from "./StudyTools";
 import type { StudyCourse } from "./study";
 import { documentText, MAX_DOC_CHARS } from "./documentText";
 import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
+import { useOutsideClose } from "./useOutsideClose";
+import { InteractiveStudyCard } from "./InteractiveStudyCard";
+import { localStudyInteraction, retrieveDocumentContext, WIKI_QUESTION_CHARS, type StudyInteraction } from "./assistantContext";
+import "./assistantActions.css";
 
 export { documentText } from "./documentText";
 
@@ -67,6 +71,7 @@ function speakable(text: string) {
 interface Message extends AiMessage {
   context?: AiContext;
   error?: { message: string; code?: string; link?: string };
+  interaction?: StudyInteraction;
 }
 
 const CLAUDE_MODELS = [
@@ -141,7 +146,7 @@ function contextText(context: AiContext | null | undefined) {
   return typeof context?.text === "string" ? context.text : "";
 }
 
-function Conversation({ messages, busy, docName, context, onGoToPage, provider, onSignIn, onSuggestion, suggestions, onSpeak }: {
+function Conversation({ messages, busy, docName, context, onGoToPage, provider, onSignIn, onSuggestion, suggestions, onSpeak, onRetry, onEdit }: {
   messages: Message[];
   busy: string | null;
   docName: string;
@@ -152,7 +157,19 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
   onSuggestion: (question: string) => void;
   suggestions: string[];
   onSpeak: (text: string) => void;
+  onRetry: (index: number) => void;
+  onEdit: (index: number, value: string) => void;
 }) {
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
+  const cancelEdit = () => { setEditing(null); setDraft(""); };
+  const saveEdit = (index: number) => {
+    const value = draft.trim();
+    if (!value) return;
+    setEditing(null);
+    setDraft("");
+    onEdit(index, value);
+  };
   return <>
     {messages.length === 0 && (
       <div className="ai-empty">
@@ -167,10 +184,31 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
     {messages.map((m, i) => (
       <div key={i} className={`msg ${m.role}`}>
         {m.role === "user" ? (
-          <>
-            {m.context && <blockquote>p. {m.context.page}: {contextText(m.context).length > 220 ? contextText(m.context).slice(0, 220) + "…" : contextText(m.context)}</blockquote>}
-            <p>{m.content}</p>
-          </>
+          editing === i ? (
+            <div className="assistant-edit">
+              <textarea aria-label="Edit your question" value={draft} autoFocus rows={3}
+                onChange={event => setDraft(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); saveEdit(i); }
+                  if (event.key === "Escape") { event.preventDefault(); cancelEdit(); }
+                }} />
+              <div className="assistant-edit-actions">
+                <button type="button" className="btn ghost" aria-label="Cancel editing question" onClick={cancelEdit}>Cancel</button>
+                <button type="button" className="btn primary" aria-label="Save edited question" disabled={!draft.trim()} onClick={() => saveEdit(i)}>Save</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {m.context && <blockquote>p. {m.context.page}: {contextText(m.context).length > 220 ? contextText(m.context).slice(0, 220) + "…" : contextText(m.context)}</blockquote>}
+              <p>{m.content}</p>
+              <div className="assistant-actions">
+                <button type="button" className="assistant-action" aria-label="Retry this question" title="Retry" disabled={!!busy}
+                  onClick={() => onRetry(i)}><Icon name="rotateLeft" size={13} /> Retry</button>
+                <button type="button" className="assistant-action" aria-label="Edit this question" title="Edit" disabled={!!busy}
+                  onClick={() => { setEditing(i); setDraft(m.content); }}><Icon name="edit" size={13} /> Edit</button>
+              </div>
+            </>
+          )
         ) : m.error ? (
           <div className="msg-error">
             <p>{m.error.message}</p>
@@ -181,12 +219,13 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
               <button className="btn primary" onClick={onSignIn}>Continue with ChatGPT</button>
             )}
           </div>
-        ) : m.content ? (
+        ) : m.content || m.interaction ? (
           <>
-            <Suspense fallback={<p style={{ whiteSpace: "pre-wrap" }}>{m.content}</p>}>
+            {m.content && <Suspense fallback={<p style={{ whiteSpace: "pre-wrap" }}>{m.content}</p>}>
               <AiMarkdown text={m.content} onPage={onGoToPage} />
-            </Suspense>
-            {(!busy || i < messages.length - 1) && <div className="msg-actions"><CopyResponse text={m.content} /><button className="link small" onClick={() => onSpeak(m.content)}>Speak</button></div>}
+            </Suspense>}
+            {m.interaction && <InteractiveStudyCard interaction={m.interaction} onGoToPage={onGoToPage} />}
+            {(!busy || i < messages.length - 1) && m.content && <div className="msg-actions"><CopyResponse text={m.content} /><button className="link small" onClick={() => onSpeak(m.content)}>Speak</button></div>}
           </>
         ) : (
           <div className="typing" aria-label="Thinking"><span /><span /><span /></div>
@@ -339,6 +378,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [attachments, setAttachments] = useState<AttachmentReference[]>([]);
   const [imageData, setImageData] = useState<string | null>(null);
   const [attachmentMenu, setAttachmentMenu] = useState(false);
+  const attachmentWrap = useRef<HTMLDivElement>(null);
+  useOutsideClose(attachmentWrap, attachmentMenu, () => setAttachmentMenu(false));
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<Awaited<ReturnType<typeof listAiConversations>>>([]);
   const [cloudKey, setCloudKey] = useState("");
@@ -448,7 +489,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   useEffect(() => {
     let current = true;
     void documentText(pdf).then(result => {
-      if (current) setSuggestions(suggestionsFor(result.text, context));
+      if (current) setSuggestions(suggestionsFor(result.text, context, ""));
     }).catch(() => { if (current) setSuggestions([]); });
     return () => { current = false; };
   }, [pdf, context]);
@@ -563,15 +604,18 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [visionReady, persist, currentPage, pdf, notes, input, busy, describePage]);
 
-  const send = useCallback(async (question: string) => {
+  const send = useCallback(async (question: string, options?: { prior?: Message[]; turn?: Message }) => {
     if (!ai || !question.trim() || busyRef.current || !ready) return;
-    const turn: Message = { role: "user", content: question.trim(), ...(context ? { context } : {}) };
-    const history = [...messages.filter((m) => !m.error && m.content), turn];
+    const prior = options?.prior ?? messagesRef.current;
+    const turn: Message = options?.turn ?? { role: "user", content: question.trim(), ...(context ? { context } : {}) };
+    const prompt = turn.content;
+    const turnContext = turn.context ?? context;
+    const history = [...prior.filter((m) => !m.error && m.content), turn];
     const id = crypto.randomUUID();
     preparing.current = id;
     busyRef.current = id;
     setBusy(id);
-    setMessages([...messages, turn, { role: "assistant", content: "" }]);
+    setMessages([...prior, turn, { role: "assistant", content: "" }]);
     setInput("");
     setAttachments([]);
     setImageData(null);
@@ -579,15 +623,44 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     onClearContext();
     try {
       const session = ocrSession(pdf);
-      const currentDocument = (askProvider === "gemini" || askProvider === "openrouter" || askProvider === "custom") && context
-        ? { text: "", truncated: true, recognized: !!session && (session.embedded.has(context.page) || !!session.pages.get(context.page)?.length) }
+      const currentDocument = (askProvider === "gemini" || askProvider === "openrouter" || askProvider === "custom") && turnContext
+        ? { text: "", truncated: true, recognized: !!session && (session.embedded.has(turnContext.page) || !!session.pages.get(turnContext.page)?.length) }
         : await documentText(pdf);
       if (preparing.current !== id) return;
-      let document = currentDocument;
       const others = course?.documents.filter(item => item.id !== docId) ?? [];
+      const singleDocument = !turnContext && others.length === 0;
+      const wikiInput = {
+        docId, name: docName, pageCount: pdf.numPages,
+        text: turnContext?.text?.trim() ? `[Page ${turnContext.page}]\n${turnContext.text}` : currentDocument.text,
+      };
+      const retrieved = singleDocument && currentDocument.text.trim()
+        ? retrieveDocumentContext(wikiInput, prompt, WIKI_QUESTION_CHARS) : null;
+      setSuggestions(suggestionsFor(currentDocument.text, turnContext ?? null, prompt));
+
+      const interaction = localStudyInteraction(wikiInput, prompt, retrieved ?? undefined);
+      if (interaction) {
+        if (preparing.current !== id) return;
+        preparing.current = null;
+        busyRef.current = null;
+        setBusy(null);
+        const summary = interaction.empty
+          ? interaction.message ?? "I couldn't build that activity from this document."
+          : `${interaction.title} from this document.`;
+        setMessages(list => {
+          const next = list.slice();
+          const last = next[next.length - 1];
+          if (last?.role === "assistant") next[next.length - 1] = { ...last, content: summary, interaction };
+          return next;
+        });
+        return;
+      }
+
+      let document = currentDocument;
+      if (singleDocument && retrieved && retrieved.text.trim()) document = { ...currentDocument, text: retrieved.text };
       if (others.length && mode === "offline" && ai?.localRoute && localModel) {
-        const routed = await ai.localRoute({ baseUrl: localModel.baseUrl, model: localModel.id, question,
+        const routed = await ai.localRoute({ baseUrl: localModel.baseUrl, model: localModel.id, question: prompt,
           documents: others.map(item => ({ id: item.id, name: item.name })) });
+
         if (preparing.current !== id) return;
         const wantedNames = new Set(routed.ok ? routed.names ?? [] : []);
         const wanted = others.filter(item => wantedNames.has(item.name));
@@ -623,10 +696,10 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           question: "Describe this image in two short sentences." });
         if (seen.ok && seen.text) document = { ...document, text: `[Attached image]\n${seen.text}\n\n${document.text}` };
       }
-      const attachmentRefs = referencesFor(question, attachments);
+      const attachmentRefs = referencesFor(prompt, attachments);
       if (attachmentRefs) document = { ...document, text: `${document.text}\n${attachmentRefs}\n` };
       if (mode === "offline" && notes.length) {
-        const chosen = capNotes(visibleNotes(document.text, question, notes));
+        const chosen = capNotes(visibleNotes(document.text, prompt, notes));
         if (chosen.length) {
           const labels = chosen.map(note => `[Visual note p. ${note.page}]\n${note.text}`).join("\n\n");
           document = { ...document, text: `${document.text}\n\n${labels}\n\n` };
@@ -655,7 +728,19 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         return next;
       });
     }
-  }, [ai, pdf, context, messages, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready]);
+  }, [ai, pdf, context, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready]);
+
+  const retryQuestion = (index: number) => {
+    const original = messagesRef.current[index];
+    if (!original || original.role !== "user" || busyRef.current) return;
+    void send(original.content, { prior: messagesRef.current.slice(0, index), turn: original });
+  };
+
+  const editQuestion = (index: number, value: string) => {
+    const original = messagesRef.current[index];
+    if (!original || original.role !== "user" || !value.trim() || busyRef.current) return;
+    void send(value, { prior: messagesRef.current.slice(0, index), turn: { ...original, content: value.trim() } });
+  };
 
   const refreshOffline = async () => {
     if (!ai?.offlineStatus) return;
@@ -1097,7 +1182,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           ready ? (
             <Conversation messages={messages} busy={busy} docName={docName} context={context} onGoToPage={onGoToPage}
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
-              onSpeak={text => void speakReply(text)} />
+              onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} />
           ) : offline ? (
             <LocalSetup statuses={localStatuses} offline={offline} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
           ) : (
@@ -1179,7 +1264,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             )}
             <Conversation messages={messages} busy={busy} docName={docName} context={context} onGoToPage={onGoToPage}
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
-              onSpeak={text => void speakReply(text)} />
+              onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} />
           </>
         )}
         {setupError && <div className="msg-error"><p>{setupError}</p></div>}
@@ -1283,7 +1368,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           )}
           {voiceNotice && <p className="voice-notice" role="status">{voiceNotice}</p>}
           <div className="composer-actions">
-            <div className="attachment-wrap">
+            <div className="attachment-wrap" ref={attachmentWrap}>
               <button type="button" className="composer-chip" aria-label="Attach image or file" title="Attach image or file"
                 onClick={() => setAttachmentMenu(value => !value)}><Icon name="plus" size={15} /></button>
               {attachmentMenu && <div className="attachment-menu">
