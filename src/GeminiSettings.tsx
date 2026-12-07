@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { GEMINI_KEYS_URL, saveAiPreference } from "./ai";
 import { ModelPicker } from "./OpenRouterSettings";
 
-const GEMINI_ID = /^[a-z\d][a-z\d._-]{0,127}$/i;
+export const GEMINI_ID = /^[a-z\d][a-z\d._-]{0,127}$/i;
 
 export function GeminiSettings({ ai, configured, onConfigured }: { ai: StudyGuideAi; configured: boolean; onConfigured: (configured: boolean) => void }) {
   const key = useRef<HTMLInputElement>(null);
@@ -27,6 +27,7 @@ export function GeminiSettings({ ai, configured, onConfigured }: { ai: StudyGuid
   return <div className="router-settings">
     <p className="settings-hint">Google bills your Gemini API key. When you ask, Google receives the text you ask about and the conversation.{" "}
       <a href={GEMINI_KEYS_URL} target="_blank" rel="noreferrer">Get a key in Google AI Studio</a>.</p>
+    <p className="settings-hint">Native Web uses Google Search grounding, which has a separate daily request quota for your Google project. If that quota is reached, studyGuide continues from the document.</p>
     {configured && !editing ? <div className="settings-row">
       <div className="settings-label"><span>API key</span><small>Stored securely on this device.</small></div>
       <button className="link small" disabled={busy} onClick={() => { setEditing(true); setNotice(""); setError(""); }}>Manage key</button>

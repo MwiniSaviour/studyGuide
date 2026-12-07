@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { saveAiPreference } from "./ai";
 import { readSetting } from "./preferences";
 
-const ROUTER_ID = /^[a-z\d_~@.-]+\/[a-z\d_:./~@-]+$/i;
+export const ROUTER_ID = /^[a-z\d_~@.-]+\/[a-z\d_:./~@-]+$/i;
 
 interface PickerProps {
   /** Where the chosen model is saved; the Ask AI panel reads the same key. */

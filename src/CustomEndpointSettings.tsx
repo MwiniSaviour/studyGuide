@@ -3,7 +3,7 @@ import { saveAiPreference } from "./ai";
 import { ModelPicker } from "./OpenRouterSettings";
 
 // Model IDs vary by server ("llama3.1:8b", "glm-5", "accounts/x/models/y"); only spaces and control characters are ruled out.
-const MODEL_ID = /^[\x21-\x7e]{1,256}$/;
+export const MODEL_ID = /^[\x21-\x7e]{1,256}$/;
 
 export function CustomEndpointSettings({ ai, status, onStatus }: { ai: StudyGuideAi; status: CustomEndpointStatus; onStatus: (status: CustomEndpointStatus) => void }) {
   const address = useRef<HTMLInputElement>(null);

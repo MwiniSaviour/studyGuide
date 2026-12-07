@@ -205,3 +205,60 @@ test("requests surface quota, unavailable models, context limits, safety blocks,
   };
   await assert.rejects(gemini.ask(question, () => {}, controller.signal));
 });
+
+test("404 and not-found details are classified as MODEL_NOT_FOUND", async t => {
+  const { gemini, net } = fixture(t);
+  await gemini.save(key);
+  const signal = new AbortController().signal;
+  for (const [status, body] of [
+    [404, { error: { message: "models/gemini-9 does not exist", status: "NOT_FOUND" } }],
+    [400, { error: { message: "The model gemini-old is not found" } }],
+  ]) {
+    net.fetch = async () => Response.json(body, { status });
+    const error = await gemini.ask(question, () => {}, signal).then(() => null, e => e);
+    assert.match(error.message, /check the model ID/i);
+    assert.equal(error.code, "MODEL_NOT_FOUND");
+  }
+});
+
+test("a grounding-quota failure before any text notifies and retries once without Native Web", async t => {
+  const { gemini, net } = fixture(t);
+  await gemini.save(key);
+  const received = [], notices = [], bodies = [];
+  const emit = text => received.push(text);
+  emit.notice = message => notices.push(message);
+  net.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    bodies.push(body);
+    if (bodies.length === 1) return Response.json({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota" } }, { status: 429 });
+    return stream('data: {"candidates":[{"content":{"parts":[{"text":"Answer from the document "}]},"finishReason":"STOP"}]}\n\n');
+  };
+  await gemini.ask({ ...question, webSearch: true }, emit, new AbortController().signal);
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(notices, ["Google Search grounding quota reached for this project. Continuing from the document only."]);
+  assert.ok(Array.isArray(bodies[0].tools), "the first request enables Google Search grounding");
+  assert.equal(bodies[1].tools, undefined, "the retry stays within the document");
+  assert.deepEqual(received, ["Answer from the document "]);
+});
+
+test("a grounding-quota failure after text was streamed throws without a second answer", async t => {
+  const { gemini, net } = fixture(t);
+  await gemini.save(key);
+  const received = [], notices = [];
+  const emit = text => received.push(text);
+  emit.notice = message => notices.push(message);
+  let asks = 0;
+  net.fetch = async () => {
+    asks++;
+    return stream(
+      'data: {"candidates":[{"content":{"parts":[{"text":"Partial "}]}}]}\n\n',
+      'data: {"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"quota"}}\n\n',
+    );
+  };
+  const error = await gemini.ask({ ...question, webSearch: true }, emit, new AbortController().signal).then(() => null, e => e);
+  assert.equal(error.code, "WEB_GROUNDING_QUOTA");
+  assert.equal(error.message, "Google Search grounding quota reached for this project. Continuing from the document only.");
+  assert.equal(asks, 1);
+  assert.deepEqual(received, ["Partial "]);
+  assert.deepEqual(notices, []);
+});

@@ -30,6 +30,9 @@ import { InteractiveStudyCard } from "./InteractiveStudyCard";
 import { retrieveDocumentContext, WIKI_QUESTION_CHARS } from "./assistantContext";
 import { detectStudyIntent, questionCountFor } from "./studyIntent";
 import { parseStudyInteraction, studyInteractionSummary, studyInteractionTranscript, type StudyActivityState, type StudyInteraction, type StudyInteractionKind } from "./studyInteractionSchema";
+import { GEMINI_ID } from "./GeminiSettings";
+import { ROUTER_ID } from "./OpenRouterSettings";
+import { MODEL_ID } from "./CustomEndpointSettings";
 import "./assistantActions.css";
 
 export { documentText } from "./documentText";
@@ -107,6 +110,14 @@ export interface ExamRequest {
   resolve: (value: ExamPaper | ScoreResult | null) => void;
 }
 
+interface TrackedAsk {
+  id: string;
+  provider: string;
+  request: Parameters<StudyGuideAi["ask"]>[0];
+  attempts: number;
+  failed?: () => void;
+}
+
 export function studyQuestionCountFor(prompt: string): number {
   return Math.min(10, questionCountFor(prompt));
 }
@@ -122,6 +133,34 @@ export function scoreResponseFormat(request: TestScoreRequest, rubricId: RubricI
 /** Only these online providers can inspect the uploaded image crop; typed answers always remain available. */
 export function imageScoringSupportedFor(mode: "online" | "offline", provider: string): boolean {
   return mode === "online" && ["gemini", "openrouter", "custom"].includes(provider);
+}
+
+export type ModelLoader = () => Promise<{ ok?: boolean; models?: { id: string }[]; error?: string }>;
+
+export interface StaleModelRetry {
+  code?: string;
+  attempts: number;
+  provider: string;
+  loadModels?: ModelLoader;
+  validId: (id: string) => boolean;
+  notice: (message: string) => void;
+  retry: (model: string) => void;
+}
+
+export async function retryStaleModelOnce({ code, attempts, provider, loadModels, validId, notice, retry }: StaleModelRetry): Promise<boolean> {
+  if (code !== "MODEL_NOT_FOUND" || attempts !== 0 || !loadModels) return false;
+  const storageKey = `studyguide:ai-model:${provider}`;
+  saveAiPreference(storageKey, "");
+  let fallback = "";
+  try {
+    const result = await loadModels();
+    fallback = (result.models ?? []).find(model => validId(model.id))?.id ?? "";
+  } catch { fallback = ""; }
+  if (!fallback) return false;
+  saveAiPreference(storageKey, fallback);
+  notice(`That model is no longer available. Retrying with ${fallback}.`);
+  retry(fallback);
+  return true;
 }
 
 /** Hidden handoff context is appended to provider context only — never added to the visible chat. */
@@ -566,6 +605,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const askProvider = mode === "offline" ? (runtimeChoice === "bundled" ? "bundled" : "local") : provider === "gemini" && geminiMode === "agy" ? "agy" : provider;
   const effectiveWebModeValue = effectiveWebMode(webMode, askProvider, mode === "offline");
   const webWarning = mode === "online" && !status ? "" : webSearchUnavailable(webMode, askProvider, mode === "offline", !!status?.webSearch?.configured);
+  const nativeGroundingWarning = mode === "online" && webMode === "native"
+    ? "Native Web uses Google Search grounding, which has a separate daily quota for your Google project."
+    : "";
   const keyRevision = useSyncExternalStore(subscribeAiPreferences, () => readSetting("studyguide:ai-key-revision"));
   const [models, setModels] = useState<{ id: string; name: string }[]>([]);
   const agyModels = useMemo(() => [{ id: "", name: "Default model" }, ...(status?.agy?.models ?? [])], [status?.agy?.models]);
@@ -592,6 +634,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const busyRef = useRef<string | null>(null);
   const preparing = useRef<string | null>(null);
   const streamedText = useRef("");
+  const lastAskRef = useRef<TrackedAsk | null>(null);
   const studyRef = useRef<StudyRequest | null>(null);
   const examRef = useRef<ExamRequest | null>(null);
   const examStreamRef = useRef("");
@@ -727,6 +770,12 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     return () => { current = false; };
   }, [ai, mode, provider, chatgptConnected]);
 
+  const dispatchAsk = useCallback((request: Parameters<StudyGuideAi["ask"]>[0], failed?: () => void) => {
+    const attempts = lastAskRef.current?.id === request.id ? lastAskRef.current.attempts : 0;
+    lastAskRef.current = { id: request.id, provider: request.provider, request, attempts, failed };
+    return ai?.ask(request);
+  }, [ai]);
+
   // A bad study response is retried once with the validation error as the newest user turn.
   const repairStudy = useCallback((study: StudyRequest, error: string) => {
     const repair: Message = {
@@ -740,8 +789,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     busyRef.current = id;
     setBusy(id);
     setMessages([...study.prior, study.turn, repair, { role: "assistant", content: "" }]);
-    void ai?.ask({ ...study.options, id, messages: chatHistory([...study.prior, study.turn, repair]) });
-  }, [ai]);
+    void dispatchAsk({ ...study.options, id, messages: chatHistory([...study.prior, study.turn, repair]) });
+  }, [dispatchAsk]);
 
   // Parsing happens once, on done: streamed study text is held in a ref so raw JSON never reaches the transcript.
   const finishStudy = useCallback((id: string) => {
@@ -770,20 +819,21 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   }, [repairStudy]);
 
   const runExamAsk = useCallback((request: ExamRequest) => {
-    examRef.current = request;
-    examStreamRef.current = "";
-    preparing.current = null;
-    busyRef.current = request.id;
-    setBusy(request.id);
-    void ai?.ask({ id: request.id, ...request.options, messages: request.messages }).catch(() => {
+    const failed = () => {
       if (examRef.current?.id !== request.id) return;
       examRef.current.resolve(null);
       examRef.current = null;
       examStreamRef.current = "";
       busyRef.current = null;
       setBusy(null);
-    });
-  }, [ai]);
+    };
+    examRef.current = request;
+    examStreamRef.current = "";
+    preparing.current = null;
+    busyRef.current = request.id;
+    setBusy(request.id);
+    void dispatchAsk({ id: request.id, ...request.options, messages: request.messages }, failed)?.catch(failed);
+  }, [dispatchAsk]);
 
   const finishExam = useCallback((id: string) =>
     finishExamResponse(examRef, examStreamRef, id, runExamAsk), [runExamAsk]);
@@ -844,7 +894,47 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   // Stream answers into the last assistant message.
   useEffect(() => {
     if (!ai) return;
-    return ai.onEvent((event) => {
+    const modelLoaders: Record<string, ModelLoader | undefined> = {
+      gemini: () => ai.geminiModels(),
+      openrouter: () => ai.openRouterModels(),
+      custom: () => ai.customModels(),
+      chatgpt: () => ai.chatgptModels(),
+      claude: async () => ({ models: CLAUDE_MODELS.map(({ id }) => ({ id })) }),
+      agy: async () => ({ models: agyModels.map(({ id }) => ({ id })) }),
+    };
+    const modelIds: Record<string, (id: string) => boolean> = {
+      gemini: id => GEMINI_ID.test(id) && !id.includes(".."),
+      openrouter: id => ROUTER_ID.test(id),
+      custom: id => MODEL_ID.test(id),
+    };
+    const showError = (event: AiEvent, exam: ExamRequest | null) => {
+      if (exam) {
+        const request = examRef.current;
+        if (request && request.id === event.id) {
+          request.resolve(request.phase === "score" ? {
+            questionId: request.questionId ?? "", rubricId: request.rubricId ?? "theory-short",
+            criterionScores: [], total: 0, max: rubricFor(request.rubricId ?? "theory-short").total,
+            confidence: "low", needsReview: true, note: event.message ?? "Scoring failed. Review this item manually.",
+          } : null);
+          examRef.current = null;
+        }
+        examStreamRef.current = "";
+      } else {
+        studyRef.current = null;
+        streamedText.current = "";
+        setMessages((list) => {
+          const next = list.slice();
+          const last = next[next.length - 1];
+          if (!last || last.role !== "assistant") return list;
+          next[next.length - 1] = { ...last, error: { message: event.message ?? "Something went wrong.", code: event.code, link: event.link } };
+          return next;
+        });
+      }
+      preparing.current = null;
+      busyRef.current = null;
+      setBusy(null);
+    };
+    return ai.onEvent(async (event) => {
       if (event.type === "notice") { if (event.id === busyRef.current) setWebNotice(event.message ?? ""); return; }
       if (event.id !== busyRef.current) return;
       const exam = examRef.current?.id === event.id ? examRef.current : null;
@@ -864,27 +954,24 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       let continued = false;
       if (event.type === "done" && exam) continued = finishExam(event.id);
       else if (event.type === "done" && study) continued = finishStudy(event.id);
-      if (event.type === "error" && exam) {
-        const request = examRef.current;
-        if (request && request.id === event.id) {
-          request.resolve(request.phase === "score" ? {
-            questionId: request.questionId ?? "", rubricId: request.rubricId ?? "theory-short",
-            criterionScores: [], total: 0, max: rubricFor(request.rubricId ?? "theory-short").total,
-            confidence: "low", needsReview: true, note: event.message ?? "Scoring failed. Review this item manually.",
-          } : null);
-          examRef.current = null;
+      if (event.type === "error") {
+        const tracked = lastAskRef.current;
+        if (tracked?.id === event.id) {
+          const retried = await retryStaleModelOnce({
+            code: event.code, attempts: tracked.attempts, provider: tracked.provider,
+            loadModels: modelLoaders[tracked.provider],
+            validId: modelIds[tracked.provider] ?? (id => id.trim().length > 0 && id.length <= 256),
+            notice: setWebNotice,
+            retry: (model) => {
+              if (busyRef.current !== event.id) return;
+              lastAskRef.current = { ...tracked, attempts: 1 };
+              void dispatchAsk({ ...tracked.request, model }, tracked.failed)?.catch(() => tracked.failed?.());
+            },
+          });
+          if (retried) return;
         }
-        examStreamRef.current = "";
-      } else if (event.type === "error") {
-        studyRef.current = null;
-        streamedText.current = "";
-        setMessages((list) => {
-          const next = list.slice();
-          const last = next[next.length - 1];
-          if (!last || last.role !== "assistant") return list;
-          next[next.length - 1] = { ...last, error: { message: event.message ?? "Something went wrong.", code: event.code, link: event.link } };
-          return next;
-        });
+        showError(event, exam);
+        return;
       }
       if (!continued) {
         preparing.current = null;
@@ -893,7 +980,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }
       if (event.code === "signed_out") void ai.status().then(setStatus);
     });
-  }, [ai, finishStudy, finishExam]);
+  }, [ai, finishStudy, finishExam, dispatchAsk, agyModels]);
 
 
   useEffect(() => {
@@ -908,6 +995,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   useEffect(() => () => {
     preparing.current = null;
     studyRef.current = null;
+    lastAskRef.current = null;
     streamedText.current = "";
     if (examRef.current) { examRef.current.resolve(null); examRef.current = null; examStreamRef.current = ""; }
     const id = busyRef.current;
@@ -922,10 +1010,11 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (persist) void saveAiHistory(docId, storedMessages(kept), generation);
     }
   }, [ai, docId, persist, generation]);
-  useEffect(() => { studyRef.current = null; streamedText.current = ""; }, [docId]);
+  useEffect(() => { studyRef.current = null; lastAskRef.current = null; streamedText.current = ""; }, [docId]);
   const stop = () => {
     if (!busy) return;
     studyRef.current = null;
+    lastAskRef.current = null;
     streamedText.current = "";
     if (examRef.current) { examRef.current.resolve(null); examRef.current = null; examStreamRef.current = ""; }
     if (preparing.current !== busy) { void ai?.cancel(busy); return; }
@@ -1088,7 +1177,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           attempts: 0, prior, turn, options,
         };
       }
-      await ai.ask({ id, ...options, messages: history });
+      await dispatchAsk({ id, ...options, messages: history });
     } catch (error) {
       if (busyRef.current !== id) return;
       preparing.current = null;
@@ -1106,7 +1195,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         return next;
       });
     }
-  }, [ai, pdf, context, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready, effectiveWebModeValue]);
+  }, [ai, dispatchAsk, pdf, context, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready, effectiveWebModeValue]);
 
   const retryQuestion = (index: number) => {
     const original = messagesRef.current[index];
@@ -1762,6 +1851,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           )}
           {voiceNotice && <p className="voice-notice" role="status">{voiceNotice}</p>}
           {webWarning && <p className="web-notice" role="status">{webWarning}</p>}
+          {nativeGroundingWarning && <p className="web-notice" role="status">{nativeGroundingWarning}</p>}
           {webNotice && <p className="web-notice" role="status">{webNotice}</p>}
           <div className="composer-actions">
             <div className="attachment-wrap" ref={attachmentWrap}>
@@ -1782,7 +1872,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               {mode === "offline" ? "local" : "cloud"}
             </button>
             <button type="button" className={`composer-chip chip-web${webMode !== "off" ? " on" : ""}`}
-              aria-label={`Web search: ${webMode}`} title={`Web search: ${webMode}. Click to change.`}
+              aria-label={`Web search: ${webMode}`}
+              title={`Web search: ${webMode}. Click to change.${webMode === "native" ? " Native Web uses Google Search grounding with a separate daily project quota." : ""}`}
               onClick={() => saveWebSearchMode(nextWebSearchMode(webMode))}>
               Web {webMode}
             </button>
@@ -1825,6 +1916,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       {confirmNew && createPortal(<NewConversationDialog onCancel={cancelNew} onConfirm={() => {
         setConfirmNew(false);
         studyRef.current = null;
+        lastAskRef.current = null;
         streamedText.current = "";
         setMessages([]);
         inputRef.current?.focus();

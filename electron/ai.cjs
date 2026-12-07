@@ -812,6 +812,7 @@ function register(handle, send, { confirmLocal } = {}) {
     const requested = req.webSearch?.mode;
     const mode = cloud && (requested === "endpoint" || requested === "native") ? requested : "off";
     const notice = (message) => { if (!controller.signal.aborted) send("studyguide:ai-event", { id: req.id, type: "notice", message }); };
+    emit.notice = notice;
     void (async () => {
       let document = { name, text, truncated, recognized };
       if (req.document.responseFormat !== undefined) document.responseFormat = req.document.responseFormat;

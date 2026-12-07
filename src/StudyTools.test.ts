@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { ExamPaper, ExamQuestion, ScoreResult } from "./examSchema";
-import { appendQuizAttempt, updateDocumentStudy, type TestAttempt } from "./study";
+import { appendQuizAttempt, getDocumentStudy, getStudyActivities, updateDocumentStudy, type TestAttempt } from "./study";
 import {
   acceptsImageAnswer,
   clampQuestionCount,
@@ -106,6 +106,8 @@ describe("Test mode labels", () => {
       start: "Start quiz",
       makeNew: "Make a new quiz",
       past: "Past quizzes",
+      end: "End quiz",
+      cancel: "Cancel quiz",
     });
   });
 
@@ -115,6 +117,8 @@ describe("Test mode labels", () => {
       start: "Start examination",
       makeNew: "Make a new examination",
       past: "Past examinations",
+      end: "End examination",
+      cancel: "Cancel examination",
     });
   });
 });
@@ -253,6 +257,7 @@ const mounting = async (
 };
 
 const button = (text: string) => [...container.querySelectorAll("button")].find(node => node.textContent?.includes(text));
+const dialogButton = (text: string) => [...document.body.querySelectorAll("button")].find(node => node.textContent?.includes(text));
 const click = async (node: Element | undefined) => { if (!node) throw new Error("Button not found"); await act(async () => { (node as HTMLButtonElement).click(); }); };
 const typeInto = async (node: HTMLTextAreaElement, value: string) => {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
@@ -353,5 +358,62 @@ describe("Test surface", () => {
     await click(button("Explain · page 2"));
     expect(container.textContent).toContain("A full answer covers content");
     expect(container.textContent).not.toContain("Alpha is the term used on page 1.");
+  });
+
+  it("shows mode-scoped End and Cancel controls with matching aria labels during a quiz", async () => {
+    await mounting({ tab: "quiz", id: 1 }, { docId: "doc-quiz-controls" });
+    await click(button("Start quiz"));
+    expect(button("End quiz")?.getAttribute("aria-label")).toBe("End quiz");
+    expect(button("Cancel quiz")?.getAttribute("aria-label")).toBe("Cancel quiz");
+    expect(button("End examination")).toBeUndefined();
+    expect(button("Cancel examination")).toBeUndefined();
+  });
+
+  it("shows mode-scoped End and Cancel controls with matching aria labels during an examination", async () => {
+    const examPaper = { ...paperFor([mcq]), mode: "exam" as const, examType: "standard" as const };
+    await mounting({ tab: "exam", id: 1 }, { docId: "doc-exam-controls", paper: examPaper });
+    await settle();
+    await click(button("Start examination"));
+    expect(button("End examination")?.getAttribute("aria-label")).toBe("End examination");
+    expect(button("Cancel examination")?.getAttribute("aria-label")).toBe("Cancel examination");
+    expect(button("End quiz")).toBeUndefined();
+    expect(button("Cancel quiz")).toBeUndefined();
+  });
+
+  it("End scores and records the attempt, then opens review", async () => {
+    await mounting({ tab: "quiz", id: 1 }, { docId: "doc-end-control", persist: true });
+    await settle();
+    await click(button("Start quiz"));
+    await click(button("Alpha"));
+    await click(button("End quiz"));
+    await settle();
+    expect(container.textContent).toContain("1 of 1 marks");
+    expect(button("Retake")).toBeTruthy();
+    const saved = await getDocumentStudy("doc-end-control");
+    expect(saved.quizHistory).toHaveLength(1);
+    expect(saved.quizHistory[0]).toMatchObject({ correct: 1, total: 1 });
+    const activities = await getStudyActivities();
+    expect(activities.filter(activity => activity.docId === "doc-end-control" && activity.kind === "quiz")).toHaveLength(1);
+  });
+
+  it("Cancel confirmation abandons the active test without recording history", async () => {
+    await mounting({ tab: "quiz", id: 1 }, { docId: "doc-cancel-control", persist: true });
+    await settle();
+    await click(button("Start quiz"));
+    await click(button("Alpha"));
+    await click(button("Cancel quiz"));
+    expect(document.body.textContent).toContain("Your answers will be discarded and no result will be recorded.");
+    await click(dialogButton("Keep working"));
+    expect(container.textContent).toContain("Which term is named in the passage?");
+    await click(button("Cancel quiz"));
+    await click(dialogButton("Yes, Cancel quiz"));
+    await settle();
+    expect(container.textContent).not.toContain("Which term is named in the passage?");
+    expect(button("Start quiz")).toBeTruthy();
+    const saved = await getDocumentStudy("doc-cancel-control");
+    expect(saved.quizHistory).toHaveLength(0);
+    expect(saved.quizAttempts).toBe(0);
+    const activities = await getStudyActivities();
+    expect(activities.filter(activity => activity.docId === "doc-cancel-control")).toHaveLength(0);
   });
 });

@@ -82,6 +82,8 @@ export interface TestLabels {
   start: string;
   makeNew: string;
   past: string;
+  end: string;
+  cancel: string;
   lastResult: string;
   criteria: string;
   insights: string;
@@ -93,6 +95,8 @@ export function testLabels(mode: TestMode): TestLabels {
     start: "Start quiz",
     makeNew: "Make a new quiz",
     past: "Past quizzes",
+    end: "End quiz",
+    cancel: "Cancel quiz",
     lastResult: "Last result",
     criteria: "Marking criteria",
     insights: "Performance & insights",
@@ -101,6 +105,8 @@ export function testLabels(mode: TestMode): TestLabels {
     start: "Start examination",
     makeNew: "Make a new examination",
     past: "Past examinations",
+    end: "End examination",
+    cancel: "Cancel examination",
     lastResult: "Last result",
     criteria: "Marking criteria",
     insights: "Performance & insights",
@@ -261,6 +267,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [quizLimit, setQuizLimit] = useState(8);
   const [reviewAttempt, setReviewAttempt] = useState<TestAttempt | null>(null);
   const [criteriaOpen, setCriteriaOpen] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [explainIndex, setExplainIndex] = useState<number | null>(null);
   const [insights, setInsights] = useState<StudyInsights | null>(null);
   const [imageAnswer, setImageAnswer] = useState<string | null>(null);
@@ -375,6 +382,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setImageAnswer(null);
     setRunningQuestions([]);
     setRunningPaperId(undefined);
+    setConfirmCancel(false);
   };
 
   const save = async (update: (current: DocumentStudy) => DocumentStudy) => {
@@ -808,6 +816,17 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       </div>
     </Modal>, document.body) : null;
 
+  const cancelConfirmPanel = confirmCancel ? createPortal(
+    <Modal title={`${labels.cancel}?`} onClose={() => setConfirmCancel(false)}>
+      <div className="password-form">
+        <p>Your answers will be discarded and no result will be recorded.</p>
+        <div className="form-actions">
+          <button className="btn ghost" onClick={() => setConfirmCancel(false)}>Keep working</button>
+          <button className="btn primary" onClick={resetTestState}>Yes, {labels.cancel}</button>
+        </div>
+      </div>
+    </Modal>, document.body) : null;
+
   const visibleQuestions = reviewing && reviewAttempt ? reviewQuestions : runningTest ? runningQuestions : questions;
   const explainPanel = explainIndex !== null && visibleQuestions[explainIndex] ? (() => {
     const question = visibleQuestions[explainIndex];
@@ -856,6 +875,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
               </div>
               <button className="link small study-criteria-button" aria-expanded={criteriaOpen}
                 onClick={() => setCriteriaOpen(value => !value)}>{labels.criteria}</button>
+              {runningTest && !reviewing && (
+                <>
+                  <button className="link small study-end-button" aria-label={labels.end} disabled={scoring}
+                    onClick={() => { void finishTest(); }}>{labels.end}</button>
+                  <button className="link small study-cancel-button" aria-label={labels.cancel}
+                    onClick={() => setConfirmCancel(true)}>{labels.cancel}</button>
+                </>
+              )}
             </div>
           </div>
           {mode === "exam" && (
@@ -1008,6 +1035,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             </div>
           )}
           {criteriaPanel}
+          {cancelConfirmPanel}
         </section>
       )}
 

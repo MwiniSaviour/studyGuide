@@ -13,6 +13,7 @@ import {
   handoffDocumentText,
   imageScoringSupportedFor,
   reviewNotesFrom,
+  retryStaleModelOnce,
   scoreResponseFormat,
   studyQuestionCountFor,
   type ExamRequest,
@@ -226,5 +227,53 @@ describe("image scoring capability", () => {
     }
     expect(imageScoringSupportedFor("offline", "local")).toBe(false);
     expect(imageScoringSupportedFor("offline", "bundled")).toBe(false);
+  });
+});
+
+describe("stale model recovery", () => {
+  const key = "studyguide:ai-model:gemini";
+
+  beforeEach(() => { localStorage.clear(); });
+
+  it("clears the stale model, saves the first usable fallback and retries once", async () => {
+    localStorage.setItem(key, "gemini-deleted-model");
+    const notice = vi.fn();
+    const retry = vi.fn();
+    const loadModels = vi.fn(async () => ({ ok: true, models: [
+      { id: "not a valid id" }, { id: "gemini-2.5-flash" }, { id: "gemini-2.5-pro" },
+    ] }));
+    const validId = (id: string) => /^gemini-[\w.-]+$/.test(id);
+    expect(await retryStaleModelOnce({ code: "MODEL_NOT_FOUND", attempts: 0, provider: "gemini", loadModels, validId, notice, retry })).toBe(true);
+    expect(loadModels).toHaveBeenCalledTimes(1);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(retry).toHaveBeenCalledWith("gemini-2.5-flash");
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining("gemini-2.5-flash"));
+    expect(localStorage.getItem(key)).toBe("gemini-2.5-flash");
+  });
+
+  it("does not retry twice or clear a manually chosen model for unrelated errors", async () => {
+    localStorage.setItem(key, "manual-model");
+    const notice = vi.fn();
+    const retry = vi.fn();
+    const loadModels = vi.fn(async () => ({ ok: true, models: [{ id: "gemini-fallback" }] }));
+    const validId = (id: string) => id.startsWith("gemini-");
+    expect(await retryStaleModelOnce({ code: "usage_limit", attempts: 0, provider: "gemini", loadModels, validId, notice, retry })).toBe(false);
+    expect(await retryStaleModelOnce({ code: "MODEL_NOT_FOUND", attempts: 1, provider: "gemini", loadModels, validId, notice, retry })).toBe(false);
+    expect(loadModels).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+    expect(notice).not.toHaveBeenCalled();
+    expect(localStorage.getItem(key)).toBe("manual-model");
+  });
+
+  it("keeps the stale choice cleared when the provider has no usable fallback", async () => {
+    const notice = vi.fn();
+    const retry = vi.fn();
+    const customKey = "studyguide:ai-model:custom";
+    localStorage.setItem(customKey, "stale-model");
+    expect(await retryStaleModelOnce({ code: "MODEL_NOT_FOUND", attempts: 0, provider: "custom",
+      loadModels: async () => ({ ok: false, error: "offline" }), validId: () => true, notice, retry })).toBe(false);
+    expect(retry).not.toHaveBeenCalled();
+    expect(notice).not.toHaveBeenCalled();
+    expect(localStorage.getItem(customKey)).toBe("");
   });
 });
