@@ -157,7 +157,9 @@ interface StudyGuideAi {
   hfPull(id: string): Promise<{ ok: boolean; error?: string }>;
   ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local" | "bundled"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number;
     /** Data URL of the selected image region (data:image/...;base64). Only Gemini, OpenRouter and custom endpoints can inspect it. */
-    image?: string; document: { name: string; text: string; truncated: boolean; recognized: boolean };
+    image?: string; document: { name: string; text: string; truncated: boolean; recognized: boolean;
+      /** Study activity requested by the renderer; removed from the reference text by the prompt builder. */
+      responseFormat?: { kind: "test" | "fill" | "definitions" | "mindmap" | "puzzle"; count: number } };
     messages: AiMessage[];
     /** Web search is ignored for local models. Native mode works only with the Gemini API key provider. */
     webSearch?: { mode: WebSearchMode; query?: string } }): Promise<boolean>;

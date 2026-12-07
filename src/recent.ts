@@ -1,6 +1,7 @@
 // Recently opened files, kept locally in IndexedDB so they can be reopened with one click.
 
 import type { VisualNote } from "./visualNotes";
+import type { StudyInteraction } from "./studyInteractionSchema";
 
 export interface RecentFile {
   id: string;
@@ -343,6 +344,7 @@ export interface StoredAiMessage {
   role: "user" | "assistant";
   content: string;
   context?: { text: string; page: number };
+  interaction?: StudyInteraction;
 }
 
 export async function getAiHistory(id: string) {

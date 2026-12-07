@@ -6,6 +6,31 @@ import {
   type StudyWiki,
   type StudyWikiInput,
 } from "./studyWiki";
+import type {
+  DefinitionItem,
+  FillQuestion,
+  MindMapNode,
+  StudyActivityState,
+  StudyInteraction,
+  StudyInteractionKind,
+  WordPuzzle,
+} from "./studyInteractionSchema";
+
+export type {
+  DefinitionItem,
+  FillQuestion,
+  MindMapNode,
+  StudyActivityState,
+  StudyInteraction,
+  StudyInteractionKind,
+  WordPuzzle,
+} from "./studyInteractionSchema";
+export {
+  isStudyInteractionKind,
+  parseStudyInteraction,
+  studyInteractionSummary,
+  studyInteractionTranscript,
+} from "./studyInteractionSchema";
 
 export const WIKI_QUESTION_CHARS = 18_000;
 const WIKI_CACHE_LIMIT = 4;
@@ -56,47 +81,8 @@ export interface InteractionSource {
   snippet: string;
 }
 
-export interface FillQuestion {
-  id: string;
-  prompt: string;
-  answer: string;
-  page: number;
-  source: string;
-}
-
-export interface DefinitionItem {
-  id: string;
-  term: string;
-  definition: string;
-  page: number;
-  source: string;
-}
-
-export interface MindMapNode {
-  id: string;
-  label: string;
-  page?: number;
-  snippet?: string;
-}
-
-export interface WordPuzzle {
-  answer: string;
-  scrambled: string;
-  hint: string;
-  page: number;
-  source: string;
-}
-
-export interface StudyInteraction {
-  kind: StudyIntent;
-  title: string;
-  empty: boolean;
-  message?: string;
-  questions?: FillQuestion[];
-  definitions?: DefinitionItem[];
-  nodes?: MindMapNode[];
-  puzzle?: WordPuzzle;
-}
+/** The local builder can return an explicit empty state; model results never do. */
+export type LocalStudyInteraction = Omit<StudyInteraction, "empty"> & { empty: boolean; message?: string };
 
 interface Fact {
   id: string;
@@ -227,9 +213,9 @@ function buildPuzzle(facts: Fact[]): WordPuzzle | undefined {
   };
 }
 
-export function buildStudyInteraction(wiki: StudyWiki, intent: StudyIntent, question: string, context?: StudyContext): StudyInteraction {
+export function buildStudyInteraction(wiki: StudyWiki, intent: StudyIntent, question: string, context?: StudyContext): LocalStudyInteraction {
   const facts = collectFacts(wiki, context);
-  const empty = (payload: Partial<StudyInteraction>): StudyInteraction => ({
+  const empty = (payload: Partial<LocalStudyInteraction>): LocalStudyInteraction => ({
     kind: intent,
     title: TITLES[intent],
     empty: true,
@@ -264,7 +250,7 @@ export function buildStudyInteraction(wiki: StudyWiki, intent: StudyIntent, ques
 }
 
 /** Detects an intent and answers locally from the cached micro-wiki; other prompts return null. */
-export function localStudyInteraction(input: StudyWikiInput, question: string, context?: StudyContext): StudyInteraction | null {
+export function localStudyInteraction(input: StudyWikiInput, question: string, context?: StudyContext): LocalStudyInteraction | null {
   const intent = detectStudyIntent(question);
   if (!intent) return null;
   return buildStudyInteraction(getDocumentWiki(input), intent, question, context);

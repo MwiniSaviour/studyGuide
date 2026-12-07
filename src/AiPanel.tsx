@@ -22,7 +22,9 @@ import { documentText, MAX_DOC_CHARS } from "./documentText";
 import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
 import { useOutsideClose } from "./useOutsideClose";
 import { InteractiveStudyCard } from "./InteractiveStudyCard";
-import { localStudyInteraction, retrieveDocumentContext, WIKI_QUESTION_CHARS, type StudyInteraction } from "./assistantContext";
+import { retrieveDocumentContext, WIKI_QUESTION_CHARS } from "./assistantContext";
+import { detectStudyIntent, questionCountFor } from "./studyIntent";
+import { parseStudyInteraction, studyInteractionSummary, studyInteractionTranscript, type StudyActivityState, type StudyInteraction, type StudyInteractionKind } from "./studyInteractionSchema";
 import "./assistantActions.css";
 
 export { documentText } from "./documentText";
@@ -76,6 +78,18 @@ interface Message extends AiMessage {
   interaction?: StudyInteraction;
 }
 
+interface StudyRequest {
+  id: string;
+  kind: StudyInteractionKind;
+  count: number;
+  pageCount: number;
+  attempts: number;
+  prior: Message[];
+  turn: Message;
+  options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages">;
+}
+
+
 const CLAUDE_MODELS = [
   { id: "", name: "Default model" },
   { id: "sonnet", name: "Sonnet" },
@@ -115,9 +129,31 @@ function CopyResponse({ text }: { text: string }) {
   );
 }
 
-// Failed and empty answers aren't kept.
+// Failed and empty answers aren't kept; a study card is worth keeping even when its label is short.
 const storedMessages = (messages: Message[]) =>
-  messages.filter((m) => !m.error && m.content).map(({ role, content, context }) => ({ role, content, ...(context ? { context } : {}) }));
+  messages.filter((m) => !m.error && (m.content || m.interaction))
+    .map(({ role, content, context, interaction }) => ({ role, content, ...(context ? { context } : {}), ...(interaction ? { interaction } : {}) }));
+
+// The card records the concept label; the schema's transcript looks nodes up by id. Align them for the model only.
+function transcriptOf(interaction: StudyInteraction): string {
+  const selected = interaction.activity?.selected;
+  if (interaction.kind === "mindmap" && selected && !interaction.nodes?.some(node => node.id === selected)) {
+    const nodes = interaction.nodes?.map(node => ({ ...node, id: node.label }));
+    if (nodes?.some(node => node.id === selected)) return studyInteractionTranscript({ ...interaction, nodes });
+  }
+  return studyInteractionTranscript(interaction);
+}
+
+// The model sees the generated questions, answers and recorded results as plain text appended to the assistant turn.
+// User turns, including the repair turn, stay exactly as the user wrote them.
+function chatHistory(messages: Message[]): AiMessage[] {
+  return messages.filter((m) => !m.error && (m.content || m.interaction)).map((m) => {
+    const transcript = m.interaction ? transcriptOf(m.interaction) : "";
+    const content = m.content ? (transcript ? `${m.content}\n\n${transcript}` : m.content) : transcript;
+    return { role: m.role, content, ...(m.context ? { context: m.context } : {}) };
+  });
+}
+
 
 function NewConversationDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
   return <div onMouseDownCapture={event => {
@@ -148,7 +184,7 @@ function contextText(context: AiContext | null | undefined) {
   return typeof context?.text === "string" ? context.text : "";
 }
 
-function Conversation({ messages, busy, docName, context, onGoToPage, provider, onSignIn, onSuggestion, suggestions, onSpeak, onRetry, onEdit }: {
+function Conversation({ messages, busy, docName, context, onGoToPage, provider, onSignIn, onSuggestion, suggestions, onSpeak, onRetry, onEdit, onActivityChange }: {
   messages: Message[];
   busy: string | null;
   docName: string;
@@ -161,6 +197,7 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
   onSpeak: (text: string) => void;
   onRetry: (index: number) => void;
   onEdit: (index: number, value: string) => void;
+  onActivityChange: (index: number, patch: Partial<StudyActivityState>) => void;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
@@ -172,6 +209,25 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
     setDraft("");
     onEdit(index, value);
   };
+  const questionOf = (index: number) => index > 0 && messages[index - 1]?.role === "user" ? index - 1 : -1;
+  const editor = (target: number) => <div className="assistant-edit">
+    <textarea aria-label="Edit your question" value={draft} autoFocus rows={3}
+      onChange={event => setDraft(event.target.value)}
+      onKeyDown={event => {
+        if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); saveEdit(target); }
+        if (event.key === "Escape") { event.preventDefault(); cancelEdit(); }
+      }} />
+    <div className="assistant-edit-actions">
+      <button type="button" className="btn ghost" aria-label="Cancel editing question" onClick={cancelEdit}>Cancel</button>
+      <button type="button" className="btn primary" aria-label="Save edited question" disabled={!draft.trim()} onClick={() => saveEdit(target)}>Save</button>
+    </div>
+  </div>;
+  const actions = (target: number) => <div className="assistant-actions">
+    <button type="button" className="assistant-action" aria-label="Retry this question" title="Retry" disabled={!!busy}
+      onClick={() => onRetry(target)}><Icon name="rotateLeft" size={13} /> Retry</button>
+    <button type="button" className="assistant-action" aria-label="Edit this question" title="Edit" disabled={!!busy}
+      onClick={() => { setEditing(target); setDraft(messages[target]?.content ?? ""); }}><Icon name="edit" size={13} /> Edit</button>
+  </div>;
   return <>
     {messages.length === 0 && (
       <div className="ai-empty">
@@ -186,29 +242,11 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
     {messages.map((m, i) => (
       <div key={i} className={`msg ${m.role}`}>
         {m.role === "user" ? (
-          editing === i ? (
-            <div className="assistant-edit">
-              <textarea aria-label="Edit your question" value={draft} autoFocus rows={3}
-                onChange={event => setDraft(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); saveEdit(i); }
-                  if (event.key === "Escape") { event.preventDefault(); cancelEdit(); }
-                }} />
-              <div className="assistant-edit-actions">
-                <button type="button" className="btn ghost" aria-label="Cancel editing question" onClick={cancelEdit}>Cancel</button>
-                <button type="button" className="btn primary" aria-label="Save edited question" disabled={!draft.trim()} onClick={() => saveEdit(i)}>Save</button>
-              </div>
-            </div>
-          ) : (
+          editing === i ? editor(i) : (
             <>
               {m.context && <blockquote>p. {m.context.page}: {contextText(m.context).length > 220 ? contextText(m.context).slice(0, 220) + "…" : contextText(m.context)}</blockquote>}
               <p>{m.content}</p>
-              <div className="assistant-actions">
-                <button type="button" className="assistant-action" aria-label="Retry this question" title="Retry" disabled={!!busy}
-                  onClick={() => onRetry(i)}><Icon name="rotateLeft" size={13} /> Retry</button>
-                <button type="button" className="assistant-action" aria-label="Edit this question" title="Edit" disabled={!!busy}
-                  onClick={() => { setEditing(i); setDraft(m.content); }}><Icon name="edit" size={13} /> Edit</button>
-              </div>
+              {actions(i)}
             </>
           )
         ) : m.error ? (
@@ -220,13 +258,15 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
             {m.error.code === "signed_out" && provider === "chatgpt" && (
               <button className="btn primary" onClick={onSignIn}>Continue with ChatGPT</button>
             )}
+            {questionOf(i) >= 0 && (editing === questionOf(i) ? editor(questionOf(i)) : actions(questionOf(i)))}
           </div>
         ) : m.content || m.interaction ? (
           <>
             {m.content && <Suspense fallback={<p style={{ whiteSpace: "pre-wrap" }}>{m.content}</p>}>
               <AiMarkdown text={m.content} onPage={onGoToPage} />
             </Suspense>}
-            {m.interaction && <InteractiveStudyCard interaction={m.interaction} onGoToPage={onGoToPage} />}
+            {m.interaction && <InteractiveStudyCard interaction={m.interaction} onGoToPage={onGoToPage}
+              onActivityChange={patch => onActivityChange(i, patch)} />}
             {(!busy || i < messages.length - 1) && m.content && <div className="msg-actions"><CopyResponse text={m.content} /><button className="link small" onClick={() => onSpeak(m.content)}>Speak</button></div>}
           </>
         ) : (
@@ -418,6 +458,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const generationSequence = useRef(0);
   const busyRef = useRef<string | null>(null);
   const preparing = useRef<string | null>(null);
+  const streamedText = useRef("");
+  const studyRef = useRef<StudyRequest | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const newConversationRef = useRef<HTMLButtonElement>(null);
@@ -531,27 +573,88 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     return () => { current = false; };
   }, [ai, mode, provider, chatgptConnected]);
 
+  // A bad study response is retried once with the validation error as the newest user turn.
+  const repairStudy = useCallback((study: StudyRequest, error: string) => {
+    const repair: Message = {
+      role: "user",
+      content: `That response wasn't a valid ${study.kind} study activity: ${error.slice(0, 600)}\nReturn only the JSON object for the activity in my previous message.`,
+    };
+    const id = crypto.randomUUID();
+    studyRef.current = { ...study, id, attempts: study.attempts + 1 };
+    streamedText.current = "";
+    preparing.current = null;
+    busyRef.current = id;
+    setBusy(id);
+    setMessages([...study.prior, study.turn, repair, { role: "assistant", content: "" }]);
+    void ai?.ask({ ...study.options, id, messages: chatHistory([...study.prior, study.turn, repair]) });
+  }, [ai]);
+
+  // Parsing happens once, on done: streamed study text is held in a ref so raw JSON never reaches the transcript.
+  const finishStudy = useCallback((id: string) => {
+    const study = studyRef.current;
+    if (!study || study.id !== id) { streamedText.current = ""; return false; }
+    const parsed = parseStudyInteraction(streamedText.current, {
+      kind: study.kind, count: study.count, pageCount: study.pageCount,
+    });
+    streamedText.current = "";
+    if (parsed.ok) {
+      studyRef.current = null;
+      setMessages([...study.prior, study.turn, {
+        role: "assistant", content: studyInteractionSummary(parsed.interaction), interaction: parsed.interaction,
+      }]);
+      return false;
+    }
+    if (study.attempts === 0) {
+      repairStudy(study, parsed.error);
+      return true;
+    }
+    studyRef.current = null;
+    setMessages([...study.prior, study.turn, {
+      role: "assistant", content: "", error: { message: "I couldn't build that activity. Try again or rephrase the request." },
+    }]);
+    return false;
+  }, [repairStudy]);
+
   // Stream answers into the last assistant message.
   useEffect(() => {
     if (!ai) return;
     return ai.onEvent((event) => {
       if (event.type === "notice") { if (event.id === busyRef.current) setWebNotice(event.message ?? ""); return; }
       if (event.id !== busyRef.current) return;
-      setMessages((list) => {
-        const next = list.slice();
-        const last = next[next.length - 1];
-        if (!last || last.role !== "assistant") return list;
-        if (event.type === "delta") next[next.length - 1] = { ...last, content: last.content + (event.text ?? "") };
-        if (event.type === "error") next[next.length - 1] = { ...last, error: { message: event.message ?? "Something went wrong.", code: event.code, link: event.link } };
-        return next;
-      });
-      if (event.type !== "delta") {
+      const study = studyRef.current?.id === event.id ? studyRef.current : null;
+      if (event.type === "delta") {
+        if (study) streamedText.current += event.text ?? "";
+        else setMessages((list) => {
+          const next = list.slice();
+          const last = next[next.length - 1];
+          if (!last || last.role !== "assistant") return list;
+          next[next.length - 1] = { ...last, content: last.content + (event.text ?? "") };
+          return next;
+        });
+        return;
+      }
+      let continued = false;
+      if (event.type === "done" && study) continued = finishStudy(event.id);
+      if (event.type === "error") {
+        studyRef.current = null;
+        streamedText.current = "";
+        setMessages((list) => {
+          const next = list.slice();
+          const last = next[next.length - 1];
+          if (!last || last.role !== "assistant") return list;
+          next[next.length - 1] = { ...last, error: { message: event.message ?? "Something went wrong.", code: event.code, link: event.link } };
+          return next;
+        });
+      }
+      if (!continued) {
+        preparing.current = null;
         busyRef.current = null;
         setBusy(null);
-        if (event.code === "signed_out") void ai.status().then(setStatus);
       }
+      if (event.code === "signed_out") void ai.status().then(setStatus);
     });
-  }, [ai]);
+  }, [ai, finishStudy]);
+
 
   useEffect(() => {
     const el = listRef.current;
@@ -575,6 +678,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   messagesRef.current = messages;
   useEffect(() => () => {
     preparing.current = null;
+    studyRef.current = null;
+    streamedText.current = "";
     const id = busyRef.current;
     if (!id) return;
     busyRef.current = null;
@@ -587,14 +692,31 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (persist) void saveAiHistory(docId, storedMessages(kept), generation);
     }
   }, [ai, docId, persist, generation]);
+  useEffect(() => { studyRef.current = null; streamedText.current = ""; }, [docId]);
   const stop = () => {
     if (!busy) return;
+    studyRef.current = null;
+    streamedText.current = "";
     if (preparing.current !== busy) { void ai?.cancel(busy); return; }
     preparing.current = null;
     busyRef.current = null;
     setBusy(null);
     setMessages(list => list.slice(0, -1));
   };
+
+  const patchActivity = useCallback((index: number, patch: Partial<StudyActivityState>) => {
+    setMessages(list => {
+      const next = list.slice();
+      const message = next[index];
+      if (!message?.interaction) return list;
+      next[index] = {
+        ...message,
+        interaction: { ...message.interaction, activity: { ...message.interaction.activity, ...patch } },
+      };
+      return next;
+    });
+  }, []);
+
 
   const describePage = useCallback(async (page: number) => {
     if (!ai || !vlm || busyRef.current) return;
@@ -631,8 +753,12 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const turn: Message = options?.turn ?? { role: "user", content: question.trim(), ...(context ? { context } : {}) };
     const prompt = turn.content;
     const turnContext = turn.context ?? context;
-    const history = [...prior.filter((m) => !m.error && m.content), turn];
+    const history = chatHistory([...prior, turn]);
+    const intent = detectStudyIntent(prompt);
+    const responseFormat = intent ? { kind: intent, count: questionCountFor(prompt) } : undefined;
     const id = crypto.randomUUID();
+    streamedText.current = "";
+    studyRef.current = null;
     preparing.current = id;
     busyRef.current = id;
     setBusy(id);
@@ -658,24 +784,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       const retrieved = singleDocument && currentDocument.text.trim()
         ? retrieveDocumentContext(wikiInput, prompt, WIKI_QUESTION_CHARS) : null;
       setSuggestions(suggestionsFor(currentDocument.text, turnContext ?? null, prompt));
-
-      const interaction = localStudyInteraction(wikiInput, prompt, retrieved ?? undefined);
-      if (interaction) {
-        if (preparing.current !== id) return;
-        preparing.current = null;
-        busyRef.current = null;
-        setBusy(null);
-        const summary = interaction.empty
-          ? interaction.message ?? "I couldn't build that activity from this document."
-          : `${interaction.title} from this document.`;
-        setMessages(list => {
-          const next = list.slice();
-          const last = next[next.length - 1];
-          if (last?.role === "assistant") next[next.length - 1] = { ...last, content: summary, interaction };
-          return next;
-        });
-        return;
-      }
 
       let document = currentDocument;
       if (singleDocument && retrieved && retrieved.text.trim()) document = { ...currentDocument, text: retrieved.text };
@@ -729,16 +837,26 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }
       if (preparing.current !== id) return;
       preparing.current = null;
-      await ai.ask({ id, provider: askProvider, model,
+      const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
+        provider: askProvider, model,
         baseUrl: mode === "offline" && runtimeChoice === "ollama" ? localModel?.baseUrl : undefined,
         bytes: mode === "offline" ? (runtimeChoice === "bundled" ? offline?.model?.sizeBytes : localModel?.bytes) : undefined,
         contextTokens: mode === "offline" ? 4096 : undefined,
-        document: { name: docName, ...document },
-        messages: history.map(({ role, content, context }) => ({ role, content, ...(context ? { context } : {}) })),
-        webSearch: { mode: effectiveWebModeValue, query: prompt } });
+        document: { name: docName, ...document, ...(responseFormat ? { responseFormat } : {}) },
+        webSearch: { mode: effectiveWebModeValue, query: prompt },
+      };
+      if (intent && responseFormat) {
+        studyRef.current = {
+          id, kind: intent, count: responseFormat.count, pageCount: pdf.numPages,
+          attempts: 0, prior, turn, options,
+        };
+      }
+      await ai.ask({ id, ...options, messages: history });
     } catch (error) {
       if (busyRef.current !== id) return;
       preparing.current = null;
+      studyRef.current = null;
+      streamedText.current = "";
       busyRef.current = null;
       setBusy(null);
       setMessages((list) => {
@@ -1205,7 +1323,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           ready ? (
             <Conversation messages={messages} busy={busy} docName={docName} context={context} onGoToPage={onGoToPage}
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
-              onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} />
+              onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} onActivityChange={patchActivity} />
           ) : offline ? (
             <LocalSetup statuses={localStatuses} offline={offline} runtimeChoice={runtimeChoice} busy={offlineBusy} progress={offlineProgress} error={offlineError} onDownload={() => void downloadOffline()} onCancel={() => void cancelOffline()} onRemove={() => void removeOffline()} onChooseOllama={chooseOllamaRuntime} onChooseBundled={chooseBundledRuntime} onSettings={onSettings} />
           ) : (
@@ -1287,7 +1405,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             )}
             <Conversation messages={messages} busy={busy} docName={docName} context={context} onGoToPage={onGoToPage}
               provider={provider} onSignIn={signIn} onSuggestion={(question) => void send(question)} suggestions={suggestions}
-              onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} />
+              onSpeak={text => void speakReply(text)} onRetry={retryQuestion} onEdit={editQuestion} onActivityChange={patchActivity} />
           </>
         )}
         {setupError && <div className="msg-error"><p>{setupError}</p></div>}
@@ -1452,6 +1570,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       )}
       {confirmNew && createPortal(<NewConversationDialog onCancel={cancelNew} onConfirm={() => {
         setConfirmNew(false);
+        studyRef.current = null;
+        streamedText.current = "";
         setMessages([]);
         inputRef.current?.focus();
       }} />, document.body)}

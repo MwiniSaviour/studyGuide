@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { chatRequest, claudePrompt } = require("./ai-prompt.cjs");
+const { chatRequest, claudePrompt, isResponseFormat } = require("./ai-prompt.cjs");
 const { createOpenRouter } = require("./openrouter.cjs");
 const { createGemini } = require("./gemini.cjs");
 const { createAgy } = require("./agy.cjs");
@@ -576,6 +576,7 @@ function validRequest(req) {
     && (req.webSearch === undefined || (req.webSearch && ["off", "endpoint", "native"].includes(req.webSearch.mode)
       && (req.webSearch.query === undefined || (typeof req.webSearch.query === "string" && req.webSearch.query.length <= 500))))
     && typeof req.document?.name === "string" && typeof req.document.text === "string" && typeof req.document.truncated === "boolean" && typeof req.document.recognized === "boolean"
+    && (req.document.responseFormat === undefined || isResponseFormat(req.document.responseFormat))
     && Array.isArray(req.messages) && req.messages.length > 0 && req.messages.length < 200
     && req.messages.every((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string"
       && (m.context === undefined || (m.role === "user" && typeof m.context?.text === "string" && Number.isSafeInteger(m.context.page) && m.context.page >= 1)))
@@ -813,6 +814,7 @@ function register(handle, send, { confirmLocal } = {}) {
     const notice = (message) => { if (!controller.signal.aborted) send("studyguide:ai-event", { id: req.id, type: "notice", message }); };
     void (async () => {
       let document = { name, text, truncated, recognized };
+      if (req.document.responseFormat !== undefined) document.responseFormat = req.document.responseFormat;
       let native = false;
       if (mode === "endpoint") {
         const query = String(req.webSearch?.query ?? messages.at(-1)?.content ?? "").slice(0, 500);

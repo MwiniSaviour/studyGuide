@@ -5,8 +5,13 @@ import {
   clearDocumentWikiCache,
   getDocumentWiki,
   isCorrectAnswer,
+  isStudyInteractionKind,
+  localStudyInteraction,
+  parseStudyInteraction,
   retrieveDocumentContext,
   scrambleWord,
+  studyInteractionSummary,
+  studyInteractionTranscript,
 } from "./assistantContext";
 import { buildStudyWiki } from "./studyWiki";
 
@@ -114,5 +119,54 @@ describe("local study interactions", () => {
       expect(interaction.empty).toBe(true);
       expect(interaction.message).toMatch(/readable text/i);
     }
+  });
+
+  it("keeps the local builder pure and separate from model results", () => {
+    expect(localStudyInteraction(input, "Explain photosynthesis")).toBeNull();
+    const local = localStudyInteraction(input, "Start a 2-question test");
+    expect(local?.empty).toBe(false);
+    expect(local?.questions).toHaveLength(2);
+  });
+});
+
+describe("re-exported study interaction contract", () => {
+  const raw = "```json\n{\"kind\":\"test\",\"questions\":[{\"prompt\":\"The _____ converts sunlight.\",\"answer\":\"chloroplast\",\"page\":2,\"source\":\"The chloroplast converts sunlight.\"}]}\n```";
+
+  it("parses fenced model output and summarizes it for chat", () => {
+    const parsed = parseStudyInteraction(raw, { kind: "test", count: 5, pageCount: 3 });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(isStudyInteractionKind(parsed.interaction.kind)).toBe(true);
+    expect(parsed.interaction.questions?.[0].id).toBe("question-1");
+    expect(studyInteractionSummary(parsed.interaction)).toBe("Quick test from this document.");
+  });
+
+  it("transcribes correct answers and recorded user results for later questions", () => {
+    const parsed = parseStudyInteraction(raw, { kind: "test", count: 5, pageCount: 3 });
+    if (!parsed.ok) throw new Error(parsed.error);
+    const withActivity = {
+      ...parsed.interaction,
+      activity: { responses: { "question-1": "mitochondria" }, results: { "question-1": false } },
+    };
+    expect(studyInteractionTranscript(withActivity)).toContain("Correct answer: chloroplast");
+    expect(studyInteractionTranscript(withActivity)).toContain("User answer: mitochondria — checked incorrect");
+    expect(studyInteractionTranscript(parsed.interaction)).toContain("User answer: (not answered)");
+  });
+
+  it("transcribes revealed definitions and selected concepts", () => {
+    const definitions = parseStudyInteraction({
+      kind: "definitions",
+      definitions: [{ term: "Chlorophyll", definition: "A green pigment.", page: 2, source: "Chlorophyll is a green pigment." }],
+    }, { kind: "definitions", pageCount: 3 });
+    if (!definitions.ok) throw new Error(definitions.error);
+    expect(studyInteractionTranscript({ ...definitions.interaction, activity: { viewed: ["term-1"] } }))
+      .toContain("Chlorophyll: A green pigment.");
+    const map = parseStudyInteraction({
+      kind: "mindmap",
+      nodes: [{ label: "Photosynthesis", page: 1, snippet: "Plants make glucose." }, { label: "Chlorophyll", page: 2, snippet: "Chlorophyll absorbs light." }],
+    }, { kind: "mindmap", pageCount: 3 });
+    if (!map.ok) throw new Error(map.error);
+    expect(studyInteractionTranscript({ ...map.interaction, activity: { selected: "node-1" } }))
+      .toContain("Selected concept: Chlorophyll");
   });
 });
