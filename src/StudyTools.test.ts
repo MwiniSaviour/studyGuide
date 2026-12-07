@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { ExamPaper, ExamQuestion, ScoreResult } from "./examSchema";
+import { pagesFromDocumentText } from "./documentText";
 import { appendQuizAttempt, getDocumentStudy, getStudyActivities, updateDocumentStudy, type TestAttempt } from "./study";
 import {
   acceptsImageAnswer,
@@ -13,9 +14,11 @@ import {
   criteriaForMode,
   explainFor,
   filterTestAttempts,
+  parseTestPages,
   scoreObjective,
   StudyTools,
   testLabels,
+  type TestGenerationRequest,
   type TestHandoff,
 } from "./StudyTools";
 
@@ -123,6 +126,21 @@ describe("Test mode labels", () => {
   });
 });
 
+describe("test page range", () => {
+  it("parses pages, ranges and clamps them to the document", () => {
+    expect(parseTestPages("1-3, 5, 2, 99", 4)).toEqual([1, 2, 3]);
+    expect(parseTestPages("", 10)).toBeNull();
+    expect(parseTestPages("abc", 10)).toBeNull();
+    expect(parseTestPages("6-4", 10)).toBeNull();
+  });
+
+  it("keeps only the selected page blocks in the test document", () => {
+    const text = "[Page 1]\nfirst\n\n[Page 2]\nsecond\n\n[Page 3]\nthird\n\n";
+    expect(pagesFromDocumentText(text, [2])).toBe("[Page 2]\nsecond\n\n");
+    expect(pagesFromDocumentText(text, null)).toBe(text);
+  });
+});
+
 describe("question count", () => {
   it("clamps the shared input to the blueprint bounds", () => {
     expect(clampQuestionCount("quiz", "basic", 0)).toBe(1);
@@ -220,12 +238,14 @@ describe("image answers", () => {
 let root: Root;
 let container: HTMLElement;
 let onContinueInAskAI: ReturnType<typeof vi.fn<(handoff: TestHandoff) => void>>;
+let onGenerateTest: ReturnType<typeof vi.fn<(request: TestGenerationRequest) => Promise<ExamPaper | null>>>;
 
 beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
   onContinueInAskAI = vi.fn<(handoff: TestHandoff) => void>();
+  onGenerateTest = vi.fn(async () => paperFor([mcq]));
 });
 
 afterEach(() => {
@@ -238,6 +258,8 @@ const mounting = async (
   generationRequest: { tab: "quiz" | "exam"; id: number; examType?: "basic" | "standard" } | null,
   options: { docId?: string; persist?: boolean; paper?: ExamPaper } = {},
 ) => {
+  onGenerateTest.mockClear();
+  onGenerateTest.mockImplementation(async () => options.paper ?? paperFor([mcq]));
   await act(async () => {
     root.render(createElement(StudyTools, {
       pdf: { numPages: 3 } as never,
@@ -247,7 +269,7 @@ const mounting = async (
       onGoToPage: vi.fn(),
       onRecognizeText: vi.fn(),
       generationRequest,
-      onGenerateTest: async () => options.paper ?? paperFor([mcq]),
+      onGenerateTest,
       onScoreItem: async () => null,
       onContinueInAskAI,
       imageScoringSupported: false,
@@ -278,12 +300,15 @@ const settle = async () => {
 };
 
 describe("Test surface", () => {
-  it("shows the Test heading, a mode toggle and the marking criteria button", async () => {
+  it("shows the Test heading, a mode toggle on the same row and page controls", async () => {
     await mounting(null);
     expect(container.querySelector("h2")?.textContent).toBe("Test");
+    expect(container.querySelector(".study-tool-title .study-mode-toggle")).toBeTruthy();
     expect(button("Practice quiz")).toBeTruthy();
     expect(button("Practice examination")).toBeTruthy();
-    expect(button("Marking criteria")).toBeTruthy();
+    expect(container.querySelector('input[aria-label="Pages"]')).toBeTruthy();
+    expect(button("Whole document")).toBeTruthy();
+    expect(button("Marking criteria")).toBeFalsy();
     expect(button("Make a new quiz")).toBeTruthy();
   });
 
@@ -296,10 +321,15 @@ describe("Test surface", () => {
     expect(document.body.textContent).not.toContain("Make a new quiz");
   });
 
-  it("opens the rubric modal from the criteria button", async () => {
+  it("sends only the chosen pages when generating a paper", async () => {
     await mounting(null);
-    await click(button("Marking criteria"));
-    expect(document.body.textContent).toContain("Every item is objective");
+    const input = container.querySelector('input[aria-label="Pages"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "2-3");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(button("Make a new quiz"));
+    expect(onGenerateTest.mock.calls[0][0].pages).toEqual([2, 3]);
   });
 
   it("offers Explain and hands the paper transcript off to Ask AI", async () => {

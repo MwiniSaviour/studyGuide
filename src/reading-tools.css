@@ -2430,12 +2430,15 @@
 .study-tool-error p { margin: 0; }
 .study-tool-error .link { padding: 6px 0 0; color: var(--accent-text); }
 
-.study-test-head { display: flex; align-items: center; }
 .study-mode-row { display: flex; align-items: center; gap: 8px; }
 .study-mode-toggle { display: flex; padding: 2px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); }
 .study-mode-toggle button { padding: 5px 9px; border-radius: 6px; color: var(--text-2); font-size: 11.5px; }
 .study-mode-toggle button.active { background: var(--active); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.study-criteria-button { flex: none; color: var(--accent-text) !important; }
+.study-tool-title .study-mode-toggle { margin-left: auto; }
+.study-test-setup { display: grid; grid-template-columns: 1fr 1.4fr auto; align-items: end; gap: 8px; }
+.study-test-setup .study-quiz-limit { margin: 0; flex-direction: column; align-items: stretch; gap: 4px; }
+.study-test-setup .study-quiz-limit input { width: 100%; }
+.study-test-setup .link { margin-bottom: 7px; white-space: nowrap; }
 .study-end-button { flex: none; color: var(--accent-text) !important; }
 .study-cancel-button { flex: none; color: var(--text-2) !important; }
 .study-end-button:disabled { opacity: .5; cursor: default; }
@@ -2454,14 +2457,7 @@
 .study-explain-actions, .study-feedback-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .study-insights { display: grid; gap: 8px; padding: 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); }
 .study-insight-grid { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-2); font-size: 11px; }
-.study-criterion-averages { margin: 0; padding-left: 16px; color: var(--text-2); font-size: 11px; }
-.study-criteria-body { display: grid; gap: 10px; font-size: 11.5px; line-height: 1.5; }
-.study-criteria-body p { margin: 0; color: var(--text-2); }
-.study-criteria-rubric { display: grid; gap: 4px; }
-.study-criteria-rubric ul { margin: 0; padding-left: 17px; }
-.study-criteria-rubric small { display: block; color: var(--text-3); }
 .study-review-answer { display: grid; gap: 2px; color: var(--text-2); font-size: 11.5px; }
-.study-review-criteria { margin: 0; padding-left: 16px; color: var(--text-3); font-size: 11px; }
 
 @media (max-width: 900px) {
   .study-panel { width: min(336px, 100%); }

@@ -34,4 +34,13 @@ export function documentText(pdf: PDFDocumentProxy) {
   return text;
 }
 
+export function pagesFromDocumentText(text: string, pages: number[] | null | undefined) {
+  if (!pages?.length) return text;
+  const wanted = new Set(pages);
+  return text.split(/(?=\[Page \d+\]\n)/).filter(part => {
+    const match = /^\[Page (\d+)\]/.exec(part);
+    return !!match && wanted.has(Number(match[1]));
+  }).join("");
+}
+
 export { MAX_DOC_CHARS };

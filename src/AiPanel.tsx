@@ -23,7 +23,7 @@ import {
 } from "./examSchema";
 
 import type { StudyCourse } from "./study";
-import { documentText, MAX_DOC_CHARS } from "./documentText";
+import { documentText, MAX_DOC_CHARS, pagesFromDocumentText } from "./documentText";
 import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
 import { useOutsideClose } from "./useOutsideClose";
 import { InteractiveStudyCard } from "./InteractiveStudyCard";
@@ -857,15 +857,17 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const generateTestPaper = useCallback(async (request: TestGenerationRequest): Promise<ExamPaper | null> => {
     if (!ai || !ready) return null;
     const extracted = await documentText(pdf);
-    if (!extracted.text.trim()) return null;
+    const text = pagesFromDocumentText(extracted.text, request.pages);
+    if (!text.trim()) return null;
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model,
-      document: { name: docName, ...extracted, responseFormat },
+      document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat },
       webSearch: { mode: effectiveWebModeValue, query: `${request.mode} ${request.examType} paper` },
     };
+    const scope = request.pages?.length ? ` from pages ${request.pages.join(", ")}` : " from this document";
     const messages: AiMessage[] = [{ role: "user", content:
-      `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions from this document. Return a single JSON paper object and nothing else.` }];
+      `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Return a single JSON paper object and nothing else.` }];
     return new Promise<ExamPaper | null>(resolve => runExamAsk({
       id: crypto.randomUUID(), phase: "paper", attempts: 0,
       expected: { mode: request.mode, examType: request.examType, count: request.count, pageCount: pdf.numPages },

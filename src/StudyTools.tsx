@@ -49,6 +49,7 @@ export interface TestGenerationRequest {
   mode: TestMode;
   examType: ExamType;
   count: number;
+  pages?: number[] | null;
 }
 
 export interface TestScoreRequest {
@@ -69,7 +70,7 @@ interface Props {
   tab: StudyTab;
   onGoToPage: (page: number) => void;
   onRecognizeText: () => void;
-  generationRequest: { tab: "quiz" | "exam" | "flashcards"; id: number; mode?: TestMode; examType?: ExamType; count?: number } | null;
+  generationRequest: { tab: "quiz" | "exam" | "flashcards"; id: number; mode?: TestMode; examType?: ExamType; count?: number; pages?: number[] | null } | null;
   onGenerateTest?: (request: TestGenerationRequest) => Promise<ExamPaper | null>;
   onScoreItem?: (request: TestScoreRequest) => Promise<ScoreResult | null>;
   onContinueInAskAI?: (handoff: TestHandoff) => void;
@@ -85,7 +86,6 @@ export interface TestLabels {
   end: string;
   cancel: string;
   lastResult: string;
-  criteria: string;
   insights: string;
 }
 
@@ -98,7 +98,6 @@ export function testLabels(mode: TestMode): TestLabels {
     end: "End quiz",
     cancel: "Cancel quiz",
     lastResult: "Last result",
-    criteria: "Marking criteria",
     insights: "Performance & insights",
   } : {
     mode: "Practice examination",
@@ -108,7 +107,6 @@ export function testLabels(mode: TestMode): TestLabels {
     end: "End examination",
     cancel: "Cancel examination",
     lastResult: "Last result",
-    criteria: "Marking criteria",
     insights: "Performance & insights",
   };
 }
@@ -117,6 +115,20 @@ export function clampQuestionCount(mode: TestMode, examType: ExamType, value: nu
   const blueprint = blueprints[blueprintKeyFor(mode, examType)];
   const bounded = Math.min(30, Math.max(1, Math.trunc(Number(value)) || 1));
   return Math.min(blueprint.maxQuestions, Math.max(blueprint.minQuestions, questionCountForExam(mode, bounded)));
+}
+
+export function parseTestPages(input: string, pageCount: number): number[] | null {
+  const pages = new Set<number>();
+  for (const entry of input.split(/[,\s]+/)) {
+    if (!entry) continue;
+    const match = /^(\d+)(?:-(\d+))?$/.exec(entry);
+    if (!match) continue;
+    const start = Number(match[1]);
+    const end = match[2] ? Number(match[2]) : start;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) continue;
+    for (let page = Math.max(1, start); page <= Math.min(pageCount, end); page++) pages.add(page);
+  }
+  return pages.size ? [...pages].sort((a, b) => a - b) : null;
 }
 
 export function filterTestAttempts(attempts: TestAttempt[], mode: TestMode, examType: ExamType = "standard"): TestAttempt[] {
@@ -265,13 +277,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [reviewing, setReviewing] = useState(false);
   const [summaryIndex, setSummaryIndex] = useState(0);
   const [quizLimit, setQuizLimit] = useState(8);
+  const [pageSelection, setPageSelection] = useState("");
   const [reviewAttempt, setReviewAttempt] = useState<TestAttempt | null>(null);
-  const [criteriaOpen, setCriteriaOpen] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [explainIndex, setExplainIndex] = useState<number | null>(null);
   const [insights, setInsights] = useState<StudyInsights | null>(null);
   const [imageAnswer, setImageAnswer] = useState<string | null>(null);
   const labels = testLabels(mode);
+  const selectedPages = parseTestPages(pageSelection, pdf.numPages);
   const activePaper = study?.paper && study.paper.mode === mode && (mode === "quiz" || study.paper.examType === examType) ? study.paper : null;
   const questions: (StudyQuestion | ExamQuestion)[] = activePaper?.questions ?? (mode === "quiz" ? study?.quiz ?? [] : []);
   const reviewQuestions = reviewAttempt?.questions ?? [];
@@ -420,7 +433,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     }
   };
 
-  const generateTest = async (request: TestGenerationRequest = { mode, examType, count: quizLimit }) => {
+  const generateTest = async (request: TestGenerationRequest = { mode, examType, count: quizLimit, pages: selectedPages }) => {
     if (!onGenerateTest) {
       setError("Ask AI must be available to generate a test.");
       return;
@@ -429,9 +442,9 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setGenerating(true);
     setError("");
     try {
-      const paper = await onGenerateTest({ mode: request.mode, examType: request.examType, count });
+      const paper = await onGenerateTest({ mode: request.mode, examType: request.examType, count, pages: request.pages ?? selectedPages });
       if (!paper) {
-        setError("A valid paper couldn't be generated. Check your connection and try again.");
+        setError("Couldn't generate a paper. Try again.");
         return;
       }
       await save(current => ({ ...current, paper, quizLimit: count }));
@@ -508,8 +521,8 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     if (!generationRequest || generationRequest.id === lastGeneration.current) return;
     lastGeneration.current = generationRequest.id;
     if (generationRequest.tab === "flashcards") void generateFlashcards();
-    if (generationRequest.tab === "quiz") void generateTest({ mode: "quiz", examType: "basic", count: generationRequest.count ?? quizLimit });
-    if (generationRequest.tab === "exam") void generateTest({ mode: "exam", examType: generationRequest.examType ?? "standard", count: generationRequest.count ?? quizLimit });
+    if (generationRequest.tab === "quiz") void generateTest({ mode: "quiz", examType: "basic", count: generationRequest.count ?? quizLimit, pages: generationRequest.pages ?? selectedPages });
+    if (generationRequest.tab === "exam") void generateTest({ mode: "exam", examType: generationRequest.examType ?? "standard", count: generationRequest.count ?? quizLimit, pages: generationRequest.pages ?? selectedPages });
   }, [generationRequest?.id]);
 
   const startTest = (nextQuestions = questions, paperId = activePaper?.id) => {
@@ -749,14 +762,21 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     </button>
   );
 
-  const quizLimitControl = (
-    <label className="study-quiz-limit">
-      Questions
-      <input type="number" min={1} max={30} value={quizLimit}
-        aria-label="Number of questions"
-        onChange={event => { setQuizLimit(clampQuestionCount(mode, examType, Number(event.target.value))); }} />
-      {mode === "exam" && examType === "basic" && <small>Maximum 15 for entrance papers</small>}
-    </label>
+  const setupControls = (
+    <div className="study-test-setup">
+      <label className="study-quiz-limit">
+        Questions
+        <input type="number" min={1} max={30} value={quizLimit}
+          aria-label="Number of questions"
+          onChange={event => { setQuizLimit(clampQuestionCount(mode, examType, Number(event.target.value))); }} />
+      </label>
+      <label className="study-quiz-limit">
+        Pages
+        <input type="text" value={pageSelection} placeholder="Whole document" aria-label="Pages"
+          onChange={event => setPageSelection(event.target.value)} />
+      </label>
+      <button type="button" className="link small" onClick={() => setPageSelection("")}>Whole document</button>
+    </div>
   );
 
   const attempts = filterTestAttempts(study.quizHistory, mode, examType);
@@ -791,30 +811,8 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
         <span>Standard <strong>{insights.examByType.standard.accuracy === null ? "—" : `${insights.examByType.standard.accuracy}%`}</strong></span>
         <span>Image-scored <strong>{insights.imageScoringCount}</strong></span>
       </div>
-      {Object.entries(insights.criterionAverages).length > 0 && (
-        <ul className="study-criterion-averages">
-          {Object.entries(insights.criterionAverages).map(([id, value]) => (
-            <li key={id}><span>{criterionLabels[id] ?? id}</span><strong>{value.average}% of {value.max} marks</strong></li>
-          ))}
-        </ul>
-      )}
     </div>
   ) : null;
-
-  const criteriaPanel = criteriaOpen ? createPortal(
-    <Modal title={`${labels.mode} · ${labels.criteria}`} onClose={() => setCriteriaOpen(false)}>
-      <div className="study-criteria-body">
-        <p>{criteriaForMode(mode, examType, activePaper).note}</p>
-        {criteriaForMode(mode, examType, activePaper).rubrics.map(rubric => (
-          <div className="study-criteria-rubric" key={rubric.id}>
-            <strong>{rubric.label} · {rubric.total} marks</strong>
-            <ul>{rubric.criteria.map(criterion => (
-              <li key={criterion.id}><span>{criterion.label} — {criterion.max} marks</span><small>{criterion.description}</small></li>
-            ))}</ul>
-          </div>
-        ))}
-      </div>
-    </Modal>, document.body) : null;
 
   const cancelConfirmPanel = confirmCancel ? createPortal(
     <Modal title={`${labels.cancel}?`} onClose={() => setConfirmCancel(false)}>
@@ -836,9 +834,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
         <strong>Explain · page {detail.page}</strong>
         <p className="study-explain-text">{detail.explanation}</p>
         <p className="study-explain-answer">Answer: {detail.answer}</p>
-        {detail.criteria.length > 0 && <ul className="study-explain-criteria">
-          {detail.criteria.map((criterion, index) => <li key={`${criterion}-${index}`}>{criterion}</li>)}
-        </ul>}
         <div className="study-explain-actions">
           <button className="link small" onClick={() => reveal(detail.page, detail.answer)}>
             <Icon name="file" size={13} /> page {detail.page}
@@ -864,26 +859,20 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
           <div className="study-tool-title">
             <span className="study-tool-icon"><Icon name="check" size={16} /></span>
             <div><h2>Test</h2></div>
-          </div>
-          <div className="study-test-head">
-            <div className="study-mode-row">
-              <div className="study-mode-toggle" role="group" aria-label="Test mode">
-                <button aria-pressed={mode === "quiz"} className={mode === "quiz" ? "active" : ""}
-                  onClick={() => { resetTestState(); setMode("quiz"); }}>Practice quiz</button>
-                <button aria-pressed={mode === "exam"} className={mode === "exam" ? "active" : ""}
-                  onClick={() => { resetTestState(); setMode("exam"); }}>Practice examination</button>
-              </div>
-              <button className="link small study-criteria-button" aria-expanded={criteriaOpen}
-                onClick={() => setCriteriaOpen(value => !value)}>{labels.criteria}</button>
-              {runningTest && !reviewing && (
-                <>
-                  <button className="link small study-end-button" aria-label={labels.end} disabled={scoring}
-                    onClick={() => { void finishTest(); }}>{labels.end}</button>
-                  <button className="link small study-cancel-button" aria-label={labels.cancel}
-                    onClick={() => setConfirmCancel(true)}>{labels.cancel}</button>
-                </>
-              )}
+            <div className="study-mode-toggle" role="group" aria-label="Test mode">
+              <button aria-pressed={mode === "quiz"} className={mode === "quiz" ? "active" : ""}
+                onClick={() => { resetTestState(); setMode("quiz"); }}>Practice quiz</button>
+              <button aria-pressed={mode === "exam"} className={mode === "exam" ? "active" : ""}
+                onClick={() => { resetTestState(); setMode("exam"); }}>Practice examination</button>
             </div>
+            {runningTest && !reviewing && (
+              <>
+                <button className="link small study-end-button" aria-label={labels.end} disabled={scoring}
+                  onClick={() => { void finishTest(); }}>{labels.end}</button>
+                <button className="link small study-cancel-button" aria-label={labels.cancel}
+                  onClick={() => setConfirmCancel(true)}>{labels.cancel}</button>
+              </>
+            )}
           </div>
           {mode === "exam" && (
             <div className="study-mode-row">
@@ -970,10 +959,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             </div>
           ) : !runningTest && !reviewing && questions.length === 0 ? (
             <div className="study-tool-empty">
-              <p>{mode === "exam"
-                ? "Generate a model examination from the text in this document. Your paper and results stay on this device."
-                : "Make a self-check quiz from the text in this document. Your questions stay on this device."}</p>
-              {quizLimitControl}
+              {setupControls}
               {actionButton(labels.makeNew, () => void generateTest())}
               {historyList}
             </div>
@@ -998,14 +984,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                           : typeof reviewAnswers[index] === "object" ? "Image answer"
                             : String(reviewAnswers[index])}</small>
                         {result && <span>{result.total}/{result.max} marks · {result.confidence} confidence{result.needsReview ? " · needs review" : ""}</span>}
-                        {result && result.criterionScores.length > 0 && (
-                          <ul className="study-review-criteria">
-                            {result.criterionScores.map(criterion => (
-                              <li key={criterion.id}>{criterionLabels[criterion.id] ?? criterion.label}: {criterion.marks}/{criterion.max}
-                                {criterion.evidence ? ` — ${criterion.evidence}` : ""}</li>
-                            ))}
-                          </ul>
-                        )}
                       </div>
                     )}
                     <button className="link small" aria-expanded={explainIndex === index} onClick={() => setExplainIndex(explainIndex === index ? null : index)}>
@@ -1028,13 +1006,12 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             <div className="study-tool-empty">
               <strong>{questions.length} questions</strong>
               <p>{labels.lastResult}: {attempts[0]?.correct ?? 0} of {attempts[0]?.total ?? 0} marks</p>
-              {quizLimitControl}
+              {setupControls}
               <button className="study-generate" onClick={() => startTest()}>{labels.start}</button>
               {actionButton(labels.makeNew, () => void generateTest())}
               {historyList}
             </div>
           )}
-          {criteriaPanel}
           {cancelConfirmPanel}
         </section>
       )}
@@ -1132,7 +1109,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       {error && <div className="study-tool-error" role="alert">
         <p>{error}</p>
         {error.startsWith("No searchable text") && <button className="link small" onClick={onRecognizeText}>Recognize text</button>}
-        {error.startsWith("A valid paper") && <button className="link small" onClick={() => void generateTest()}>Retry</button>}
+        {error.startsWith("Couldn't generate") && <button className="link small" onClick={() => void generateTest()}>Retry</button>}
       </div>}
     </div>
   );
