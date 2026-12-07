@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CourseOrganizer } from "./CourseOrganizer";
 import { Icon } from "./icons";
 import { getStudyWorkspace, normalizeCourseUrl, updateStudyWorkspace, type StudyCourse, type StudyDocument } from "./study";
@@ -17,9 +17,10 @@ interface Props {
   onCourseChange: (course: StudyCourse | null) => void;
   onPickFolder: () => Promise<FolderSelection | null>;
   onImportFolder: (courseId: string, selection: FolderSelection, selected: Set<string>) => Promise<{ imported: number; skipped: number }>;
+  onImportFiles: (files: FileList, courseId: string) => void;
 }
 
-export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, onOpenLink, onCourseChange, onPickFolder, onImportFolder }: Props) {
+export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, onOpenLink, onCourseChange, onPickFolder, onImportFolder, onImportFiles }: Props) {
   const [courses, setCourses] = useState<StudyCourse[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [expanded, setExpanded] = useState<string[]>([]);
@@ -28,6 +29,8 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [addingLinkTo, setAddingLinkTo] = useState("");
+  const [addTarget, setAddTarget] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
   const [linkName, setLinkName] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
   const [linkError, setLinkError] = useState("");
@@ -154,6 +157,14 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
 
   return (
     <div className="study-library">
+      <input ref={fileInput} hidden type="file" multiple
+        accept={window.studyGuideDesktop ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx"}
+        onChange={event => {
+          const files = event.currentTarget.files;
+          if (files?.length && addTarget) onImportFiles(files, addTarget);
+          event.currentTarget.value = "";
+          setAddTarget("");
+        }} />
       <header className="study-library-head">
         <span><Icon name="book" size={15} /> Library (Courses)</span>
         <span className="study-library-actions">
@@ -244,6 +255,19 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
                       <Icon name="link" size={13} /> Add link
                     </button>
                   )}
+                  <div className="study-add-wrap">
+                    <button className="study-add-document" onClick={() => setAddTarget(addTarget === course.id ? "" : course.id)}>
+                      <Icon name="upload" size={13} /> Add file or folder
+                    </button>
+                    {addTarget === course.id && <div className="study-add-menu">
+                      <button type="button" onClick={() => { setAddTarget(course.id); fileInput.current?.click(); }}>
+                        <Icon name="file" size={13} /> Files
+                      </button>
+                      <button type="button" onClick={() => { setAddTarget(""); void chooseFolder(course.id); }}>
+                        <Icon name="folder" size={13} /> Folder
+                      </button>
+                    </div>}
+                  </div>
                   {canSaveCurrent && !course.documents.some(document => document.id === currentDocument.id) && (
                     <button className="study-add-document" onClick={() => void addDocument(course.id, currentDocument)}>
                       <Icon name="plus" size={13} /> Add current document
@@ -262,3 +286,4 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
     </div>
   );
 }
+

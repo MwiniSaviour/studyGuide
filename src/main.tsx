@@ -9,6 +9,9 @@ import "./reading-tools.css";
 
 installMobileDesktop();
 
+const savedTheme = localStorage.getItem("studyguide:theme");
+document.documentElement.dataset.theme = ["light", "dark", "porcelain", "midnight"].includes(savedTheme ?? "") ? savedTheme! : "midnight";
+
 const root = document.getElementById("root")!;
 const reader = (window.frameElement as ReaderFrame | null)?.readerContext;
 if (reader) {
@@ -32,3 +35,4 @@ if (reader) {
 } else {
   void new DocumentTabs(root).start();
 }
+

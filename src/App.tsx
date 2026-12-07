@@ -261,7 +261,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   });
   const [searchOpen, setSearchOpen] = useState(false);
   const [find, setFind] = useState<FindResult>({ current: 0, total: 0, state: null });
-  const [theme, setTheme] = useState(document.documentElement.dataset.theme || "light");
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme || "midnight");
   const [spread, setSpread] = useState(() => readSetting("studyguide:spread") === "1");
   const spreadRef = useRef(spread);
   spreadRef.current = spread;
@@ -1931,7 +1931,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             onTab={setSidebarTab}
             courses={<StudyLibrary currentDocument={{ id: doc.id, name: doc.name }} canSaveCurrent={persistRef.current}
               onOpenDocument={openCourseDocument} onOpenLink={openCourseLink} onCourseChange={selectStudyCourse}
-              onPickFolder={pickCourseFolder} onImportFolder={importFolderToCourse} />}
+              onPickFolder={pickCourseFolder} onImportFolder={importFolderToCourse} onImportFiles={(files, courseId) => openFiles(files, courseId)} />}
             noteCount={markup.marks.filter((m) => m.type === "highlight").length}
             notes={
               <NotesPanel
@@ -2298,4 +2298,6 @@ function IconButton({ icon, label, onClick, active }: { icon: IconName; label: s
     </button>
   );
 }
+
+
 

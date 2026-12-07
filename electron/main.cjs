@@ -264,7 +264,7 @@ function createWindow() {
         y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - Math.min(bounds.height, area.height))) }, maximized: saved.maximized === true };
     }
   } catch {}
-  const theme = "dark"; // the page reports its real theme on load via studyguide:theme
+  const theme = "midnight"; // the page reports its real theme on load via studyguide:theme
   win = new BrowserWindow({
     width: 1360,
     height: 900,
@@ -722,4 +722,5 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => { if (!IS_MAC) app.quit(); });
   app.on("activate", () => { if (app.isReady() && !win) createWindow(); });
 }
+
 

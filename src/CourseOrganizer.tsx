@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { Icon } from "./icons";
 import type { CourseTreeNode, StudyCourse, StudyDocument } from "./study";
 import { addFolder, deleteFolder, fileDocumentIds, folderPaths, moveFile, renameFolder } from "./courseTree";
@@ -38,7 +38,7 @@ export function CourseOrganizer({ course, onOpenDocument, onRemoveDocument, onUp
   const renderFolder = (node: Extract<CourseTreeNode, { kind: "folder" }>, depth: number) => {
     const isOpen = open.has(node.id);
     return <div key={node.id}>
-      <div className="library-folder-row" style={{ paddingLeft: 8 + depth * 14 }}
+      <div className="library-folder-row" style={{ paddingLeft: 8 + depth * 14, "--depth": depth } as CSSProperties}
         onDragOver={event => event.preventDefault()}
         onDrop={event => {
           event.preventDefault();
@@ -81,7 +81,7 @@ export function CourseOrganizer({ course, onOpenDocument, onRemoveDocument, onUp
   const renderFile = (id: string, name: string, path: string, depth: number) => (
     <div className="library-document-item library-tree-file" key={`${id}-${path}`} draggable
       onDragStart={event => event.dataTransfer.setData("text/course-document", id)}
-      style={{ paddingLeft: 8 + depth * 14 }}>
+      style={{ paddingLeft: 8 + depth * 14, "--depth": depth } as CSSProperties}>
       <button className="library-document-row" title={path} onClick={() => {
         const document = documents.get(id);
         if (document) onOpenDocument(document);
@@ -110,3 +110,4 @@ export function CourseOrganizer({ course, onOpenDocument, onRemoveDocument, onUp
     {!course.documents.length && !tree.length && <p className="library-course-empty">Import a file or folder to start studying.</p>}
   </div>;
 }
+
