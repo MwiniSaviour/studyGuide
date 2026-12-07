@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   EventBus,
   LinkTarget,
@@ -37,6 +38,7 @@ import { imageRegions, trackPageImages } from "./nightImages";
 import { recognizeScannedPages } from "./pageOcr";
 import { scanLanguagesFrom } from "./scanLanguage";
 import { ImageMenu, ImageViewer, type ImageTarget } from "./ImageViewer";
+import { pageTextFromDocument, type ImageSelection } from "./imageSelection";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
 import { IS_MAC, keys } from "./platform";
 import { AiPanel, forgetClearedChats, type AiContext } from "./AiPanel";
@@ -360,6 +362,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const [highlightMenu, setHighlightMenu] = useState<{ id: string; rect: { left: number; top: number; right: number; bottom: number } } | null>(null);
   const [imageMenu, setImageMenu] = useState<{ target: ImageTarget; x: number; y: number } | null>(null);
   const [imageView, setImageView] = useState<ImageTarget | null>(null);
+  const [imageAssistant, setImageAssistant] = useState<QuickPassage | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [aiContext, setAiContext] = useState<AiContext | null>(null);
@@ -1123,7 +1126,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       container.removeEventListener("scroll", onScroll);
     };
   }, [container]);
-  useEffect(() => { setImageMenu(null); setImageView(null); }, [doc]);
+  useEffect(() => { setImageMenu(null); setImageView(null); setImageAssistant(null); }, [doc]);
   const menuMark = highlightMenu ? markup.marks.find((m) => m.id === highlightMenu.id) : undefined;
 
   const removeHighlight = (id: string) => {
@@ -1139,6 +1142,26 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     setAiOpen(true);
     setHistoryOpen(false);
     document.getSelection()?.removeAllRanges();
+  };
+
+  const openImageAssistant = async (selection: ImageSelection) => {
+    const current = docRef.current;
+    let pageText = "";
+    let pageTruncated = false;
+    let pageRecognized = false;
+    if (current) {
+      try {
+        const text = await documentText(current.pdf);
+        if (docRef.current !== current) return;
+        pageText = pageTextFromDocument(text.text, selection.pageNumber);
+        pageTruncated = text.truncated;
+        pageRecognized = text.recognized;
+      } catch {
+        // The image note still tells the model that the crop wasn't visually interpreted.
+      }
+    }
+    setImageAssistant({ text: "", page: selection.pageNumber, image: selection,
+      pageText, pageTruncated, pageRecognized });
   };
 
   useEffect(() => setContainer(containerRef.current), []);
@@ -2245,7 +2268,21 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       {/* Closing goes back to Settings, where the changelog is opened from. */}
       {dialog === "changelog" && <ChangelogDialog onClose={() => setDialog("settings")} />}
       {dialog === "upgrade" && <ChangelogDialog upgradeNotes={upgradeNotes} onClose={() => setDialog(null)} />}
-      {doc && imageView && <ImageViewer pdf={doc.pdf} target={imageView} onClose={() => setImageView(null)} />}
+      {doc && imageView && <ImageViewer pdf={doc.pdf} target={imageView}
+        onClose={() => { setImageView(null); setImageAssistant(null); }}
+        assistantOpen={!!imageAssistant}
+        onAsk={selection => void openImageAssistant(selection)}
+        onDiscuss={selection => void openImageAssistant(selection)} />}
+      {imageAssistant && createPortal(
+        <div className="image-assistant-layer">
+          <QuickDiscuss
+            key={`image:${imageAssistant.page}:${imageAssistant.image?.dataUrl.slice(0, 48) ?? ""}`}
+            passage={imageAssistant}
+            stageWidth={window.innerWidth}
+            stageHeight={window.innerHeight}
+            onClose={() => setImageAssistant(null)} />
+        </div>,
+        document.body)}
       {dialog === "url" && <OpenUrlDialog key={linkDraft} initial={linkDraft} onClose={() => setDialog(null)} onSubmit={(url) => { setDialog(null); tabs.open([{ kind: "url", name: new URL(url).hostname, url, courseId: urlCourseId }]); }} />}
       {active && doc && !contentEditing && tool === "select" && !dialog && !signing && !imageView && !pending && viewerRef.current && busRef.current &&
         <SignatureFields key={doc.id} pdf={doc.pdf} viewer={viewerRef.current} bus={busRef.current}

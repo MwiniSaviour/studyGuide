@@ -1,0 +1,119 @@
+/* Image region selection in the full-window image viewer. */
+.image-viewer.selecting .image-viewer-canvas {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+/* Keep the viewer's toolbar above the selection's dimming shadow. */
+.image-viewer-bar {
+  position: relative;
+  z-index: 66;
+}
+
+.image-selection {
+  position: fixed;
+  z-index: 65;
+  border: 1.5px solid var(--accent, #d97757);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent, #d97757) 16%, transparent);
+  box-shadow: 0 0 0 9999px rgba(8, 8, 10, 0.3);
+  pointer-events: none;
+}
+
+.image-selection-bar {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--line-strong, #cfcac2) 72%, transparent);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  box-shadow: 0 12px 32px -14px rgba(0, 0, 0, 0.55);
+}
+
+.image-selection-bar .pop-btn {
+  color: var(--text, #24221f);
+}
+
+.image-selection-bar .pop-btn:focus-visible,
+.image-selection-bar .pop-btn.icon-only:focus-visible {
+  outline: 2px solid var(--accent, #d97757);
+  outline-offset: 2px;
+}
+
+.image-selection-hint,
+.image-selection-error {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 70;
+  transform: translateX(-50%);
+  max-width: min(420px, calc(100vw - 32px));
+  margin: 0;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.image-selection-hint {
+  color: #eee;
+  background: rgba(20, 20, 24, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.image-selection-error {
+  color: #fff;
+  background: color-mix(in srgb, #b93b32 88%, transparent);
+}
+
+/* Sits above the full-window image viewer; only the assistant panel takes pointer events. */
+.image-assistant-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+}
+
+.image-assistant-layer .quick-discuss {
+  pointer-events: auto;
+}
+
+.quick-discuss-image {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex: none;
+  margin: 0 14px 10px;
+  padding: 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-soft) 34%, var(--surface-2));
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 48%, transparent);
+}
+
+.quick-discuss-image img {
+  flex: none;
+  width: 96px;
+  height: 72px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 55%, transparent);
+  background: #fff;
+}
+
+.quick-discuss-image-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.quick-discuss-image-meta small {
+  color: var(--text-3, var(--text-2));
+}

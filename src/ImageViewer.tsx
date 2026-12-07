@@ -1,8 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "./icons";
 import { copyImage } from "./clipboard";
 import type { PDFDocumentProxy } from "./pdf";
 import type { ImageRegion } from "./nightImages";
+import {
+  cropCanvasToDataUrl,
+  displayRectFor,
+  isUsableRegion,
+  normalizeRegion,
+  type DisplayRect,
+  type ImageSelection,
+  type NormalizedRegion,
+} from "./imageSelection";
+import "./imageAssistant.css";
 
 export interface ImageTarget {
   pageNumber: number;
@@ -70,13 +80,37 @@ export function ImageMenu({ x, y, stageWidth, href, onView, onOpen }: {
   );
 }
 
+interface ImageViewerProps {
+  pdf: PDFDocumentProxy;
+  target: ImageTarget;
+  onClose: () => void;
+  /** Ask about the selected part of the image (opens the caller's assistant surface). */
+  onAsk?: (selection: ImageSelection) => void;
+  /** Discuss the selected part of the image (opens the caller's assistant surface). */
+  onDiscuss?: (selection: ImageSelection) => void;
+  /** An assistant panel is open above the viewer: let it handle Escape first. */
+  assistantOpen?: boolean;
+}
+
+const pointOnImage = (event: { clientX: number; clientY: number }, rect: DOMRect) => ({
+  x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+  y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+});
+
 /** A full-window view of one image: fit to the window, click to see it at full size. */
-export function ImageViewer({ pdf, target, onClose }: { pdf: PDFDocumentProxy; target: ImageTarget; onClose: () => void }) {
+export function ImageViewer({ pdf, target, onClose, onAsk, onDiscuss, assistantOpen }: ImageViewerProps) {
   const holder = useRef<HTMLDivElement>(null);
   const [image, setImage] = useState<HTMLCanvasElement | null>(null);
   const [failed, setFailed] = useState(false);
   const [actual, setActual] = useState(false);
   const [copy, setCopy] = useState<"idle" | "done" | "failed">("idle");
+  const [selectMode, setSelectMode] = useState(false);
+  const [selection, setSelection] = useState<{ region: NormalizedRegion; rect: DisplayRect } | null>(null);
+  const [drag, setDrag] = useState<{ region: NormalizedRegion; rect: DisplayRect } | null>(null);
+  const [cropError, setCropError] = useState("");
+  const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -92,16 +126,126 @@ export function ImageViewer({ pdf, target, onClose }: { pdf: PDFDocumentProxy; t
   }, [image]);
 
   useEffect(() => {
+    setSelectMode(false);
+    setSelection(null);
+    setDrag(null);
+    setCropError("");
+    dragStart.current = null;
+  }, [target]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
+      if (e.key !== "Escape") return;
+      if (assistantOpen) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (dragStart.current || drag) {
+        dragStart.current = null;
+        setDrag(null);
+        setSelection(null);
+        setSelectMode(false);
+        setCropError("");
+        return;
       }
+      if (selection) {
+        setSelection(null);
+        setSelectMode(false);
+        setCropError("");
+        return;
+      }
+      if (selectMode) {
+        setSelectMode(false);
+        return;
+      }
+      onClose();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, [onClose, drag, selection, selectMode, assistantOpen]);
+
+  // A selection is stored in page coordinates; scrolling or resizing moves its on-screen outline.
+  useEffect(() => {
+    if (!image) return;
+    const update = () => {
+      const current = selectionRef.current;
+      if (!current) return;
+      const rect = image.getBoundingClientRect();
+      if (rect.width && rect.height) setSelection({ region: current.region, rect: displayRectFor(current.region, rect) });
+    };
+    const stage = image.closest(".image-viewer-stage");
+    stage?.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      stage?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [image]);
+
+  const toggleSelectMode = () => {
+    setSelectMode(mode => !mode);
+    setSelection(null);
+    setDrag(null);
+    setCropError("");
+    dragStart.current = null;
+  };
+
+  const beginSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!selectMode || !image || event.button !== 0 || event.target !== image) return;
+    const rect = image.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const start = pointOnImage(event, rect);
+    dragStart.current = start;
+    setSelection(null);
+    setCropError("");
+    setDrag({ region: normalizeRegion(start, start), rect: displayRectFor(normalizeRegion(start, start), rect) });
+    try { image.setPointerCapture(event.pointerId); } catch { /* The pointer may already be gone. */ }
+    event.preventDefault();
+  };
+
+  const moveSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragStart.current || !image) return;
+    const rect = image.getBoundingClientRect();
+    const region = normalizeRegion(dragStart.current, pointOnImage(event, rect));
+    setDrag({ region, rect: displayRectFor(region, rect) });
+  };
+
+  const endSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragStart.current || !image) return;
+    const rect = image.getBoundingClientRect();
+    const region = normalizeRegion(dragStart.current, pointOnImage(event, rect));
+    dragStart.current = null;
+    try { image.releasePointerCapture(event.pointerId); } catch { /* Nothing to release. */ }
+    setDrag(null);
+    setSelection(isUsableRegion(region) ? { region, rect: displayRectFor(region, rect) } : null);
+  };
+
+  const cancelDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragStart.current) return;
+    dragStart.current = null;
+    try { image?.releasePointerCapture(event.pointerId); } catch { /* Nothing to release. */ }
+    setDrag(null);
+  };
+
+  const cropSelection = (): ImageSelection | null => {
+    if (!image || !selection) return null;
+    try {
+      return { dataUrl: cropCanvasToDataUrl(image, selection.region), mime: "image/png",
+        pageNumber: target.pageNumber, region: selection.region };
+    } catch {
+      setCropError("The selected area couldn't be cropped. Try a larger selection.");
+      return null;
+    }
+  };
+
+  const useSelection = (handler?: (selection: ImageSelection) => void) => {
+    const cropped = cropSelection();
+    if (!cropped || !handler) return;
+    handler(cropped);
+    setSelection(null);
+    setDrag(null);
+    setSelectMode(false);
+    setCropError("");
+  };
 
   const copyImageToClipboard = () => {
     image?.toBlob(async (blob) => {
@@ -116,10 +260,20 @@ export function ImageViewer({ pdf, target, onClose }: { pdf: PDFDocumentProxy; t
     }, "image/png");
   };
 
+  const live = drag ?? selection;
+  const barWidth = 256;
+  const barLeft = selection ? Math.min(Math.max(8, selection.rect.left), Math.max(8, window.innerWidth - barWidth - 8)) : 0;
+  const barTop = selection ? (selection.rect.top - 48 >= 8 ? selection.rect.top - 48 : selection.rect.top + selection.rect.height + 8) : 0;
+
   return (
-    <div className="image-viewer" role="dialog" aria-modal="true" aria-label="Image" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className={`image-viewer${selectMode ? " selecting" : ""}`} role="dialog" aria-modal="true" aria-label="Image"
+      onMouseDown={(e) => e.target === e.currentTarget && !selectMode && !live && onClose()}>
       <div className="image-viewer-bar">
         <span className="image-viewer-title">Page {target.pageNumber}{image ? ` · ${image.width} × ${image.height}` : ""}</span>
+        <button className="pop-btn" onClick={toggleSelectMode} disabled={!image} aria-pressed={selectMode}
+          title={selectMode ? "Cancel area selection" : "Select an area of the image"}>
+          <Icon name={selectMode ? "close" : "grid"} size={15} /> {selectMode ? "Cancel selection" : "Select area"}
+        </button>
         <button className="pop-btn" onClick={() => setActual(!actual)} disabled={!image}>
           <Icon name={actual ? "fitPage" : "plus"} size={15} /> {actual ? "Fit to window" : "Actual size"}
         </button>
@@ -136,10 +290,38 @@ export function ImageViewer({ pdf, target, onClose }: { pdf: PDFDocumentProxy; t
           <Icon name="close" size={16} />
         </button>
       </div>
-      <div className={`image-viewer-stage ${actual ? "actual" : ""}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`image-viewer-stage ${actual ? "actual" : ""}`}
+        onMouseDown={(e) => e.target === e.currentTarget && !selectMode && !live && onClose()}>
         {failed ? <p className="image-viewer-msg">Couldn't show this image.</p> : !image && <p className="image-viewer-msg">Loading…</p>}
-        <div ref={holder} className="image-viewer-holder" onClick={() => image && setActual(!actual)} />
+        <div ref={holder} className="image-viewer-holder"
+          onClick={() => { if (!selectMode && !live && image) setActual(!actual); }}
+          onPointerDown={beginSelection} onPointerMove={moveSelection} onPointerUp={endSelection} onPointerCancel={cancelDrag} />
+        {selectMode && !live && <p className="image-selection-hint" role="status">Drag on the image to select an area. Esc cancels.</p>}
       </div>
+      {live && (
+        <div className="image-selection" aria-hidden="true"
+          style={{ left: live.rect.left, top: live.rect.top, width: live.rect.width, height: live.rect.height }} />
+      )}
+      {selection && !drag && (onAsk || onDiscuss) && (
+        <div className="image-selection-bar" role="toolbar" aria-label="Selected image area"
+          style={{ left: barLeft, top: barTop }}>
+          {onAsk && (
+            <button className="pop-btn" autoFocus onClick={() => useSelection(onAsk)} title="Ask AI about this area">
+              <Icon name="sparkle" size={15} /> Ask AI
+            </button>
+          )}
+          {onDiscuss && (
+            <button className="pop-btn" autoFocus={!onAsk} onClick={() => useSelection(onDiscuss)} title="Discuss this area">
+              <Icon name="note" size={15} /> Discuss
+            </button>
+          )}
+          <button className="pop-btn icon-only" aria-label="Clear selection" title="Clear selection (Esc)"
+            onClick={() => { setSelection(null); setSelectMode(false); setCropError(""); }}>
+            <Icon name="close" size={15} />
+          </button>
+        </div>
+      )}
+      {cropError && <p className="image-selection-error" role="alert">{cropError}</p>}
     </div>
   );
 }

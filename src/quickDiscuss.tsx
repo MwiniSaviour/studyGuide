@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "./icons";
-import { savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider } from "./ai";
+import { savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionModel } from "./ai";
 import { readSetting } from "./preferences";
+import { buildImageDocumentText, type ImageSelection } from "./imageSelection";
+import "./imageAssistant.css";
 
 export interface QuickPassage {
   text: string;
@@ -9,18 +11,43 @@ export interface QuickPassage {
   markId?: string;
   /** The selected passage in stage coordinates, used to place the panel beside it. */
   anchor?: { left: number; right: number; top: number; bottom: number };
+  /** The selected image region, when the question is about part of a page image. */
+  image?: ImageSelection;
+  /** Extracted text of the page the image is on. */
+  pageText?: string;
+  pageTruncated?: boolean;
+  pageRecognized?: boolean;
 }
 
 export interface QuickTurn { role: "user" | "assistant"; content: string; error?: string }
 
 export const QUICK_INITIAL_PROMPT = "Explain this passage in plain words.";
+export const IMAGE_INITIAL_PROMPT = "Describe the selected image region and explain what it shows.";
 
 export function buildQuickMessages(passage: QuickPassage, turns: QuickTurn[] = []) {
-  const first = { role: "user" as const, content: `${QUICK_INITIAL_PROMPT}\n[Page ${passage.page}]\n${passage.text}` };
+  const first = passage.image
+    ? { role: "user" as const, content: `${IMAGE_INITIAL_PROMPT}\n[Page ${passage.page} · selected image region]` }
+    : { role: "user" as const, content: `${QUICK_INITIAL_PROMPT}\n[Page ${passage.page}]\n${passage.text}` };
   const history = turns
     .filter(turn => turn.content.trim() && !turn.error)
     .map(turn => ({ role: turn.role, content: turn.content }));
   return [first, ...history];
+}
+
+/** Finds a local model that can look at images, preferring the one chosen in Settings. */
+async function findLocalVisionModel(ai: StudyGuideAi) {
+  try {
+    const statuses = await ai.localStatus(savedLocalEndpoints());
+    const models = statuses
+      .filter(status => status.ok)
+      .flatMap(status => status.models.map(model => ({ ...model, baseUrl: status.baseUrl })));
+    const preferred = savedVisionModel();
+    return models.find(model => preferred && model.id === preferred)
+      ?? models.find(model => /vl|vision|smolvl|llava|qwen2-vl|moondream/i.test(`${model.id} ${model.name}`))
+      ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Enter sends. Shift+Enter keeps the newline, and an IME composition never sends. */
@@ -94,12 +121,13 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
   stageWidth: number;
   stageHeight: number;
   onClose: () => void;
-  onSave: (answer: string) => void;
+  onSave?: (answer: string) => void;
 }) {
   const ai = window.studyGuideDesktop?.ai;
   const [messages, setMessages] = useState<QuickTurn[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [imageNote, setImageNote] = useState("");
   const messagesRef = useRef<QuickTurn[]>([]);
   const busyRef = useRef<string | null>(null);
   const questionRef = useRef<HTMLTextAreaElement>(null);
@@ -116,6 +144,17 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
   );
 
   useEffect(() => { messagesRef.current = messages; }, [messages]);
+
+  useEffect(() => {
+    if (!passage.image) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [passage.image, onClose]);
 
   useEffect(() => {
     if (!ai) return;
@@ -157,7 +196,11 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
   }, [input]);
 
   const ask = useCallback(async (question: string, initial = false) => {
-    if (!ai || !question.trim() || busyRef.current) return;
+    if (!ai) {
+      setMessages([{ role: "assistant", content: "", error: "Ask AI is available in the studyGuide desktop app." }]);
+      return;
+    }
+    if (!question.trim() || busyRef.current) return;
     const id = crypto.randomUUID();
     busyRef.current = id;
     setBusy(true);
@@ -168,13 +211,44 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
       : [...list, { role: "user", content: question.trim() }, { role: "assistant", content: "" }]);
     setInput("");
     try {
+      let requestDocument: { name: string; text: string; truncated: boolean; recognized: boolean };
+      if (passage.image) {
+        setImageNote("Looking at the selected image…");
+        let description: string | null = null;
+        const vlm = await findLocalVisionModel(ai);
+        if (busyRef.current !== id) return;
+        if (vlm) {
+          try {
+            const seen = await ai.visionDescribe({ baseUrl: vlm.baseUrl, model: vlm.id, image: passage.image.dataUrl,
+              bytes: vlm.bytes, question: `Describe the selected region of page ${passage.page} in two or three sentences.` });
+            if (busyRef.current !== id) return;
+            if (seen.ok && seen.text?.trim()) {
+              description = seen.text.trim();
+              setImageNote("A local vision model described the selected area.");
+            } else {
+              setImageNote("The local vision model couldn't describe the selected area; the answer uses the page text.");
+            }
+          } catch {
+            setImageNote("The local vision model couldn't describe the selected area; the answer uses the page text.");
+          }
+        } else {
+          setImageNote("No local vision model is available; the answer uses the page text and won't claim to see the image.");
+        }
+        requestDocument = { name: `Image region p. ${passage.page}`,
+          text: buildImageDocumentText({ pageNumber: passage.page, region: passage.image.region, pageText: passage.pageText, description }),
+          truncated: passage.pageTruncated ?? false, recognized: passage.pageRecognized ?? false };
+      } else {
+        requestDocument = { name: `Passage p. ${passage.page}`, text: `[Page ${passage.page}]\n${passage.text}\n\n`, truncated: false, recognized: false };
+      }
       const mode = savedMode();
       let provider: "local" | "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom";
       let model = "";
       let baseUrl: string | undefined;
       if (mode === "offline") {
         const statuses = await ai.localStatus(savedLocalEndpoints());
-        const found = statuses.flatMap(status => status.models.map(modelInfo => ({ ...modelInfo, baseUrl: status.baseUrl })))[0];
+        if (busyRef.current !== id) return;
+        const found = statuses.filter(status => status.ok)
+          .flatMap(status => status.models.map(modelInfo => ({ ...modelInfo, baseUrl: status.baseUrl })))[0];
         if (!found) throw new Error("No local model is available.");
         provider = "local";
         model = found.id;
@@ -185,7 +259,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
         model = readSetting(`studyguide:ai-model:${provider}`) ?? "";
       }
       await ai.ask({ id, provider, model, baseUrl,
-        document: { name: `Passage p. ${passage.page}`, text: `[Page ${passage.page}]\n${passage.text}\n\n`, truncated: false, recognized: false },
+        document: requestDocument,
         messages: buildQuickMessages(passage, initial ? [] : nextHistory) });
     } catch (error) {
       setMessages(list => {
@@ -216,7 +290,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
   const quote = passage.text.replace(/\s+/g, " ").trim();
 
   return <div className="quick-discuss" data-side={placement.side} data-pointer={placement.pointer.edge}
-    role="dialog" aria-label="Passage discussion"
+    role="dialog" aria-label={passage.image ? "Image discussion" : "Passage discussion"}
     style={{ left: placement.left, width: placement.width, maxHeight: placement.maxHeight,
       ...(placement.top !== undefined ? { top: placement.top } : {}),
       ...(placement.bottom !== undefined ? { bottom: placement.bottom } : {}),
@@ -224,18 +298,28 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
     <header className="quick-discuss-head">
       <span className="quick-discuss-mark" aria-hidden="true"><Icon name="sparkle" size={14} /></span>
       <div className="quick-discuss-heading">
-        <strong>Passage discussion</strong>
+        <strong>{passage.image ? "Image discussion" : "Passage discussion"}</strong>
         <span>Page {passage.page}</span>
       </div>
-      <button className="quick-discuss-close" aria-label="Close passage discussion" title="Close" onClick={onClose}>
+      <button className="quick-discuss-close" aria-label="Close discussion" title="Close" onClick={onClose}>
         <Icon name="close" size={14} />
       </button>
     </header>
-    <div className="quick-discuss-quote" title={quote}>
-      <span>{quote.length > 190 ? `${quote.slice(0, 190)}…` : quote}</span>
-    </div>
+    {passage.image ? (
+      <div className="quick-discuss-image">
+        <img src={passage.image.dataUrl} alt={`Selected area of page ${passage.page}`} />
+        <div className="quick-discuss-image-meta">
+          <span>Selected area · page {passage.page}</span>
+          {imageNote && <small aria-live="polite">{imageNote}</small>}
+        </div>
+      </div>
+    ) : (
+      <div className="quick-discuss-quote" title={quote}>
+        <span>{quote.length > 190 ? `${quote.slice(0, 190)}…` : quote}</span>
+      </div>
+    )}
     <div ref={bodyRef} className="quick-discuss-body" aria-live="polite">
-      {messages.length === 0 && <div className="quick-discuss-empty">Reading the passage…</div>}
+      {messages.length === 0 && <div className="quick-discuss-empty">{passage.image ? "Looking at the selected image…" : "Reading the passage…"}</div>}
       {messages.map((turn, index) => {
         const thinking = busy && index === messages.length - 1 && turn.role === "assistant" && !turn.content && !turn.error;
         return <div key={index} className={`quick-turn ${turn.role}`}>
@@ -265,9 +349,9 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
       </div>
       <div className="quick-discuss-foot">
         <span className="quick-hint"><kbd>Enter</kbd> to send <span aria-hidden="true">·</span> <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
-        <button className="quick-save" type="button" disabled={!savedAnswer} onClick={() => onSave(savedAnswer)}>
+        {onSave && <button className="quick-save" type="button" disabled={!savedAnswer} onClick={() => onSave(savedAnswer)}>
           <Icon name="note" size={12} /> Save note
-        </button>
+        </button>}
       </div>
     </form>
   </div>;
