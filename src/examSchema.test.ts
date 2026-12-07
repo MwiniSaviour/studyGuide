@@ -1,0 +1,265 @@
+import { describe, expect, it } from "vitest";
+import {
+  evaluateBlueprint,
+  examPaperTranscript,
+  isExamQuestionKind,
+  isExamType,
+  isTestMode,
+  parseExamPaper,
+  parseExamScore,
+  questionCountForExam,
+  rubricFor,
+} from "./examSchema";
+import type { ExamPaper, QuestionKind } from "./examSchema";
+
+const sectionFor = (kind: QuestionKind) => kind === "mcq" || kind === "truefalse" || kind === "objective" ? "objective" : kind === "drawing" ? "practical" : "theory";
+
+function question(kind: QuestionKind, n: number, marks: number, extra: Record<string, unknown> = {}) {
+  return {
+    kind,
+    section: sectionFor(kind),
+    prompt: `Question ${n}?`,
+    page: 2,
+    source: `Phrase ${n}`,
+    marks,
+    explanation: `Why answer ${n} is right`,
+    ...(kind === "mcq" ? { options: [`Alpha ${n}`, `Beta ${n}`, `Gamma ${n}`, `Delta ${n}`], correctIndex: 0 } : {}),
+    ...(kind === "truefalse" ? { correctBoolean: true } : {}),
+    ...(kind === "objective" ? { answer: `Answer ${n}` } : {}),
+    ...(kind === "theory" ? { criteria: ["Knowledge", "Expression"] } : {}),
+    ...(kind === "essay" ? { criteria: ["Content", "Organisation"] } : {}),
+    ...(kind === "drawing" ? { rubricId: "drawing-biology", imageAnswer: true } : {}),
+    ...extra,
+  };
+}
+
+function paper(questions: unknown[], extra: Record<string, unknown> = {}) {
+  return {
+    mode: "quiz",
+    examType: "standard",
+    blueprint: { objective: questions.length, theory: 0, practical: 0 },
+    questions,
+    totalMarks: questions.reduce((sum: number, item) => sum + Number((item as { marks: number }).marks), 0),
+    ...extra,
+  };
+}
+
+const objectives = (count: number) => Array.from({ length: count }, (_, index) => question("objective", index + 1, 1));
+const expectedQuiz = { mode: "quiz" as const, examType: "standard" as const };
+const expectedStandard = { mode: "exam" as const, examType: "standard" as const };
+const expectedBasic = { mode: "exam" as const, examType: "basic" as const };
+
+function parseValid(raw: unknown, expected: { mode: "quiz" | "exam"; examType: "basic" | "standard"; count?: number; pageCount?: number }): ExamPaper {
+  const result = parseExamPaper(raw, expected);
+  if (!result.ok) throw new Error(result.error);
+  return result.paper;
+}
+
+describe("exam schema guards and count rules", () => {
+  it("recognises the contract literals", () => {
+    expect(isTestMode("exam")).toBe(true);
+    expect(isTestMode("practice")).toBe(false);
+    expect(isExamType("basic")).toBe(true);
+    expect(isExamType("entrance")).toBe(false);
+    for (const kind of ["mcq", "truefalse", "objective", "theory", "essay", "drawing"]) expect(isExamQuestionKind(kind)).toBe(true);
+    expect(isExamQuestionKind("flashcard")).toBe(false);
+  });
+
+  it("clamps counts by mode and enforces the requested count exactly", () => {
+    expect(questionCountForExam("quiz", 0)).toBe(1);
+    expect(questionCountForExam("quiz", 99)).toBe(30);
+    expect(questionCountForExam("exam", 4)).toBe(4);
+    expect(questionCountForExam("exam", 1)).toBe(2);
+    expect(questionCountForExam("exam", Number.NaN)).toBe(5);
+    expect(parseValid(paper(objectives(15), { mode: "exam", examType: "basic", blueprint: undefined, totalMarks: undefined }), { ...expectedBasic, count: 99 }).questions).toHaveLength(15);
+    expect(parseValid(paper(objectives(5), { mode: "exam", examType: "basic", blueprint: undefined, totalMarks: undefined }), { ...expectedBasic, count: 2 }).questions).toHaveLength(5);
+    expect(parseValid(paper(objectives(3), { blueprint: undefined, totalMarks: undefined }), { ...expectedQuiz, count: 3 }).questions).toHaveLength(3);
+    expect(parseExamPaper(paper(objectives(2), { blueprint: undefined, totalMarks: undefined }), { ...expectedQuiz, count: 3 })).toMatchObject({ ok: false, error: expect.stringMatching(/Expected 3 questions/) });
+    expect(parseExamPaper(paper(objectives(4), { blueprint: undefined, totalMarks: undefined }), { ...expectedQuiz, count: 3 })).toMatchObject({ ok: false, error: expect.stringMatching(/Expected 3 questions/) });
+    expect(parseExamPaper(paper([question("objective", 1, 1)], { mode: "exam", examType: "standard", blueprint: undefined, totalMarks: undefined }), expectedStandard)).toMatchObject({ ok: false, error: expect.stringMatching(/2–30 questions/) });
+  });
+});
+
+describe("parseExamPaper", () => {
+  it("parses every question kind and assigns ids and review notes", () => {
+    const parsed = parseValid(paper([
+      question("mcq", 1, 1), question("truefalse", 2, 1), question("objective", 3, 1),
+    ]), { ...expectedQuiz, count: 3 });
+    expect(parsed.questions.map(item => item.id)).toEqual(["question-1", "question-2", "question-3"]);
+    expect(parsed.questions[0].options).toHaveLength(4);
+    expect(parsed.questions[0].correctIndex).toBe(0);
+    expect(parsed.questions[1].correctBoolean).toBe(true);
+    expect(parsed.questions[2].answer).toBe("Answer 3");
+    expect(parsed.blueprint).toEqual({ objective: 3, theory: 0, practical: 0 });
+    expect(parsed.totalMarks).toBe(3);
+    expect(parsed.reviewNotes).toEqual([]);
+    expect(parsed.id).toMatch(/^paper-/);
+
+    const standard = parseValid(paper([
+      question("mcq", 1, 1), question("essay", 2, 50), question("drawing", 3, 20),
+    ], { mode: "exam", examType: "standard", blueprint: { objective: 1, theory: 1, practical: 1 } }), expectedStandard);
+    expect(standard.questions[1].rubricId).toBe("coem");
+    expect(standard.questions[2].rubricId).toBe("drawing-biology");
+    expect(standard.questions[2].imageAnswer).toBe(true);
+    expect(standard.blueprint).toEqual({ objective: 1, theory: 1, practical: 1 });
+
+    const theory = parseValid(paper([
+      question("mcq", 1, 1), question("theory", 2, 10),
+    ], { mode: "exam", examType: "standard", blueprint: { objective: 1, theory: 1, practical: 0 } }), expectedStandard);
+    expect(theory.questions[1].rubricId).toBe("theory-short");
+  });
+
+  it("accepts fenced and plain JSON and ignores model ids", () => {
+    const raw = paper(objectives(2));
+    const fenced = `Here:\n\`\`\`json\n${JSON.stringify(raw)}\n\`\`\`\nDone.`;
+    expect(parseValid(fenced, { ...expectedQuiz, count: 2 }).questions.map(item => item.prompt)).toEqual(["Question 1?", "Question 2?"]);
+    const dirty = { ...raw, reviewNotes: ["model note"], questions: [{ ...(raw.questions[0] as Record<string, unknown>), id: "model-id", extra: true }, raw.questions[1]] };
+    const clean = parseValid(`Sure! ${JSON.stringify(dirty)} Thanks.`, { ...expectedQuiz, count: 2 });
+    expect(clean.questions[0].id).toBe("question-1");
+    expect("extra" in clean.questions[0]).toBe(false);
+    expect(clean.reviewNotes).toEqual([]);
+    expect(parseExamPaper("no JSON", expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/JSON object/) });
+  });
+
+  it("rejects invalid question fields", () => {
+    const invalid = [
+      [paper([{ ...question("objective", 1, 1), kind: "flashcard" }]), expectedQuiz, /question kind/],
+      [paper([{ ...question("objective", 1, 1), section: "theory" }]), expectedQuiz, /section/],
+      [paper([{ ...question("objective", 1, 1), page: 0 }]), expectedQuiz, /page number/],
+      [paper([{ ...question("objective", 1, 1), page: 9 }]), { ...expectedQuiz, pageCount: 3 }, /page number/],
+      [paper([{ ...question("objective", 1, 1), source: "" }]), expectedQuiz, /no source/],
+      [paper([{ ...question("objective", 1, 1), explanation: "" }]), expectedQuiz, /no explanation/],
+      [paper([{ ...question("objective", 1, 1), marks: 0 }]), expectedQuiz, /invalid marks/],
+      [paper([{ ...question("mcq", 1, 1), options: ["One", "Two"] }]), expectedQuiz, /3–5 options/],
+      [paper([{ ...question("mcq", 1, 1), options: ["One", "One", "Three", "Four"] }]), expectedQuiz, /repeats an option/],
+      [paper([{ ...question("mcq", 1, 1), options: ["Cell", "Cell wall", "Nucleus", "Root"] }]), expectedQuiz, /overlapping options/],
+      [paper([{ ...question("mcq", 1, 1), options: ["One", "Two", "Three", "All of the above"] }]), expectedQuiz, /banned option phrase/],
+      [paper([{ ...question("mcq", 1, 1), correctIndex: 9 }]), expectedQuiz, /correctIndex/],
+      [paper([{ ...question("truefalse", 1, 1), correctBoolean: "true" }]), expectedQuiz, /boolean key/],
+      [paper([{ ...question("objective", 1, 1), answer: "" }]), expectedQuiz, /no answer/],
+      [paper([{ ...question("theory", 1, 10), criteria: [] }], { mode: "exam", examType: "standard" }), expectedStandard, /criteria list/],
+      [paper([{ ...question("drawing", 1, 20), rubricId: "coem" }], { mode: "exam", examType: "standard" }), expectedStandard, /drawing rubric/],
+      [paper([{ ...question("drawing", 1, 20), imageAnswer: false }], { mode: "exam", examType: "standard" }), expectedStandard, /image answer/],
+      [paper([{ ...question("mcq", 1, 1), bloom: "imagine" }]), expectedQuiz, /Bloom level/],
+      [paper([question("objective", 1, 1), { ...question("objective", 2, 1), prompt: "Question 1?" }]), expectedQuiz, /repeats an earlier prompt/],
+      [paper([question("objective", 1, 1), { ...question("objective", 2, 1), answer: "Answer 1" }]), expectedQuiz, /repeats an earlier answer/],
+    ] as const;
+    for (const [raw, expected, pattern] of invalid) {
+      expect(parseExamPaper(raw, expected)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
+    }
+  });
+
+  it("enforces blueprint and mode rules", () => {
+    expect(parseExamPaper(paper([question("mcq", 1, 1), question("essay", 2, 50)], { mode: "quiz" }), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/cannot include essay/) });
+    expect(parseExamPaper(paper(objectives(5), { mode: "exam" }), expectedStandard)).toMatchObject({ ok: false, error: expect.stringMatching(/blend objective and theory/) });
+    expect(parseExamPaper(paper(objectives(3), { blueprint: { objective: 2, theory: 0, practical: 0 } }), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/blueprint count/) });
+    expect(parseExamPaper(paper(objectives(3), { totalMarks: 2 }), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/total marks/) });
+    expect(parseExamPaper(paper(objectives(2), { mode: "exam", examType: "basic" }), expectedBasic)).toMatchObject({ ok: false, error: expect.stringMatching(/5–15 questions/) });
+    expect(parseExamPaper(paper(objectives(2)), expectedStandard)).toMatchObject({ ok: false, error: expect.stringMatching(/Expected exam mode/) });
+    expect(evaluateBlueprint({ mode: "exam", examType: "basic", questions: objectives(16) as never }).ok).toBe(false);
+    expect(evaluateBlueprint({ mode: "quiz", examType: "standard", questions: [] as never })).toMatchObject({ ok: false });
+  });
+
+  it("caps long text fields", () => {
+    const parsed = parseValid(paper([{ ...question("objective", 1, 1), prompt: "word ".repeat(500), explanation: "detail ".repeat(500) }]), expectedQuiz);
+    expect(parsed.questions[0].prompt.length).toBeLessThanOrEqual(900);
+    expect(parsed.questions[0].explanation.length).toBeLessThanOrEqual(1200);
+  });
+});
+
+describe("rubrics and marking", () => {
+  it("exposes COEM, theory and drawing criteria with weights", () => {
+    const coem = rubricFor("coem");
+    expect(coem.criteria.map(criterion => [criterion.label, criterion.max])).toEqual([
+      ["Content", 10], ["Organisation", 10], ["Expression", 20], ["Mechanical Accuracy", 10],
+    ]);
+    expect(coem.total).toBe(50);
+    expect(coem.criteria[1].subchecks?.[0].label).toBe("Adherence to instructions");
+    expect(rubricFor("theory-short").total).toBe(10);
+    for (const id of ["drawing-biology", "drawing-technical", "drawing-general"] as const) expect(rubricFor(id).total).toBe(20);
+    expect(() => rubricFor("unknown" as never)).toThrow(/Unknown rubric/);
+  });
+
+  it("parses rubric scores with criterion marks, evidence, confidence and review flag", () => {
+    const result = parseExamScore({
+      questionId: "question-2", rubricId: "coem",
+      criteria: [
+        { id: "coem-content", marks: 8, max: 10, evidence: "Accurate definition" },
+        { id: "coem-organisation", marks: 8, max: 10, evidence: "Clear paragraphs" },
+        { id: "coem-expression", marks: 18, max: 20, evidence: "Precise words" },
+        { id: "coem-mechanical-accuracy", marks: 8, max: 10, evidence: "Few slips" },
+      ],
+      total: 42, confidence: "medium", needsReview: false, note: "Develop the conclusion.",
+    }, { questionId: "question-2", rubricId: "coem" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.score.criterionScores).toHaveLength(4);
+    expect(result.score.criterionScores[0].label).toBe("Content");
+    expect(result.score.total).toBe(42);
+    expect(result.score.max).toBe(50);
+    expect(result.score.confidence).toBe("medium");
+    expect(result.score.needsReview).toBe(false);
+    expect(result.score.note).toMatch(/conclusion/);
+
+    const weak = parseExamScore({
+      criteria: [
+        { id: "bio-resemblance", marks: 4, max: 5, evidence: "Shape matches" },
+        { id: "bio-lines", marks: 2, max: 4, evidence: "" },
+        { id: "bio-labels", marks: 4, max: 5, evidence: "Labels touch the structure" },
+        { id: "bio-title-scale", marks: 2, max: 3, evidence: "Title present" },
+        { id: "bio-presentation", marks: 2, max: 3, evidence: "Neat layout" },
+      ],
+      confidence: "high", needsReview: false,
+    }, { questionId: "question-3", rubricId: "drawing-biology" });
+    expect(weak.ok).toBe(true);
+    if (weak.ok) {
+      expect(weak.score.needsReview).toBe(true);
+      expect(weak.score.max).toBe(20);
+    }
+  });
+
+  it("requires every rubric criterion and treats reference maxima as authoritative", () => {
+    const expected = { questionId: "q", rubricId: "coem" as const };
+    const complete = [
+      { id: "coem-content", marks: 8, max: 10, evidence: "Accurate" },
+      { id: "coem-organisation", marks: 8, max: 10, evidence: "Ordered" },
+      { id: "coem-expression", marks: 18, max: 20, evidence: "Precise" },
+      { id: "coem-mechanical-accuracy", marks: 8, max: 10, evidence: "Clean" },
+    ];
+    expect(parseExamScore({ criteria: complete.slice(0, 3) }, expected))
+      .toMatchObject({ ok: false, error: expect.stringMatching(/Missing criterion scores/) });
+    expect(parseExamScore({ criteria: complete.map((item, index) => index === 0 ? { ...item, max: 20 } : item) }, expected))
+      .toMatchObject({ ok: false, error: expect.stringMatching(/incorrect maximum/) });
+    expect(parseExamScore({ criteria: complete.map(item => ({ ...item, max: undefined })) }, expected).ok).toBe(true);
+  });
+
+  it("rejects malformed scores", () => {
+    const expected = { questionId: "q", rubricId: "coem" as const };
+    const bad = [
+      [{ questionId: "other", criteria: [{ id: "content", marks: 5, max: 10 }] }, expected, /different question/],
+      [{ questionId: "q", rubricId: "theory-short", criteria: [{ id: "content", marks: 5, max: 10 }] }, expected, /different rubric/],
+      [{ questionId: "q", criteria: [] }, expected, /No criterion scores/],
+      [{ questionId: "q", criteria: [{ id: "content", marks: 11, max: 10 }] }, expected, /invalid marks/],
+      [{ questionId: "q", criteria: [{ id: "content", marks: 5, max: 10 }], total: 9 }, expected, /total does not match/],
+    ] as const;
+    for (const [raw, target, pattern] of bad) expect(parseExamScore(raw, target)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
+  });
+});
+
+describe("examPaperTranscript", () => {
+  it("gives a compact plain-text review with keys, sources and a hard limit", () => {
+    const parsed = parseValid(paper([
+      question("mcq", 1, 1), question("essay", 2, 50),
+    ], { mode: "exam", examType: "standard", blueprint: { objective: 1, theory: 1, practical: 0 } }), expectedStandard);
+    const text = examPaperTranscript(parsed);
+    expect(text.startsWith("[Test paper: Standard examination (exam/standard)]")).toBe(true);
+    expect(text).toMatch(/1\. \[mcq\/objective, 1 mark\] Question 1\? \.\.\. \(p\. 2\)/);
+    expect(text).toMatch(/Key: option 1 — Alpha 1/);
+    expect(text).toMatch(/Key: coem/);
+    expect(text).toMatch(/Source: Phrase 2 — Why answer 2 is right/);
+    expect(text).not.toMatch(/```|<html/);
+    expect(examPaperTranscript(parsed, 60)).toHaveLength(60);
+    expect(examPaperTranscript(parsed, 60)).toMatch(/truncated/);
+    expect(examPaperTranscript(parsed, 0)).toBe("");
+  });
+});

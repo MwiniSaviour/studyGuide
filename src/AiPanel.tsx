@@ -16,7 +16,12 @@ import { suggestModels } from "./phoneModels";
 import { Modal } from "./Dialogs";
 import { readSetting, writeSetting } from "./preferences";
 import { loadPdf } from "./pdf";
-import { StudyTools } from "./StudyTools";
+import { StudyTools, type TestGenerationRequest, type TestHandoff, type TestScoreRequest } from "./StudyTools";
+import {
+  evaluateBlueprint, examPaperTranscript, parseExamPaper, parseExamScore, rubricFor,
+  type ExamPaper, type ExamType, type RubricId, type ScoreResult, type TestMode,
+} from "./examSchema";
+
 import type { StudyCourse } from "./study";
 import { documentText, MAX_DOC_CHARS } from "./documentText";
 import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
@@ -87,6 +92,129 @@ interface StudyRequest {
   prior: Message[];
   turn: Message;
   options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages">;
+}
+
+export interface ExamRequest {
+  id: string;
+  phase: "paper" | "critique" | "repair" | "score";
+  attempts: number;
+  expected: { mode: TestMode; examType: ExamType; count: number; pageCount: number };
+  options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages">;
+  messages: AiMessage[];
+  paper?: ExamPaper;
+  questionId?: string;
+  rubricId?: RubricId;
+  resolve: (value: ExamPaper | ScoreResult | null) => void;
+}
+
+export function studyQuestionCountFor(prompt: string): number {
+  return Math.min(10, questionCountFor(prompt));
+}
+
+export function examResponseFormat(request: TestGenerationRequest) {
+  return { kind: "exam" as const, mode: request.mode, examType: request.examType, count: request.count };
+}
+
+export function scoreResponseFormat(request: TestScoreRequest, rubricId: RubricId) {
+  return { kind: "score" as const, questionId: request.question.id, rubricId };
+}
+
+/** Only these online providers can inspect the uploaded image crop; typed answers always remain available. */
+export function imageScoringSupportedFor(mode: "online" | "offline", provider: string): boolean {
+  return mode === "online" && ["gemini", "openrouter", "custom"].includes(provider);
+}
+
+/** Hidden handoff context is appended to provider context only — never added to the visible chat. */
+export function handoffDocumentText(documentTextValue: string, handoff: string) {
+  return handoff.trim() ? `${documentTextValue}\n\n[Test review context — not a chat message]\n${handoff.trim()}\n` : documentTextValue;
+}
+
+/** A handoff is consumed only by the exact prompt it seeded; editing the composer drops it. */
+export function handoffContextFor(pending: { seed: string; transcript: string } | null, sent: string): string {
+  return pending && sent.trim() === pending.seed.trim() ? pending.transcript : "";
+}
+
+export function critiqueAskOptions(options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages">) {
+  const responseFormat = { kind: "critique" } as unknown as NonNullable<typeof options.document.responseFormat>;
+  return { ...options, document: { ...options.document, responseFormat } };
+}
+
+export function critiquePrompt(paper: ExamPaper): string {
+  return `Review this paper for answer-key correctness, distractor plausibility, blueprint coverage, page citations and rubric alignment. Return JSON like {"ok":true,"issues":[]}. Paper:\n${examPaperTranscript(paper, 6000)}`;
+}
+
+/** Returns true when another ask was started; every terminal path settles the pending promise. */
+export function finishExamResponse(
+  examRef: { current: ExamRequest | null },
+  examStreamRef: { current: string },
+  id: string,
+  ask: (request: ExamRequest) => void,
+): boolean {
+  const request = examRef.current;
+  if (!request || request.id !== id) { examStreamRef.current = ""; return false; }
+  const raw = examStreamRef.current;
+  examStreamRef.current = "";
+  const repair = (error: string, phase: ExamRequest["phase"]) => {
+    if (request.attempts > 0) return false;
+    ask({ ...request, id: crypto.randomUUID(), attempts: 1, phase,
+      messages: [...request.messages, { role: "user", content: `That response was not usable: ${error.slice(0, 600)}\nReturn one corrected JSON object and nothing else.` }] });
+    return true;
+  };
+  const giveUp = () => {
+    request.resolve(null);
+    examRef.current = null;
+    return false;
+  };
+  if (request.phase === "score") {
+    const questionId = request.questionId ?? "";
+    const rubricId = request.rubricId ?? "theory-short";
+    const parsed = parseExamScore(raw, { questionId, rubricId });
+    if (!parsed.ok) {
+      const retried = repair(parsed.error, "score");
+      if (!retried) {
+        request.resolve({ questionId, rubricId, criterionScores: [], total: 0, max: rubricFor(rubricId).total,
+          confidence: "low", needsReview: true, note: "The model could not score this item. Review it manually." });
+        examRef.current = null;
+      }
+      return retried;
+    }
+    request.resolve(parsed.score);
+    examRef.current = null;
+    return false;
+  }
+  if (request.phase === "critique") {
+    const paper = request.paper;
+    if (!paper) return giveUp();
+    const notes = reviewNotesFrom(raw);
+    const needsRepair = notes.length > 0 || /"ok"\s*:\s*false/i.test(raw);
+    if (needsRepair && request.attempts === 0) {
+      ask({ ...request, id: crypto.randomUUID(), attempts: 1, phase: "repair",
+        messages: [...request.messages, { role: "user", content: `Revise the paper to address: ${notes.join("; ") || "the review issues"}. Return the full corrected JSON paper and nothing else.` }] });
+      return true;
+    }
+    request.resolve({ ...paper, reviewNotes: notes });
+    examRef.current = null;
+    return false;
+  }
+  const parsed = parseExamPaper(raw, request.expected);
+  if (!parsed.ok) return repair(parsed.error, "repair") ? true : giveUp();
+  const blueprint = evaluateBlueprint(parsed.paper);
+  if (!blueprint.ok) return repair(blueprint.error ?? "The paper does not match its blueprint.", "repair") ? true : giveUp();
+  if (request.phase === "repair") {
+    request.resolve(parsed.paper);
+    examRef.current = null;
+    return false;
+  }
+  ask({ ...request, id: crypto.randomUUID(), phase: "critique", paper: parsed.paper,
+    options: critiqueAskOptions(request.options),
+    messages: [{ role: "user", content: critiquePrompt(parsed.paper) }] });
+  return true;
+}
+
+export function reviewNotesFrom(text: string): string[] {
+  const match = /"issues"\s*:\s*\[([\s\S]*?)\]/.exec(text);
+  if (!match) return [];
+  return [...match[1].matchAll(/"([^"]{1,200})"/g)].map(item => item[1]).slice(0, 8);
 }
 
 
@@ -211,7 +339,7 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
   };
   const questionOf = (index: number) => index > 0 && messages[index - 1]?.role === "user" ? index - 1 : -1;
   const editor = (target: number) => <div className="assistant-edit">
-    <textarea aria-label="Edit your question" value={draft} autoFocus rows={3}
+    <textarea aria-label="Edit your question" value={draft} autoFocus rows={5}
       onChange={event => setDraft(event.target.value)}
       onKeyDown={event => {
         if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); saveEdit(target); }
@@ -366,7 +494,10 @@ interface Props {
   docName: string;
   context: AiContext | null;
   onClearContext: () => void;
+  imageAttachment?: { dataUrl: string; page: number; nonce: string } | null;
+  onClearImageAttachment?: () => void;
   onGoToPage: (n: number) => void;
+
   onSettings: () => void;
   onClose: () => void;
   course: StudyCourse | null;
@@ -376,7 +507,9 @@ interface Props {
   onOpenHistoryDocument: (id: string) => void;
 }
 
-export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText, currentPage, onOpenHistoryDocument }: Props) {
+
+export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, imageAttachment, onClearImageAttachment, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText, currentPage, onOpenHistoryDocument }: Props) {
+
   const ai = window.studyGuideDesktop?.ai;
   const [status, setStatus] = useState<AiStatus | null>(null);
   const mode = useSyncExternalStore(subscribeAiPreferences, savedMode);
@@ -454,16 +587,27 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [setupError, setSetupError] = useState<string | null>(null);
   const [confirmNew, setConfirmNew] = useState(false);
   const [studyTab, setStudyTab] = useState<"chat" | "quiz" | "flashcards" | "summary">("chat");
-  const [generationRequest, setGenerationRequest] = useState<{ tab: "quiz" | "flashcards"; id: number } | null>(null);
+  const [generationRequest, setGenerationRequest] = useState<{ tab: "quiz" | "exam" | "flashcards"; id: number; mode?: TestMode; examType?: ExamType; count?: number } | null>(null);
   const generationSequence = useRef(0);
   const busyRef = useRef<string | null>(null);
   const preparing = useRef<string | null>(null);
   const streamedText = useRef("");
   const studyRef = useRef<StudyRequest | null>(null);
+  const examRef = useRef<ExamRequest | null>(null);
+  const examStreamRef = useRef("");
+  const testHandoffRef = useRef<{ seed: string; transcript: string } | null>(null);
+
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const newConversationRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!imageAttachment) return;
+    setImageData(imageAttachment.dataUrl);
+    inputRef.current?.focus();
+    onClearImageAttachment?.();
+  }, [imageAttachment, onClearImageAttachment]);
   const cancelNew = () => { setConfirmNew(false); newConversationRef.current?.focus(); };
+
 
   // The panel is mounted per document (keyed by docId in App), so this conversation always belongs to docId.
   const [generation, setGeneration] = useState<number | null>(() => conversations.get(docId)?.generation ?? (persist ? null : 0));
@@ -557,6 +701,16 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
 
   // ChatGPT's model list depends on the signed-in account.
   const chatgptConnected = !!status?.chatgpt.connected;
+  const connected = {
+    chatgpt: chatgptConnected,
+    claude: !!status?.claude.installed && status.claude.loggedIn,
+    agy: !!status?.agy?.installed && !!status.agy.loggedIn,
+    gemini: !!status?.gemini?.configured && !!model,
+    openrouter: !!status?.openrouter?.configured && !!model,
+    custom: !!status?.custom?.configured && !!model,
+  };
+  const offlineReady = runtimeChoice === "ollama" ? !!localModel : !!offline?.installed;
+  const ready = loaded && (mode === "offline" ? offlineReady : !!(connected as Record<string, boolean>)[askProvider]);
   useEffect(() => {
     setSetupError(null);
     if (!ai || mode !== "online" || provider !== "chatgpt" || !chatgptConnected) return;
@@ -615,15 +769,89 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     return false;
   }, [repairStudy]);
 
+  const runExamAsk = useCallback((request: ExamRequest) => {
+    examRef.current = request;
+    examStreamRef.current = "";
+    preparing.current = null;
+    busyRef.current = request.id;
+    setBusy(request.id);
+    void ai?.ask({ id: request.id, ...request.options, messages: request.messages }).catch(() => {
+      if (examRef.current?.id !== request.id) return;
+      examRef.current.resolve(null);
+      examRef.current = null;
+      examStreamRef.current = "";
+      busyRef.current = null;
+      setBusy(null);
+    });
+  }, [ai]);
+
+  const finishExam = useCallback((id: string) =>
+    finishExamResponse(examRef, examStreamRef, id, runExamAsk), [runExamAsk]);
+
+  const generateTestPaper = useCallback(async (request: TestGenerationRequest): Promise<ExamPaper | null> => {
+    if (!ai || !ready) return null;
+    const extracted = await documentText(pdf);
+    if (!extracted.text.trim()) return null;
+    const responseFormat = examResponseFormat(request);
+    const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
+      provider: askProvider, model,
+      document: { name: docName, ...extracted, responseFormat },
+      webSearch: { mode: effectiveWebModeValue, query: `${request.mode} ${request.examType} paper` },
+    };
+    const messages: AiMessage[] = [{ role: "user", content:
+      `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions from this document. Return a single JSON paper object and nothing else.` }];
+    return new Promise<ExamPaper | null>(resolve => runExamAsk({
+      id: crypto.randomUUID(), phase: "paper", attempts: 0,
+      expected: { mode: request.mode, examType: request.examType, count: request.count, pageCount: pdf.numPages },
+      options, messages,
+      resolve: value => resolve(value && "questions" in value ? value : null),
+    }));
+  }, [ai, ready, pdf, askProvider, model, docName, effectiveWebModeValue, runExamAsk]);
+
+  const scoreExamItem = useCallback(async (request: TestScoreRequest): Promise<ScoreResult | null> => {
+    if (!ai || !ready) return null;
+    const rubricId = request.question.rubricId ?? (request.question.kind === "essay" ? "coem" : "theory-short");
+    const rubric = rubricFor(rubricId);
+    const responseFormat = scoreResponseFormat(request, rubricId);
+    const extracted = await documentText(pdf);
+    const typed = typeof request.answer === "string" ? request.answer
+      : request.answer && typeof request.answer === "object" && "text" in request.answer ? request.answer.text ?? "" : "";
+    const messages: AiMessage[] = [{ role: "user", content:
+      `Mark this answer out of ${rubric.total} using these criteria: ${rubric.criteria.map(criterion => `${criterion.label} (${criterion.max}): ${criterion.description}`).join(" | ")}.\nQuestion: ${request.question.prompt}\nSource page: ${request.question.page}\nAnswer: ${typed || "(image only)"}\nReturn JSON with criteria, total, confidence, needsReview and a short note.` }];
+    const imageCapable = imageScoringSupportedFor(mode, askProvider);
+    const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
+      provider: askProvider, model,
+      image: imageCapable ? request.image : undefined,
+      document: { name: docName, ...extracted, responseFormat },
+      webSearch: { mode: effectiveWebModeValue, query: "" },
+    };
+    return new Promise<ScoreResult | null>(resolve => runExamAsk({
+      id: crypto.randomUUID(), phase: "score", attempts: 0,
+      expected: { mode: "exam", examType: "standard", count: 1, pageCount: pdf.numPages },
+      options, messages, questionId: request.question.id, rubricId,
+      resolve: value => resolve(value && "criterionScores" in value ? value : null),
+    }));
+  }, [ai, ready, pdf, askProvider, model, docName, effectiveWebModeValue, mode, runExamAsk]);
+
+  const continueTestInAskAI = useCallback((handoff: TestHandoff) => {
+    testHandoffRef.current = { seed: handoff.seed, transcript: handoff.transcript };
+    setInput(handoff.seed);
+    setStudyTab("chat");
+  }, []);
+
+  useEffect(() => { if (studyTab === "chat") inputRef.current?.focus(); }, [studyTab]);
+
   // Stream answers into the last assistant message.
   useEffect(() => {
     if (!ai) return;
     return ai.onEvent((event) => {
       if (event.type === "notice") { if (event.id === busyRef.current) setWebNotice(event.message ?? ""); return; }
       if (event.id !== busyRef.current) return;
-      const study = studyRef.current?.id === event.id ? studyRef.current : null;
+      const exam = examRef.current?.id === event.id ? examRef.current : null;
+      const study = !exam && studyRef.current?.id === event.id ? studyRef.current : null;
       if (event.type === "delta") {
-        if (study) streamedText.current += event.text ?? "";
+        if (exam) examStreamRef.current += event.text ?? "";
+        else if (study) streamedText.current += event.text ?? "";
         else setMessages((list) => {
           const next = list.slice();
           const last = next[next.length - 1];
@@ -634,8 +862,20 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         return;
       }
       let continued = false;
-      if (event.type === "done" && study) continued = finishStudy(event.id);
-      if (event.type === "error") {
+      if (event.type === "done" && exam) continued = finishExam(event.id);
+      else if (event.type === "done" && study) continued = finishStudy(event.id);
+      if (event.type === "error" && exam) {
+        const request = examRef.current;
+        if (request && request.id === event.id) {
+          request.resolve(request.phase === "score" ? {
+            questionId: request.questionId ?? "", rubricId: request.rubricId ?? "theory-short",
+            criterionScores: [], total: 0, max: rubricFor(request.rubricId ?? "theory-short").total,
+            confidence: "low", needsReview: true, note: event.message ?? "Scoring failed. Review this item manually.",
+          } : null);
+          examRef.current = null;
+        }
+        examStreamRef.current = "";
+      } else if (event.type === "error") {
         studyRef.current = null;
         streamedText.current = "";
         setMessages((list) => {
@@ -653,24 +893,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }
       if (event.code === "signed_out") void ai.status().then(setStatus);
     });
-  }, [ai, finishStudy]);
+  }, [ai, finishStudy, finishExam]);
 
 
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
-
-  const connected = {
-    chatgpt: chatgptConnected,
-    claude: !!status?.claude.installed && status.claude.loggedIn,
-    agy: !!status?.agy?.installed && !!status.agy.loggedIn,
-    gemini: !!status?.gemini?.configured && !!model,
-    openrouter: !!status?.openrouter?.configured && !!model,
-    custom: !!status?.custom?.configured && !!model,
-  };
-  const offlineReady = runtimeChoice === "ollama" ? !!localModel : !!offline?.installed;
-  const ready = loaded && (mode === "offline" ? offlineReady : !!(connected as Record<string, boolean>)[askProvider]);
 
   // Closing the panel, entering focus mode, or opening another document ends an answer in progress the way Stop does.
   // Otherwise it keeps running unseen, holds one of the two answers allowed at a time, and comes back never finishing.
@@ -680,6 +909,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     preparing.current = null;
     studyRef.current = null;
     streamedText.current = "";
+    if (examRef.current) { examRef.current.resolve(null); examRef.current = null; examStreamRef.current = ""; }
     const id = busyRef.current;
     if (!id) return;
     busyRef.current = null;
@@ -697,6 +927,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     if (!busy) return;
     studyRef.current = null;
     streamedText.current = "";
+    if (examRef.current) { examRef.current.resolve(null); examRef.current = null; examStreamRef.current = ""; }
     if (preparing.current !== busy) { void ai?.cancel(busy); return; }
     preparing.current = null;
     busyRef.current = null;
@@ -755,7 +986,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const turnContext = turn.context ?? context;
     const history = chatHistory([...prior, turn]);
     const intent = detectStudyIntent(prompt);
-    const responseFormat = intent ? { kind: intent, count: questionCountFor(prompt) } : undefined;
+    const responseFormat = intent ? { kind: intent, count: studyQuestionCountFor(prompt) } : undefined;
     const id = crypto.randomUUID();
     streamedText.current = "";
     studyRef.current = null;
@@ -835,10 +1066,16 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
           document = { ...document, text: `${document.text}\n\n${labels}\n\n` };
         }
       }
+      const reviewContext = handoffContextFor(testHandoffRef.current, prompt);
+      testHandoffRef.current = null;
+      if (reviewContext) {
+        document = { ...document, text: handoffDocumentText(document.text, reviewContext) };
+      }
       if (preparing.current !== id) return;
       preparing.current = null;
       const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
         provider: askProvider, model,
+        image: imageData || undefined,
         baseUrl: mode === "offline" && runtimeChoice === "ollama" ? localModel?.baseUrl : undefined,
         bytes: mode === "offline" ? (runtimeChoice === "bundled" ? offline?.model?.sizeBytes : localModel?.bytes) : undefined,
         contextTokens: mode === "offline" ? 4096 : undefined,
@@ -944,6 +1181,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   };
 
   const appendSpoken = (spoken: string) => {
+    testHandoffRef.current = null;
     setInput(current => current ? `${current} ${spoken}` : spoken);
     inputRef.current?.focus();
   };
@@ -1267,7 +1505,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   };
 
   const recommended = suggestModels((navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8);
-  const placeholder = context ? "Ask about this passage…" : "Chat with studyGuide";
+  const placeholder = imageData ? "Ask about the attached image…" : context ? "Ask about this passage…" : "Chat with studyGuide";
+
 
   return (
     <aside className="ai-panel study-panel" aria-label="Course AI Study Assistant">
@@ -1299,8 +1538,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
 
       <nav className="study-tabs" role="tablist" aria-label="Study assistant tools">
         {([
-          ["chat", "AI Chat"],
-          ["quiz", "Quizzes"],
+            ["chat", "AI Chat"],
+            ["quiz", "Test"],
           ["flashcards", "Flashcards"],
           ["summary", "Summary"],
         ] as const).map(([id, label]) => (
@@ -1457,13 +1696,26 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             void send(input);
           }}
         >
+          {imageData && (
+            <div className="image-attachment-chip">
+              <Icon name="note" size={13} /> Image attached
+              <button type="button" aria-label="Remove attached image" title="Remove attached image" onClick={() => setImageData(null)}>
+                ×
+              </button>
+            </div>
+          )}
           <textarea
             ref={inputRef}
+
             value={input}
             rows={2}
             disabled={!ready}
             placeholder={placeholder}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              setInput(value);
+              if (testHandoffRef.current && value !== testHandoffRef.current.seed) testHandoffRef.current = null;
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -1566,7 +1818,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       </footer>
       </> : (
         <StudyTools pdf={pdf} docId={docId} docName={docName} tab={studyTab}
-          onGoToPage={onGoToPage} onRecognizeText={onRecognizeText} generationRequest={generationRequest} persist={studyPersist} />
+          onGoToPage={onGoToPage} onRecognizeText={onRecognizeText} generationRequest={generationRequest}
+          onGenerateTest={generateTestPaper} onScoreItem={scoreExamItem} onContinueInAskAI={continueTestInAskAI}
+          imageScoringSupported={imageScoringSupportedFor(mode, askProvider)} persist={studyPersist} />
       )}
       {confirmNew && createPortal(<NewConversationDialog onCancel={cancelNew} onConfirm={() => {
         setConfirmNew(false);

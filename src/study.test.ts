@@ -8,8 +8,11 @@ import {
   courseProgress,
   documentReadingPace,
   emptyDocumentStudy,
+  getDocumentStudy,
   normalizeCourseUrl,
+  normalizeTestAttempt,
   studyInsights,
+  updateDocumentStudy,
 } from "./study";
 
 const source = [
@@ -263,6 +266,74 @@ describe("course links", () => {
     }));
     const course = (await getStudyWorkspace()).courses.find(item => item.id === "course-links");
     expect(course?.links).toEqual([{ id: "link-1", name: "Notes", url: "https://example.com/notes" }]);
+  });
+});
+
+describe("test attempts", () => {
+  it("tags a legacy quiz attempt as a quiz with the basic exam type", () => {
+    const tagged = normalizeTestAttempt({
+      id: "legacy-quiz",
+      questions: [],
+      answers: [],
+      correct: 3,
+      total: 5,
+      completedAt: 10,
+      durationMs: 1000,
+    });
+    expect(tagged).toMatchObject({ id: "legacy-quiz", mode: "quiz", examType: "basic" });
+    expect(tagged.criterionScores).toEqual([]);
+    expect(tagged.scoreResults).toEqual([]);
+    expect(tagged.imageScoringCount).toBe(0);
+    expect(tagged.sectionScores).toEqual({});
+  });
+
+  it("keeps tagged exam attempts and saves them with the paper", async () => {
+    const attempt = normalizeTestAttempt({
+      id: "exam-attempt",
+      mode: "exam",
+      examType: "standard",
+      questions: [],
+      answers: [],
+      correct: 14,
+      total: 20,
+      completedAt: 20,
+      durationMs: 5000,
+      paperId: "paper-1",
+      imageScoringCount: 1,
+    });
+    const saved = await updateDocumentStudy("doc-exam", current => appendQuizAttempt({
+      ...current,
+      paper: {
+        id: "paper-1", mode: "exam", examType: "standard",
+        questions: [{ id: "q1", kind: "mcq", prompt: "p", page: 1, marks: 1 }],
+      } as never,
+    }, attempt));
+    expect(saved.quizHistory[0]).toMatchObject({ mode: "exam", examType: "standard", paperId: "paper-1", imageScoringCount: 1 });
+    expect((await getDocumentStudy("doc-exam")).quizHistory[0].mode).toBe("exam");
+  });
+
+  it("reports exam accuracy, per-type accuracy, criterion averages and image scoring", () => {
+    const now = new Date(2025, 0, 15, 12).getTime();
+    const at = now - 86_400_000;
+    const insights = studyInsights([
+      { id: "quiz", kind: "quiz" as const, docId: "pdf-1", at, durationMs: 60_000, correct: 4, total: 5 },
+      { id: "basic", kind: "exam" as const, docId: "pdf-1", at, durationMs: 60_000, correct: 6, total: 10, examType: "basic" },
+      {
+        id: "standard", kind: "exam" as const, docId: "pdf-1", at, durationMs: 60_000, correct: 14, total: 20, examType: "standard",
+        criterionScores: [
+          { id: "coem-content", label: "Content", marks: 8, max: 10, evidence: "detailed" },
+          { id: "coem-content", label: "Content", marks: 6, max: 10, evidence: "brief" },
+        ],
+        imageScoringCount: 1,
+      },
+    ], new Set(["pdf-1"]), now);
+
+    expect(insights.quizAccuracy).toBe(80);
+    expect(insights.examAccuracy).toBe(67);
+    expect(insights.examByType.basic.accuracy).toBe(60);
+    expect(insights.examByType.standard.accuracy).toBe(70);
+    expect(insights.criterionAverages["coem-content"]).toMatchObject({ average: 70, max: 10, samples: 2 });
+    expect(insights.imageScoringCount).toBe(1);
   });
 });
 

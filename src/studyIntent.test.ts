@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { suggestionsFor } from "./suggestions";
-import { detectStudyIntent, practicePromptsFor, questionCountFor } from "./studyIntent";
+import { detectStudyIntent, examTypeFor, practicePromptsFor, questionCountFor } from "./studyIntent";
 
 describe("study intent detection", () => {
   it("maps quiz wording to a test", () => {
@@ -39,7 +39,8 @@ describe("study intent detection", () => {
     expect(questionCountFor("Start a 5-question test")).toBe(5);
     expect(questionCountFor("Give me 8 questions")).toBe(8);
     expect(questionCountFor("Quiz me")).toBe(5);
-    expect(questionCountFor("Give me 99 questions")).toBe(10);
+    expect(questionCountFor("Give me 99 questions")).toBe(30);
+    expect(questionCountFor("Give me 25 questions")).toBe(25);
     expect(questionCountFor("Give me 0 questions")).toBe(1);
   });
 
@@ -54,6 +55,40 @@ describe("study intent detection", () => {
       "Make a concept map",
       "Give me a word puzzle",
     ]);
+  });
+});
+
+describe("exam type detection", () => {
+  it("recognises entrance and basic papers", () => {
+    for (const prompt of [
+      "Give me an entrance examination", "Make a basic test", "Set an objective-only quiz",
+      "Create a JAMB paper", "Practice with WAEC questions",
+    ]) {
+      expect(examTypeFor(prompt)).toBe("basic");
+    }
+  });
+
+  it("recognises standard university-style papers", () => {
+    for (const prompt of [
+      "Make a standard examination", "Give me a university exam", "Set a paper with essays",
+      "Test my drawing skills", "Practise advanced theory questions",
+    ]) {
+      expect(examTypeFor(prompt)).toBe("standard");
+    }
+  });
+
+  it("stays null for untyped or unrelated prompts", () => {
+    for (const prompt of ["Start a 5-question test", "Quiz me on this", "Explain mitosis", "", "A basic idea in biology"]) {
+      expect(examTypeFor(prompt)).toBeNull();
+    }
+  });
+
+  it("clamps question counts to the blueprint maximum instead of ten", () => {
+    expect(questionCountFor("Start a 5-question test")).toBe(5);
+    expect(questionCountFor("Give me 99 questions")).toBe(30);
+    expect(questionCountFor("Give me 12 questions for the exam")).toBe(12);
+    expect(questionCountFor("Give me 99 questions", 7)).toBe(30);
+    expect(examTypeFor("Give me 99 exam questions")).toBeNull();
   });
 });
 

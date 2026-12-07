@@ -3,7 +3,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./lib/ocr", () => ({ ocrSession: (pdf: { session?: unknown }) => pdf.session }));
 
-import { documentText } from "./AiPanel";
+import {
+  critiqueAskOptions,
+  critiquePrompt,
+  documentText,
+  examResponseFormat,
+  finishExamResponse,
+  handoffContextFor,
+  handoffDocumentText,
+  imageScoringSupportedFor,
+  reviewNotesFrom,
+  scoreResponseFormat,
+  studyQuestionCountFor,
+  type ExamRequest,
+} from "./AiPanel";
+import type { ExamPaper, ExamQuestion } from "./examSchema";
 
 type FakeItem = { str?: string; hasEOL?: boolean };
 type Session = { version: number; pages: Map<number, unknown[]>; embedded: Set<number> };
@@ -85,5 +99,132 @@ describe("documentText", () => {
     expect((await documentText(makePdf([[{ str: "a" }]], sessionWith([[1, [{}]]])))).recognized).toBe(true);
     // A copy saved with recognized text carries it inside the PDF, but it is still read by OCR.
     expect((await documentText(makePdf([[{ str: "a" }]], sessionWith([], 0, [1])))).recognized).toBe(true);
+  });
+});
+
+describe("test generation request", () => {
+  it("asks the provider for an exam paper with the chosen mode, type and count", () => {
+    expect(examResponseFormat({ mode: "exam", examType: "standard", count: 12 }))
+      .toEqual({ kind: "exam", mode: "exam", examType: "standard", count: 12 });
+    expect(examResponseFormat({ mode: "quiz", examType: "basic", count: 5 }).kind).toBe("exam");
+  });
+
+  it("caps chat quick-test counts at the study-activity limit of ten", () => {
+    expect(studyQuestionCountFor("Start a 5-question test")).toBe(5);
+    expect(studyQuestionCountFor("Start a 30-question test")).toBe(10);
+    expect(studyQuestionCountFor("Start a quiz")).toBe(5);
+  });
+
+  it("asks the provider for a rubric score tied to one question", () => {
+    const question = { id: "question-2" } as ExamQuestion;
+    expect(scoreResponseFormat({ question, answer: null }, "coem"))
+      .toEqual({ kind: "score", questionId: "question-2", rubricId: "coem" });
+  });
+
+  it("recognises review issues from the critique pass", () => {
+    expect(reviewNotesFrom('{"ok":false,"issues":["Wrong key","Weak distractor"]}'))
+      .toEqual(["Wrong key", "Weak distractor"]);
+    expect(reviewNotesFrom('{"ok":true,"issues":[]}')).toEqual([]);
+  });
+});
+
+describe("Ask AI handoff", () => {
+  it("passes the review transcript as hidden document context, not as a chat message", () => {
+    const withContext = handoffDocumentText("Page text", "[Test paper: Practice quiz]\n1. mcq");
+    expect(withContext).toContain("Page text");
+    expect(withContext).toContain("[Test review context — not a chat message]");
+    expect(withContext).toContain("[Test paper: Practice quiz]");
+    expect(handoffDocumentText("Page text", "  ")).toBe("Page text");
+  });
+
+  it("only consumes a handoff transcript when the sent question is the exact seed", () => {
+    const pending = { seed: "Explain my answer to question 1", transcript: "[Test paper: Practice exam]" };
+    expect(handoffContextFor(pending, pending.seed)).toBe(pending.transcript);
+    expect(handoffContextFor(pending, `${pending.seed} and also summarise chapter 4`)).toBe("");
+    expect(handoffContextFor(null, pending.seed)).toBe("");
+  });
+});
+
+function examRequest(phase: ExamRequest["phase"], attempts: number, resolve: (value: unknown) => void): ExamRequest {
+  return {
+    id: "request-1", phase, attempts,
+    expected: { mode: "quiz", examType: "basic", count: 1, pageCount: 1 },
+    options: {} as never,
+    messages: [],
+    resolve: resolve as ExamRequest["resolve"],
+  };
+}
+
+describe("exam generation response handling", () => {
+  it("resolves a second invalid paper and clears the pending request", () => {
+    const resolve = vi.fn();
+    const ref = { current: examRequest("paper", 1, resolve) };
+    const stream = { current: "not a paper" };
+    const ask = vi.fn();
+    expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+    expect(resolve).toHaveBeenCalledWith(null);
+    expect(ref.current).toBeNull();
+    expect(stream.current).toBe("");
+  });
+
+  it("clears the request after a repair attempt also returns an invalid paper", () => {
+    const ask = vi.fn();
+    const ref = { current: examRequest("paper", 0, vi.fn()) };
+    const stream = { current: "not a paper" };
+    expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+    const repair = ask.mock.calls[0][0] as ExamRequest;
+    expect(repair.phase).toBe("repair");
+    expect(repair.attempts).toBe(1);
+
+    const repairResolve = vi.fn();
+    const repairRef = { current: { ...repair, resolve: repairResolve as ExamRequest["resolve"] } };
+    const repairStream = { current: "still not a paper" };
+    expect(finishExamResponse(repairRef, repairStream, repair.id, ask)).toBe(false);
+    expect(repairResolve).toHaveBeenCalledWith(null);
+    expect(repairRef.current).toBeNull();
+  });
+
+  it("still uses the low-confidence fallback after a second invalid score", () => {
+    const resolve = vi.fn();
+    const ref = { current: examRequest("score", 1, resolve) };
+    const stream = { current: "not a score" };
+    expect(finishExamResponse(ref, stream, "request-1", vi.fn())).toBe(false);
+    expect(resolve).toHaveBeenCalledWith(expect.objectContaining({
+      questionId: "", rubricId: "theory-short", confidence: "low", needsReview: true,
+    }));
+    expect(ref.current).toBeNull();
+  });
+
+  it("sends the critique with its own response format and asks for a deterministic review", () => {
+    const options = {
+      provider: "gemini" as const,
+      model: "test",
+      document: {
+        name: "Notes", text: "text", truncated: false, recognized: false,
+        responseFormat: examResponseFormat({ mode: "quiz", examType: "basic", count: 5 }),
+      },
+      webSearch: { mode: "off" as const },
+    };
+    const critique = critiqueAskOptions(options as never);
+    expect(critique.document.responseFormat).toEqual({ kind: "critique" });
+    expect(options.document.responseFormat).toEqual({ kind: "exam", mode: "quiz", examType: "basic", count: 5 });
+    const paper = { id: "p", mode: "quiz", examType: "basic", title: "Paper", instructions: "",
+      questions: [], totalMarks: 0, blueprint: {}, generatedAt: 0, model: "", reviewNotes: [] } as ExamPaper;
+    expect(critiquePrompt(paper)).toContain('{"ok":true,"issues":[]}');
+  });
+});
+
+describe("image scoring capability", () => {
+  it("offers image scoring only to Gemini, OpenRouter and custom endpoints", () => {
+    for (const provider of ["gemini", "openrouter", "custom"]) {
+      expect(imageScoringSupportedFor("online", provider)).toBe(true);
+    }
+    for (const provider of ["chatgpt", "claude", "agy"]) {
+      expect(imageScoringSupportedFor("online", provider)).toBe(false);
+    }
+    expect(imageScoringSupportedFor("offline", "local")).toBe(false);
+    expect(imageScoringSupportedFor("offline", "bundled")).toBe(false);
   });
 });

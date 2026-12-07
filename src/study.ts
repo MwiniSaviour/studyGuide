@@ -1,4 +1,8 @@
 import { getStudyRecord, updateStudyRecord } from "./recent";
+import {
+  isExamQuestionKind, isExamType, isTestMode,
+  type CriterionScore, type ExamPaper, type ExamQuestion, type ExamType, type ScoreResult, type TestMode,
+} from "./examSchema";
 
 export interface StudyDocument {
   id: string;
@@ -99,11 +103,38 @@ export interface QuizAttempt {
   completedAt: number;
 }
 
+/** An uploaded or drawn answer. The typed transcription stays usable when the provider cannot see images. */
+export interface ImageAnswer {
+  dataUrl: string;
+  text?: string;
+}
+
+export type TestAnswerValue = number | boolean | string | ImageAnswer | null;
+
+/** One attempt in the shared quiz/exam history. Older quiz records migrate to `mode: "quiz"`. */
+export interface TestAttempt extends QuizAttempt {
+  id: string;
+  mode: TestMode;
+  examType: ExamType;
+  questions: (StudyQuestion | ExamQuestion)[];
+  answers: TestAnswerValue[];
+  durationMs: number;
+  paperId?: string;
+  criterionScores: CriterionScore[];
+  scoreResults: ScoreResult[];
+  modelAssisted: boolean;
+  imageScoringCount: number;
+  sectionScores: Record<string, { correct: number; total: number }>;
+}
+
+/** Legacy shape still accepted by `appendQuizAttempt` and by saved quiz history. */
 export interface QuizAttemptRecord extends QuizAttempt {
   id: string;
   questions: StudyQuestion[];
   answers: (number | null)[];
   durationMs: number;
+  mode?: TestMode;
+  examType?: ExamType;
 }
 
 export interface DocumentStudy {
@@ -111,7 +142,9 @@ export interface DocumentStudy {
   quiz: StudyQuestion[];
   quizLimit: number;
   quizAttempts: number;
-  quizHistory: QuizAttemptRecord[];
+  quizHistory: TestAttempt[];
+  /** The most recently generated model paper, kept so the selected test can be started again. */
+  paper: ExamPaper | null;
   flashcards: StudyFlashcard[];
   summaries: SummarySection[];
   summaryIndex: number;
@@ -130,7 +163,7 @@ export interface CourseProgress {
 
 export interface StudyActivity {
   id: string;
-  kind: "reading" | "quiz" | "flashcard";
+  kind: "reading" | "quiz" | "exam" | "flashcard";
   docId: string;
   at: number;
   durationMs: number;
@@ -138,6 +171,23 @@ export interface StudyActivity {
   correct?: number;
   total?: number;
   remembered?: boolean;
+  mode?: TestMode;
+  examType?: ExamType;
+  criterionScores?: CriterionScore[];
+  imageScoringCount?: number;
+}
+
+export interface ExamTypeInsight {
+  attempts: number;
+  correct: number;
+  total: number;
+  accuracy: number | null;
+}
+
+export interface CriterionAverage {
+  average: number;
+  max: number;
+  samples: number;
 }
 
 export interface StudyInsights {
@@ -149,6 +199,10 @@ export interface StudyInsights {
   readingPaceLastWeek: number | null;
   quizAccuracy: number | null;
   quizAttempts: number;
+  examAccuracy: number | null;
+  examByType: Record<ExamType, ExamTypeInsight>;
+  criterionAverages: Record<string, CriterionAverage>;
+  imageScoringCount: number;
   reviewsThisWeek: number;
   dailyMinutes: { label: string; minutes: number }[];
 }
@@ -211,10 +265,37 @@ export function studyInsights(activities: StudyActivity[], documentIds: Set<stri
     const pages = reading.reduce((sum, activity) => sum + (activity.pages ?? 0), 0);
     return duration >= 5 * 60_000 && pages >= 3 ? pages / (duration / 3_600_000) : null;
   };
-  const quizEvents = relevant.filter(activity => activity.kind === "quiz" &&
+  const recent = (kind: StudyActivity["kind"]) => relevant.filter(activity => activity.kind === kind &&
     activity.at >= now - 30 * 86_400_000 && activity.total && activity.total > 0);
+  const quizEvents = recent("quiz");
   const quizTotal = quizEvents.reduce((sum, activity) => sum + (activity.total ?? 0), 0);
   const quizCorrect = quizEvents.reduce((sum, activity) => sum + (activity.correct ?? 0), 0);
+  const examEvents = recent("exam");
+  const examTotal = examEvents.reduce((sum, activity) => sum + (activity.total ?? 0), 0);
+  const examCorrect = examEvents.reduce((sum, activity) => sum + (activity.correct ?? 0), 0);
+  const examByType = (Object.fromEntries((["basic", "standard"] as ExamType[]).map(examType => {
+    const events = examEvents.filter(activity => activity.examType === examType);
+    const total = events.reduce((sum, activity) => sum + (activity.total ?? 0), 0);
+    const correct = events.reduce((sum, activity) => sum + (activity.correct ?? 0), 0);
+    return [examType, { attempts: events.length, correct, total, accuracy: total ? Math.round(correct / total * 100) : null }];
+  }))) as StudyInsights["examByType"];
+  const criterionTotals = new Map<string, { marks: number; max: number; samples: number }>();
+  for (const activity of examEvents) {
+    for (const criterion of activity.criterionScores ?? []) {
+      if (!criterion || typeof criterion.id !== "string" || !Number.isFinite(criterion.marks) || !Number.isFinite(criterion.max)) continue;
+      const entry = criterionTotals.get(criterion.id) ?? { marks: 0, max: 0, samples: 0 };
+      entry.marks += criterion.marks;
+      entry.max += criterion.max;
+      entry.samples++;
+      criterionTotals.set(criterion.id, entry);
+    }
+  }
+  const criterionAverages = Object.fromEntries([...criterionTotals.entries()].map(([id, entry]) => [id, {
+    average: entry.max ? Math.round(entry.marks / entry.max * 100) : 0,
+    max: Math.round(entry.max / entry.samples),
+    samples: entry.samples,
+  }])) as Record<string, CriterionAverage>;
+  const imageScoringCount = examEvents.reduce((sum, activity) => sum + Math.max(0, activity.imageScoringCount ?? 0), 0);
   let currentStreak = 0;
   let streakDay = new Date(today);
   if (!allActivityDays.has(keyFor(streakDay.getTime()))) {
@@ -235,6 +316,10 @@ export function studyInsights(activities: StudyActivity[], documentIds: Set<stri
     readingPaceLastWeek: readingPaceFor(inLastWeek),
     quizAccuracy: quizTotal ? Math.round(quizCorrect / quizTotal * 100) : null,
     quizAttempts: quizEvents.length,
+    examAccuracy: examTotal ? Math.round(examCorrect / examTotal * 100) : null,
+    examByType,
+    criterionAverages,
+    imageScoringCount,
     reviewsThisWeek: inThisWeek.filter(activity => activity.kind === "flashcard").length,
     dailyMinutes,
   };
@@ -304,20 +389,86 @@ export const emptyDocumentStudy = (docId: string): DocumentStudy => ({
   quizLimit: 8,
   quizAttempts: 0,
   quizHistory: [],
+  paper: null,
   flashcards: [],
   summaries: [],
   summaryIndex: 0,
   lastAttempt: null,
 });
 
-export function appendQuizAttempt(study: DocumentStudy, attempt: QuizAttemptRecord, limit = 20): DocumentStudy {
+function isImageAnswer(value: unknown): value is ImageAnswer {
+  return !!value && typeof value === "object" && typeof (value as ImageAnswer).dataUrl === "string" &&
+    ((value as ImageAnswer).text === undefined || typeof (value as ImageAnswer).text === "string");
+}
+
+function isTestAnswerValue(value: unknown): value is TestAnswerValue {
+  return value === null || typeof value === "number" || typeof value === "boolean" || typeof value === "string" || isImageAnswer(value);
+}
+
+function isCriterionScore(value: unknown): value is CriterionScore {
+  return !!value && typeof value === "object" && typeof (value as CriterionScore).id === "string" &&
+    Number.isFinite((value as CriterionScore).marks) && Number.isFinite((value as CriterionScore).max);
+}
+
+function isScoreResult(value: unknown): value is ScoreResult {
+  return !!value && typeof value === "object" && typeof (value as ScoreResult).questionId === "string" &&
+    Array.isArray((value as ScoreResult).criterionScores) && Number.isFinite((value as ScoreResult).total);
+}
+
+function isTestAttempt(value: unknown): value is TestAttempt {
+  if (!value || typeof value !== "object") return false;
+  const attempt = value as TestAttempt;
+  return typeof attempt.id === "string" && Array.isArray(attempt.questions) &&
+    Array.isArray(attempt.answers) && attempt.answers.every(isTestAnswerValue) &&
+    Number.isInteger(attempt.correct) && Number.isInteger(attempt.total) &&
+    Number.isFinite(attempt.completedAt) && Number.isFinite(attempt.durationMs) &&
+    (attempt.mode === undefined || isTestMode(attempt.mode)) &&
+    (attempt.examType === undefined || isExamType(attempt.examType));
+}
+
+/** Tags and sanitizes a legacy quiz record so the whole history has one shape. */
+export function normalizeTestAttempt(value: TestAttempt | QuizAttemptRecord): TestAttempt {
+  const attempt = value as TestAttempt;
+  const answers = Array.isArray(attempt.answers) ? attempt.answers.filter(isTestAnswerValue) : [];
   return {
-    ...study,
-    lastAttempt: { correct: attempt.correct, total: attempt.total, completedAt: attempt.completedAt },
-    quizAttempts: study.quizAttempts + 1,
-    quizHistory: [attempt, ...study.quizHistory.filter(item => item.id !== attempt.id)].slice(0, Math.max(1, limit)),
+    ...attempt,
+    id: typeof attempt.id === "string" && attempt.id ? attempt.id : crypto.randomUUID(),
+    mode: isTestMode(attempt.mode) ? attempt.mode : "quiz",
+    examType: isExamType(attempt.examType) ? attempt.examType : "basic",
+    questions: Array.isArray(attempt.questions) ? attempt.questions : [],
+    answers,
+    correct: Number.isInteger(attempt.correct) ? attempt.correct : 0,
+    total: Number.isInteger(attempt.total) ? attempt.total : 0,
+    completedAt: Number.isFinite(attempt.completedAt) ? attempt.completedAt : Date.now(),
+    durationMs: Number.isFinite(attempt.durationMs) ? attempt.durationMs : 0,
+    paperId: typeof attempt.paperId === "string" ? attempt.paperId : undefined,
+    criterionScores: Array.isArray(attempt.criterionScores) ? attempt.criterionScores.filter(isCriterionScore) : [],
+    scoreResults: Array.isArray(attempt.scoreResults) ? attempt.scoreResults.filter(isScoreResult) : [],
+    modelAssisted: attempt.modelAssisted === true,
+    imageScoringCount: Number.isFinite(attempt.imageScoringCount) ? Math.max(0, attempt.imageScoringCount) : 0,
+    sectionScores: attempt.sectionScores && typeof attempt.sectionScores === "object" ? attempt.sectionScores : {},
   };
 }
+
+function isExamPaperValue(value: unknown): value is ExamPaper {
+  if (!value || typeof value !== "object") return false;
+  const paper = value as ExamPaper;
+  return typeof paper.id === "string" && isTestMode(paper.mode) && isExamType(paper.examType) &&
+    Array.isArray(paper.questions) && paper.questions.every(question => !!question &&
+      typeof question.id === "string" && isExamQuestionKind(question.kind) &&
+      typeof question.prompt === "string" && Number.isFinite(question.page) && Number.isFinite(question.marks));
+}
+
+export function appendQuizAttempt(study: DocumentStudy, attempt: TestAttempt | QuizAttemptRecord, limit = 20): DocumentStudy {
+  const tagged = normalizeTestAttempt(attempt);
+  return {
+    ...study,
+    lastAttempt: { correct: tagged.correct, total: tagged.total, completedAt: tagged.completedAt },
+    quizAttempts: study.quizAttempts + 1,
+    quizHistory: [tagged, ...study.quizHistory.filter(item => item.id !== tagged.id)].slice(0, Math.max(1, limit)),
+  };
+}
+
 
 function sanitizeTree(value: unknown, depth = 0): CourseTreeNode[] | null {
   if (!Array.isArray(value) || depth > 12) return null;
@@ -382,7 +533,8 @@ export async function getDocumentStudy(docId: string) {
     quiz,
     quizLimit: Number.isInteger(saved.quizLimit) ? Math.min(30, Math.max(1, saved.quizLimit)) : Math.min(30, Math.max(1, quiz.length || 8)),
     quizAttempts: Number.isInteger(saved.quizAttempts) ? Math.max(0, saved.quizAttempts) : (Array.isArray(saved.quizHistory) ? saved.quizHistory.length : 0),
-    quizHistory: Array.isArray(saved.quizHistory) ? saved.quizHistory.filter(isQuizAttemptRecord).slice(0, 20) : [],
+    quizHistory: Array.isArray(saved.quizHistory) ? saved.quizHistory.filter(isTestAttempt).map(normalizeTestAttempt).slice(0, 20) : [],
+    paper: isExamPaperValue(saved.paper) ? saved.paper : null,
     flashcards: Array.isArray(saved.flashcards) ? saved.flashcards.filter(isFlashcard) : [],
     summaries,
     summaryIndex,
@@ -402,7 +554,8 @@ export function updateDocumentStudy(docId: string, update: (study: DocumentStudy
       ...(current ?? emptyDocumentStudy(docId)),
       quiz: Array.isArray(current?.quiz) ? current.quiz.filter(isStudyQuestion) : [],
       quizLimit: Number.isInteger(current?.quizLimit) ? Math.min(30, Math.max(1, current!.quizLimit)) : 8,
-      quizHistory: Array.isArray(current?.quizHistory) ? current.quizHistory.filter(isQuizAttemptRecord).slice(0, 20) : [],
+      quizHistory: Array.isArray(current?.quizHistory) ? current.quizHistory.filter(isTestAttempt).map(normalizeTestAttempt).slice(0, 20) : [],
+      paper: isExamPaperValue(current?.paper) ? current.paper : null,
       flashcards: Array.isArray(current?.flashcards) ? current.flashcards.filter(isFlashcard) : [],
       summaries,
       summaryIndex: Number.isInteger(current?.summaryIndex) ? current!.summaryIndex : 0,
@@ -460,15 +613,7 @@ function isStudyQuestion(value: unknown): value is StudyQuestion {
     (question.hint === undefined || typeof question.hint === "string");
 }
 
-function isQuizAttemptRecord(value: unknown): value is QuizAttemptRecord {
-  if (!value || typeof value !== "object") return false;
-  const attempt = value as QuizAttemptRecord;
-  return typeof attempt.id === "string" &&
-    Array.isArray(attempt.questions) && attempt.questions.every(isStudyQuestion) &&
-    Array.isArray(attempt.answers) && attempt.answers.every(answer => answer === null || Number.isInteger(answer)) &&
-    Number.isInteger(attempt.correct) && Number.isInteger(attempt.total) &&
-    Number.isFinite(attempt.completedAt) && Number.isFinite(attempt.durationMs);
-}
+
 function isFlashcard(value: unknown): value is StudyFlashcard {
   if (!value || typeof value !== "object") return false;
   const card = value as StudyFlashcard;
@@ -481,13 +626,17 @@ function isStudyActivity(value: unknown): value is StudyActivity {
   if (!value || typeof value !== "object") return false;
   const activity = value as StudyActivity;
   return typeof activity.id === "string" &&
-    (activity.kind === "reading" || activity.kind === "quiz" || activity.kind === "flashcard") &&
+    (activity.kind === "reading" || activity.kind === "quiz" || activity.kind === "exam" || activity.kind === "flashcard") &&
     typeof activity.docId === "string" && Number.isFinite(activity.at) &&
     Number.isFinite(activity.durationMs) && activity.durationMs >= 0 &&
     (activity.pages === undefined || Number.isFinite(activity.pages) && activity.pages >= 0) &&
     (activity.correct === undefined || Number.isFinite(activity.correct)) &&
     (activity.total === undefined || Number.isFinite(activity.total)) &&
-    (activity.remembered === undefined || typeof activity.remembered === "boolean");
+    (activity.remembered === undefined || typeof activity.remembered === "boolean") &&
+    (activity.mode === undefined || isTestMode(activity.mode)) &&
+    (activity.examType === undefined || isExamType(activity.examType)) &&
+    (activity.criterionScores === undefined || Array.isArray(activity.criterionScores) && activity.criterionScores.every(isCriterionScore)) &&
+    (activity.imageScoringCount === undefined || Number.isFinite(activity.imageScoringCount));
 }
 
 interface SourceSentence {

@@ -1,3 +1,5 @@
+import type { ExamType } from "./examSchema";
+
 export type StudyIntent = "test" | "fill" | "definitions" | "mindmap" | "puzzle";
 
 interface IntentRule {
@@ -47,10 +49,24 @@ export function practicePromptsFor(intent: StudyIntent | null): string[] {
   return [first, ...PRACTICE_PROMPTS.filter(prompt => prompt !== first)];
 }
 
+const MAX_QUESTIONS = 30;
+
 /** "Start a 5-question test" asks for five items; anything else defaults to five. */
 export function questionCountFor(prompt: string, fallback = 5): number {
   const match = /\b(\d{1,2})\s*(?:-|\s)*questions?\b/i.exec(typeof prompt === "string" ? prompt : "");
   if (!match) return fallback;
   const count = Number(match[1]);
-  return Number.isFinite(count) ? Math.min(10, Math.max(1, count)) : fallback;
+  return Number.isFinite(count) ? Math.min(MAX_QUESTIONS, Math.max(1, count)) : fallback;
+}
+
+const TEST_CONTEXT = /\b(?:exams?|examinations?|tests?|quizzes|quiz|practice|practise|paper)\b/i;
+const BASIC_EXAM = /\b(?:entrance|basic|beginners?|introductory|entry|waec|jamb|objective[- ]only|multiple[- ]choice[- ]only)\b/i;
+const STANDARD_EXAM = /\b(?:standard|university|degree|advanced|comprehensive|theor(?:y|ies)|essays?|drawings?|practical|blended)\b/i;
+
+export function examTypeFor(prompt: string): ExamType | null {
+  const text = typeof prompt === "string" ? prompt : "";
+  if (!TEST_CONTEXT.test(text)) return null;
+  if (BASIC_EXAM.test(text)) return "basic";
+  if (STANDARD_EXAM.test(text)) return "standard";
+  return null;
 }

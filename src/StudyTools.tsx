@@ -2,31 +2,64 @@ import { useEffect, useRef, useState } from "react";
 import { documentText } from "./documentText";
 import type { PDFDocumentProxy } from "./pdf";
 import { Icon } from "./icons";
+import { Modal } from "./Dialogs";
+import { createPortal } from "react-dom";
+import {
+  blueprintKeyFor,
+  blueprints,
+  criterionLabels,
+} from "./examPatterns";
+import type { RubricId } from "./examPatterns";
+import {
+  examPaperTranscript,
+  questionCountForExam,
+  rubricFor,
+  type CriterionScore,
+  type ExamPaper,
+  type ExamQuestion,
+  type ExamType,
+  type ScoreResult,
+  type TestMode,
+} from "./examSchema";
 import {
   appendQuizAttempt,
   buildFlashcards,
-  buildQuiz,
   buildSectionSummary,
   buildSummarySections,
   emptyDocumentStudy,
   ensureSummaryWindows,
   getDocumentStudy,
+  getStudyActivities,
+  normalizeTestAttempt,
   recordStudyActivity,
+  studyInsights,
   updateDocumentStudy,
   type DocumentStudy,
-  type QuizAttemptRecord,
+  type ImageAnswer,
+  type StudyInsights,
   type StudyQuestion,
   type SummarySection,
+  type TestAnswerValue,
+  type TestAttempt,
 } from "./study";
 
 type StudyTab = "quiz" | "flashcards" | "summary";
 
-function addActiveTime(duration: { current: number }, lastTick: { current: number }) {
-  const now = Date.now();
-  if (document.visibilityState === "visible" && document.hasFocus()) {
-    duration.current += Math.max(0, now - lastTick.current);
-  }
-  lastTick.current = now;
+export interface TestGenerationRequest {
+  mode: TestMode;
+  examType: ExamType;
+  count: number;
+}
+
+export interface TestScoreRequest {
+  question: ExamQuestion;
+  answer: TestAnswerValue;
+  image?: string;
+}
+
+export interface TestHandoff {
+  seed: string;
+  transcript: string;
 }
 
 interface Props {
@@ -36,39 +69,216 @@ interface Props {
   tab: StudyTab;
   onGoToPage: (page: number) => void;
   onRecognizeText: () => void;
-  generationRequest: { tab: "quiz" | "flashcards"; id: number } | null;
+  generationRequest: { tab: "quiz" | "exam" | "flashcards"; id: number; mode?: TestMode; examType?: ExamType; count?: number } | null;
+  onGenerateTest?: (request: TestGenerationRequest) => Promise<ExamPaper | null>;
+  onScoreItem?: (request: TestScoreRequest) => Promise<ScoreResult | null>;
+  onContinueInAskAI?: (handoff: TestHandoff) => void;
+  imageScoringSupported?: boolean;
   persist: boolean;
 }
 
-export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeText, generationRequest, persist }: Props) {
+export interface TestLabels {
+  mode: string;
+  start: string;
+  makeNew: string;
+  past: string;
+  lastResult: string;
+  criteria: string;
+  insights: string;
+}
+
+export function testLabels(mode: TestMode): TestLabels {
+  return mode === "quiz" ? {
+    mode: "Practice quiz",
+    start: "Start quiz",
+    makeNew: "Make a new quiz",
+    past: "Past quizzes",
+    lastResult: "Last result",
+    criteria: "Marking criteria",
+    insights: "Performance & insights",
+  } : {
+    mode: "Practice examination",
+    start: "Start examination",
+    makeNew: "Make a new examination",
+    past: "Past examinations",
+    lastResult: "Last result",
+    criteria: "Marking criteria",
+    insights: "Performance & insights",
+  };
+}
+
+export function clampQuestionCount(mode: TestMode, examType: ExamType, value: number): number {
+  const blueprint = blueprints[blueprintKeyFor(mode, examType)];
+  const bounded = Math.min(30, Math.max(1, Math.trunc(Number(value)) || 1));
+  return Math.min(blueprint.maxQuestions, Math.max(blueprint.minQuestions, questionCountForExam(mode, bounded)));
+}
+
+export function filterTestAttempts(attempts: TestAttempt[], mode: TestMode, examType: ExamType = "standard"): TestAttempt[] {
+  return attempts.filter(attempt => attempt.mode === mode && (mode !== "exam" || attempt.examType === examType));
+}
+
+export function isExamQuestion(question: StudyQuestion | ExamQuestion): question is ExamQuestion {
+  return "kind" in question;
+}
+
+function isObjectiveQuestion(question: StudyQuestion | ExamQuestion): boolean {
+  if (!isExamQuestion(question)) return true;
+  return question.kind === "mcq" || question.kind === "truefalse" || question.kind === "objective";
+}
+
+/** Only written and drawing items accept an image, and only in a standard examination. */
+export function acceptsImageAnswer(question: StudyQuestion | ExamQuestion, mode: TestMode, examType: ExamType): boolean {
+  if (mode !== "exam" || examType !== "standard" || !isExamQuestion(question)) return false;
+  return question.kind === "theory" || question.kind === "essay" || question.kind === "drawing";
+}
+
+function normalizedAnswer(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, " ").replace(/[.;,!?:'"()]+$/g, "");
+}
+
+export function scoreObjective(question: StudyQuestion | ExamQuestion, answer: TestAnswerValue): boolean {
+  if (!isExamQuestion(question)) return typeof answer === "number" && answer === question.answer;
+  if (question.kind === "mcq") return typeof answer === "number" && answer === question.correctIndex;
+  if (question.kind === "truefalse") return typeof answer === "boolean" && answer === question.correctBoolean;
+  if (question.kind === "objective") return typeof answer === "string" && normalizedAnswer(answer) === normalizedAnswer(question.answer ?? "");
+  return false;
+}
+
+function keyAnswer(question: ExamQuestion): string {
+  if (question.kind === "mcq") return question.options?.[question.correctIndex ?? -1] ?? "";
+  if (question.kind === "truefalse") return question.correctBoolean ? "True" : "False";
+  return question.answer ?? question.explanation;
+}
+
+export interface ExplainDetail {
+  answer: string;
+  explanation: string;
+  criteria: string[];
+  page: number;
+}
+
+export function explainFor(question: StudyQuestion | ExamQuestion, score?: ScoreResult): ExplainDetail {
+  if (!isExamQuestion(question)) {
+    return {
+      answer: question.hint || question.choices[question.answer] || "",
+      explanation: question.explanation,
+      criteria: [],
+      page: question.page,
+    };
+  }
+  const criteria = score?.criterionScores.map(criterion => {
+    const label = criterionLabels[criterion.id] ?? criterion.label;
+    return `${label}: ${criterion.marks}/${criterion.max}`;
+  }) ?? question.criteria?.map(criterion => criterionLabels[criterion] ?? criterion) ?? [];
+  const explanation = score?.note ? `${question.explanation}\n\n${score.note}` : question.explanation;
+  return { answer: keyAnswer(question), explanation, criteria, page: question.page };
+}
+
+export function continuePromptFor(question: StudyQuestion | ExamQuestion, index: number, mode: TestMode): string {
+  const label = question.prompt;
+  const followUp = mode === "exam"
+    ? `Explain my answer to question ${index + 1} using the marking criteria and cite page ${question.page}.`
+    : `Explain why the answer to question ${index + 1} is correct and cite page ${question.page}.`;
+  return `${followUp}\nQuestion: ${label.replace(/\s+/g, " ").slice(0, 240)}`;
+}
+
+export function criteriaForMode(mode: TestMode, examType: ExamType, paper: ExamPaper | null = null): { rubrics: ReturnType<typeof rubricFor>[]; note: string } {
+  if (mode === "quiz" || examType === "basic") {
+    return {
+      rubrics: [],
+      note: "Every item is objective and carries one mark. Answers are compared with the document's answer key; no written or image answer is required.",
+    };
+  }
+  const ids = new Set<RubricId>(["theory-short", "coem", "drawing-biology", "drawing-technical", "drawing-general"]);
+  for (const question of paper?.questions ?? []) if (question.rubricId) ids.add(question.rubricId);
+  return {
+    rubrics: [...ids].map(id => rubricFor(id)),
+    note: "Theory and drawing items are marked with the criteria below. Image answers are scored only by Gemini, OpenRouter, or a custom endpoint; a typed answer always works.",
+  };
+}
+
+function fallbackScore(question: ExamQuestion, rubricId: RubricId, note: string): ScoreResult {
+  const rubric = rubricFor(rubricId);
+  return {
+    questionId: question.id,
+    rubricId,
+    criterionScores: rubric.criteria.map(criterion => ({ id: criterion.id, label: criterion.label, marks: 0, max: criterion.max, evidence: "" })),
+    total: 0,
+    max: rubric.total,
+    confidence: "low",
+    needsReview: true,
+    note,
+  };
+}
+
+function markOf(question: StudyQuestion | ExamQuestion): number {
+  return isExamQuestion(question) ? question.marks : 1;
+}
+
+export function paperFromAttempt(attempt: TestAttempt, docId: string): ExamPaper {
+  return {
+    id: attempt.paperId ?? `quiz-${docId}`,
+    mode: attempt.mode,
+    examType: attempt.examType,
+    title: testLabels(attempt.mode).mode,
+    instructions: "",
+    questions: attempt.questions.filter((question): question is ExamQuestion => isExamQuestion(question)),
+    totalMarks: attempt.total,
+    blueprint: {},
+    generatedAt: attempt.completedAt,
+    model: "",
+    reviewNotes: [],
+  };
+}
+
+function addActiveTime(duration: { current: number }, lastTick: { current: number }) {
+  const now = Date.now();
+  if (document.visibilityState === "visible" && document.hasFocus()) {
+    duration.current += Math.max(0, now - lastTick.current);
+  }
+  lastTick.current = now;
+}
+
+export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onRecognizeText, generationRequest, onGenerateTest, onScoreItem, onContinueInAskAI, imageScoringSupported = false, persist }: Props) {
   const [study, setStudy] = useState<DocumentStudy | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [runningQuiz, setRunningQuiz] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [scoring, setScoring] = useState(false);
+  const [mode, setMode] = useState<TestMode>("quiz");
+  const [examType, setExamType] = useState<ExamType>("basic");
+  const [runningTest, setRunningTest] = useState(false);
   const [questionIndex, setQuestionIndex] = useState(0);
-  const [answer, setAnswer] = useState<number | null>(null);
-  const [score, setScore] = useState(0);
+  const [answer, setAnswer] = useState<TestAnswerValue>(null);
+  const [runningQuestions, setRunningQuestions] = useState<(StudyQuestion | ExamQuestion)[]>([]);
+  const [runningPaperId, setRunningPaperId] = useState<string | undefined>(undefined);
   const [reviewQueue, setReviewQueue] = useState<DocumentStudy["flashcards"]>([]);
   const [reviewTotal, setReviewTotal] = useState(0);
   const [flipped, setFlipped] = useState(false);
-  const [answers, setAnswers] = useState<(number | null)[]>([]);
+  const [answers, setAnswers] = useState<TestAnswerValue[]>([]);
   const [reviewing, setReviewing] = useState(false);
   const [summaryIndex, setSummaryIndex] = useState(0);
   const [quizLimit, setQuizLimit] = useState(8);
-  const [quizQuestions, setQuizQuestions] = useState<StudyQuestion[]>([]);
-  const [reviewAttempt, setReviewAttempt] = useState<QuizAttemptRecord | null>(null);
-  const currentSummary = study?.summaries[summaryIndex] ?? null;
+  const [reviewAttempt, setReviewAttempt] = useState<TestAttempt | null>(null);
+  const [criteriaOpen, setCriteriaOpen] = useState(false);
+  const [explainIndex, setExplainIndex] = useState<number | null>(null);
+  const [insights, setInsights] = useState<StudyInsights | null>(null);
+  const [imageAnswer, setImageAnswer] = useState<string | null>(null);
+  const labels = testLabels(mode);
+  const activePaper = study?.paper && study.paper.mode === mode && (mode === "quiz" || study.paper.examType === examType) ? study.paper : null;
+  const questions: (StudyQuestion | ExamQuestion)[] = activePaper?.questions ?? (mode === "quiz" ? study?.quiz ?? [] : []);
   const reviewQuestions = reviewAttempt?.questions ?? [];
   const reviewAnswers = reviewAttempt?.answers ?? [];
-  const quizDurationMs = useRef(0);
-  const quizLastTick = useRef(Date.now());
+  const testDurationMs = useRef(0);
+  const testLastTick = useRef(Date.now());
   const cardDurationMs = useRef(0);
-  const cardLastTick = useRef(Date.now());  const legacyRebuilt = useRef(false);
+  const cardLastTick = useRef(Date.now());
+  const legacyRebuilt = useRef(false);
 
   useEffect(() => {
-    if (!runningQuiz || tab !== "quiz") return;
-    const tick = () => addActiveTime(quizDurationMs, quizLastTick);
-    const onFocus = () => { quizLastTick.current = Date.now(); };
+    if (!runningTest || tab !== "quiz") return;
+    const tick = () => addActiveTime(testDurationMs, testLastTick);
+    const onFocus = () => { testLastTick.current = Date.now(); };
     const interval = window.setInterval(tick, 1_000);
     window.addEventListener("blur", tick);
     window.addEventListener("focus", onFocus);
@@ -80,7 +290,7 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
       document.removeEventListener("visibilitychange", tick);
       tick();
     };
-  }, [runningQuiz, tab]);
+  }, [runningTest, tab]);
 
   useEffect(() => {
     if (tab !== "flashcards" || !reviewQueue[0]) return;
@@ -106,7 +316,6 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
     if (!persist) {
       setStudy(emptyDocumentStudy(docId));
       setQuizLimit(8);
-      setQuizQuestions([]);
       setSummaryIndex(0);
       setReviewQueue([]);
       setReviewTotal(0);
@@ -123,14 +332,14 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
         if (active) {
           setStudy(saved);
           setQuizLimit(saved.quizLimit || Math.min(30, Math.max(1, saved.quiz.length || 8)));
-          setQuizQuestions(saved.quiz);
           setSummaryIndex(Math.min(Math.max(0, saved.summaryIndex), Math.max(0, saved.summaries.length - 1)));
           const due = saved.flashcards.filter(card => card.dueAt <= Date.now());
           const queue = due.length ? due : saved.flashcards;
           setReviewQueue(queue);
           setReviewTotal(queue.length);
           setError("");
-        }      } catch {
+        }
+      } catch {
         if (active) setError("Couldn't load saved study materials. Check storage access and try again.");
       }
     };
@@ -140,12 +349,34 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
       if (event.data?.cleared || event.data?.docId === docId) void refresh();
     };
     return () => { active = false; channel.close(); };
-  }, [docId, persist]);
+  }, [docId, persist, pdf.numPages]);
 
   useEffect(() => {
     if (!study) return;
     setSummaryIndex(index => Math.min(Math.max(0, index), Math.max(0, study.summaries.length - 1)));
   }, [study?.summaries.length]);
+
+  useEffect(() => {
+    let active = true;
+    void getStudyActivities().then(list => {
+      if (active) setInsights(studyInsights(list, new Set([docId])));
+    }).catch(() => { if (active) setInsights(null); });
+    return () => { active = false; };
+  }, [docId, reviewAttempt?.id]);
+
+  const resetTestState = () => {
+    setRunningTest(false);
+    setReviewing(false);
+    setReviewAttempt(null);
+    setQuestionIndex(0);
+    setAnswer(null);
+    setAnswers([]);
+    setExplainIndex(null);
+    setImageAnswer(null);
+    setRunningQuestions([]);
+    setRunningPaperId(undefined);
+  };
+
   const save = async (update: (current: DocumentStudy) => DocumentStudy) => {
     setError("");
     if (!persist) {
@@ -181,27 +412,34 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
     }
   };
 
-  const generateQuiz = async () => {
-    const extracted = await readDocument();
-    if (!extracted) return;
-    const limit = Math.min(30, Math.max(1, quizLimit));
-    const quiz = buildQuiz(extracted.text, limit, currentSummary?.lines ?? []);
-    if (!quiz.length) {
-      setError("There isn't enough readable text to make a quiz. Recognize more pages or open a text-based PDF.");
+  const generateTest = async (request: TestGenerationRequest = { mode, examType, count: quizLimit }) => {
+    if (!onGenerateTest) {
+      setError("Ask AI must be available to generate a test.");
       return;
     }
-    await save(current => ({ ...current, quiz, quizLimit: limit }));
-    setQuizQuestions(quiz);
-    setReviewAttempt(null);
-    setRunningQuiz(false);
-    setReviewing(false);
-    setAnswers([]);
+    const count = clampQuestionCount(request.mode, request.examType, request.count);
+    setGenerating(true);
+    setError("");
+    try {
+      const paper = await onGenerateTest({ mode: request.mode, examType: request.examType, count });
+      if (!paper) {
+        setError("A valid paper couldn't be generated. Check your connection and try again.");
+        return;
+      }
+      await save(current => ({ ...current, paper, quizLimit: count }));
+      setMode(request.mode);
+      setExamType(request.examType);
+      setQuizLimit(count);
+      resetTestState();
+    } finally {
+      setGenerating(false);
+    }
   };
 
   const generateFlashcards = async () => {
     const extracted = await readDocument();
     if (!extracted) return;
-    const flashcards = buildFlashcards(extracted.text, 24, currentSummary?.lines ?? []);
+    const flashcards = buildFlashcards(extracted.text, 24, study?.summaries[summaryIndex]?.lines ?? []);
     if (!flashcards.length) {
       setError("There isn't enough readable text to make flashcards. Recognize more pages or open a text-based PDF.");
       return;
@@ -256,92 +494,213 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
     legacyRebuilt.current = true;
     void generateSummary();
   }, [tab, study, busy]);
-  useEffect(() => {
-    if (generationRequest?.tab === tab) {
-      if (tab === "quiz") void generateQuiz();
-      if (tab === "flashcards") void generateFlashcards();
-    }
-  }, [generationRequest, tab]);
 
-  const startQuiz = (questions = quizQuestions) => {
-    setQuizQuestions(questions);
-    setReviewAttempt(null);
-    setQuestionIndex(0);
-    setAnswer(null);
+  const lastGeneration = useRef(0);
+  useEffect(() => {
+    if (!generationRequest || generationRequest.id === lastGeneration.current) return;
+    lastGeneration.current = generationRequest.id;
+    if (generationRequest.tab === "flashcards") void generateFlashcards();
+    if (generationRequest.tab === "quiz") void generateTest({ mode: "quiz", examType: "basic", count: generationRequest.count ?? quizLimit });
+    if (generationRequest.tab === "exam") void generateTest({ mode: "exam", examType: generationRequest.examType ?? "standard", count: generationRequest.count ?? quizLimit });
+  }, [generationRequest?.id]);
+
+  const startTest = (nextQuestions = questions, paperId = activePaper?.id) => {
+    if (!nextQuestions.length) return;
+    setRunningQuestions(nextQuestions);
+    setRunningPaperId(paperId);
     setAnswers([]);
+    setAnswer(null);
+    setQuestionIndex(0);
     setReviewing(false);
-    setScore(0);
-    quizDurationMs.current = 0;
-    quizLastTick.current = Date.now();
-    setRunningQuiz(true);
+    setExplainIndex(null);
+    setImageAnswer(null);
+    testDurationMs.current = 0;
+    testLastTick.current = Date.now();
+    setRunningTest(true);
   };
 
-  const selectAnswer = (choice: number) => {
-    if (answer !== null || !quizQuestions.length) return;
-    setAnswer(choice);
+  const recordAnswer = (value: TestAnswerValue) => {
+    setAnswer(value);
     setAnswers(list => {
       const next = [...list];
       while (next.length <= questionIndex) next.push(null);
-      next[questionIndex] = choice;
+      next[questionIndex] = value;
       return next;
     });
-    if (choice === quizQuestions[questionIndex]?.answer) setScore(value => value + 1);
   };
 
-  const continueQuiz = () => {
-    if (!quizQuestions.length || answer === null) return;
-    if (questionIndex + 1 < quizQuestions.length) {
-      setQuestionIndex(index => index + 1);
-      setAnswer(null);
-      return;
-    }
-    const correct = score;
+  const typedAnswer = typeof answer === "string" ? answer
+    : answer && typeof answer === "object" && "text" in answer ? answer.text ?? "" : "";
+
+  const chooseAnswer = (value: TestAnswerValue) => {
+    if (answer !== null || !runningQuestions.length) return;
+    recordAnswer(value);
+  };
+
+  const chooseImage = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      if (!dataUrl) return;
+      setImageAnswer(dataUrl);
+      recordAnswer({ dataUrl, text: typedAnswer });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const canContinue = answer !== null && (typeof answer !== "string" || answer.trim().length > 0);
+
+  const recordAttempt = (value: TestAttempt) => {
+    setStudy(current => appendQuizAttempt(current ?? emptyDocumentStudy(docId), value));
+    if (!persist) return;
+    void save(current => appendQuizAttempt(current, value));
+  };
+
+  const finishTest = async () => {
+    if (!runningQuestions.length) return;
     const completedAt = Date.now();
-    addActiveTime(quizDurationMs, quizLastTick);
-    const durationMs = quizDurationMs.current;
-    const attempt: QuizAttemptRecord = {
+    addActiveTime(testDurationMs, testLastTick);
+    const durationMs = testDurationMs.current;
+    const filled = Array.from({ length: runningQuestions.length }, (_, index) => answers[index] ?? null);
+    const scoreResults: ScoreResult[] = [];
+    const criterionScores: CriterionScore[] = [];
+    const sectionScores: Record<string, { correct: number; total: number }> = {};
+    let correct = 0;
+    let imageScoringCount = 0;
+    setScoring(true);
+    try {
+      for (const [index, question] of runningQuestions.entries()) {
+        const given = filled[index];
+        let earned = 0;
+        if (isExamQuestion(question) && !isObjectiveQuestion(question)) {
+          const rubricId = question.rubricId ?? (question.kind === "essay" ? "coem" : "theory-short");
+          const hasImage = acceptsImageAnswer(question, mode, examType) && !!given && typeof given === "object" && "dataUrl" in given;
+          const image = hasImage && imageScoringSupported ? (given as ImageAnswer).dataUrl : undefined;
+          const result = onScoreItem
+            ? await onScoreItem({ question, answer: given, image })
+            : null;
+          const resolved = result ?? fallbackScore(question, rubricId, "Automatic scoring is unavailable; this item needs review.");
+          scoreResults.push(resolved);
+          criterionScores.push(...resolved.criterionScores);
+          earned = resolved.total;
+          if (image && !result?.needsReview) imageScoringCount++;
+        } else if (scoreObjective(question, given)) {
+          earned = markOf(question);
+        }
+        correct += earned;
+        const section = isExamQuestion(question) ? question.section : "objective";
+        const entry = sectionScores[section] ?? { correct: 0, total: 0 };
+        entry.total += markOf(question);
+        if (earned > 0) entry.correct += earned;
+        sectionScores[section] = entry;
+      }
+    } finally {
+      setScoring(false);
+    }
+    const total = activePaper && activePaper.questions === runningQuestions
+      ? activePaper.totalMarks
+      : runningQuestions.reduce((sum, question) => sum + markOf(question), 0);
+    const attempt = normalizeTestAttempt({
       id: crypto.randomUUID(),
-      questions: quizQuestions,
-      answers: Array.from({ length: quizQuestions.length }, (_, index) => answers[index] ?? null),
+      mode,
+      examType,
+      paperId: runningPaperId,
+      questions: runningQuestions,
+      answers: filled,
       correct,
-      total: quizQuestions.length,
+      total,
       completedAt,
       durationMs,
-    };
-    void save(current => appendQuizAttempt(current, attempt));
-    if (persist) void recordStudyActivity({
-      kind: "quiz",
-      docId,
-      at: completedAt,
-      durationMs,
-      correct,
-      total: quizQuestions.length,
-    }).catch(() => setError("Quiz score was saved, but its study activity couldn't be recorded."));
+      criterionScores,
+      scoreResults,
+      modelAssisted: scoreResults.length > 0,
+      imageScoringCount,
+      sectionScores,
+    });
+    recordAttempt(attempt);
+    if (persist) {
+      void recordStudyActivity({
+        kind: mode === "exam" ? "exam" : "quiz",
+        mode,
+        examType,
+        docId,
+        at: completedAt,
+        durationMs,
+        correct,
+        total,
+        criterionScores,
+        imageScoringCount,
+      }).catch(() => setError("Your result was saved, but its study activity couldn't be recorded."));
+    }
     setReviewAttempt(attempt);
-    setRunningQuiz(false);
+    setRunningTest(false);
     setReviewing(true);
   };
 
-  const reviewHistory = (attempt: QuizAttemptRecord) => {
+  const advanceTest = () => {
+    if (!canContinue) return;
+    if (questionIndex + 1 < runningQuestions.length) {
+      setQuestionIndex(index => index + 1);
+      setAnswer(null);
+      setImageAnswer(null);
+      return;
+    }
+    void finishTest();
+  };
+
+  const reviewHistory = (attempt: TestAttempt) => {
+    setMode(attempt.mode);
+    setExamType(attempt.examType);
     setReviewAttempt(attempt);
     setAnswers(attempt.answers);
-    setScore(attempt.correct);
+    setQuestionIndex(0);
     setReviewing(true);
-    setRunningQuiz(false);
+    setRunningTest(false);
+    setExplainIndex(null);
+    setImageAnswer(null);
   };
 
   const deleteAttempt = (id: string) => {
     if (reviewAttempt?.id === id) {
       setReviewAttempt(null);
       setReviewing(false);
+      setExplainIndex(null);
     }
-    void save(current => ({ ...current, quizHistory: current.quizHistory.filter(attempt => attempt.id !== id) }));
+    void save(current => ({
+      ...current,
+      quizHistory: current.quizHistory.filter(attempt => attempt.id !== id),
+      quizAttempts: current.quizHistory.some(attempt => attempt.id === id)
+        ? Math.max(0, current.quizAttempts - 1) : current.quizAttempts,
+    }));
   };
 
-  const retakeAttempt = (attempt: QuizAttemptRecord) => startQuiz(attempt.questions);
+  const retakeAttempt = (attempt: TestAttempt) => startTest(attempt.questions, attempt.paperId);
+
   const reveal = (page: number, text: string) => {
     onGoToPage(page);
     window.dispatchEvent(new CustomEvent("studyguide:reveal-text", { detail: { page, text } }));
+  };
+
+  const handoff = (question: StudyQuestion | ExamQuestion, index: number): TestHandoff => {
+    const reviewed = reviewing && reviewAttempt ? reviewAttempt : null;
+    const paper = reviewed ? paperFromAttempt(reviewed, docId) : activePaper ?? {
+      id: `quiz-${docId}`,
+      mode,
+      examType,
+      title: labels.mode,
+      instructions: "",
+      questions: questions.filter((item): item is ExamQuestion => isExamQuestion(item)),
+      totalMarks: questions.reduce((sum, item) => sum + markOf(item), 0),
+      blueprint: {},
+      generatedAt: Date.now(),
+      model: "",
+      reviewNotes: [],
+    };
+    return {
+      seed: continuePromptFor(question, index, reviewed?.mode ?? mode),
+      transcript: examPaperTranscript(paper, 3500),
+    };
   };
 
   const markCard = (remembered: boolean) => {
@@ -377,8 +736,8 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
   if (!study) return <div className="study-tools-loading" role="status">Loading study materials…</div>;
 
   const actionButton = (label: string, action: () => void) => (
-    <button className="study-generate" disabled={busy} onClick={action}>
-      {busy ? "Reading document." : label}
+    <button className="study-generate" disabled={busy || generating} onClick={action}>
+      {busy ? "Reading document." : generating ? "Building paper." : label}
     </button>
   );
 
@@ -386,20 +745,23 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
     <label className="study-quiz-limit">
       Questions
       <input type="number" min={1} max={30} value={quizLimit}
-        onChange={event => setQuizLimit(Math.min(30, Math.max(1, Number(event.target.value) || 1)))} />
+        aria-label="Number of questions"
+        onChange={event => { setQuizLimit(clampQuestionCount(mode, examType, Number(event.target.value))); }} />
+      {mode === "exam" && examType === "basic" && <small>Maximum 15 for entrance papers</small>}
     </label>
   );
 
-  const quizHistoryList = study.quizHistory.length > 0 ? (
+  const attempts = filterTestAttempts(study.quizHistory, mode, examType);
+  const historyList = attempts.length > 0 ? (
     <div className="study-quiz-history">
       <div className="study-quiz-history-head">
-        <strong>Past quizzes</strong>
-        <small>{study.quizAttempts} taken</small>
+        <strong>{labels.past}</strong>
+        <small>{attempts.length} taken</small>
       </div>
-      {study.quizHistory.map(attempt => (
+      {attempts.map(attempt => (
         <div className="study-quiz-history-row" key={attempt.id}>
           <div>
-            <strong>{attempt.correct} of {attempt.total} correct</strong>
+            <strong>{attempt.correct} of {attempt.total} marks</strong>
             <small>{new Date(attempt.completedAt).toLocaleDateString()} · {Math.max(1, Math.round(attempt.durationMs / 1000))}s</small>
           </div>
           <div className="study-quiz-history-actions">
@@ -412,78 +774,241 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
     </div>
   ) : null;
 
+  const insightsPanel = mode === "exam" && insights ? (
+    <div className="study-insights">
+      <strong>{labels.insights}</strong>
+      <div className="study-insight-grid">
+        <span>Exam accuracy <strong>{insights.examAccuracy === null ? "—" : `${insights.examAccuracy}%`}</strong></span>
+        <span>Entrance <strong>{insights.examByType.basic.accuracy === null ? "—" : `${insights.examByType.basic.accuracy}%`}</strong></span>
+        <span>Standard <strong>{insights.examByType.standard.accuracy === null ? "—" : `${insights.examByType.standard.accuracy}%`}</strong></span>
+        <span>Image-scored <strong>{insights.imageScoringCount}</strong></span>
+      </div>
+      {Object.entries(insights.criterionAverages).length > 0 && (
+        <ul className="study-criterion-averages">
+          {Object.entries(insights.criterionAverages).map(([id, value]) => (
+            <li key={id}><span>{criterionLabels[id] ?? id}</span><strong>{value.average}% of {value.max} marks</strong></li>
+          ))}
+        </ul>
+      )}
+    </div>
+  ) : null;
+
+  const criteriaPanel = criteriaOpen ? createPortal(
+    <Modal title={`${labels.mode} · ${labels.criteria}`} onClose={() => setCriteriaOpen(false)}>
+      <div className="study-criteria-body">
+        <p>{criteriaForMode(mode, examType, activePaper).note}</p>
+        {criteriaForMode(mode, examType, activePaper).rubrics.map(rubric => (
+          <div className="study-criteria-rubric" key={rubric.id}>
+            <strong>{rubric.label} · {rubric.total} marks</strong>
+            <ul>{rubric.criteria.map(criterion => (
+              <li key={criterion.id}><span>{criterion.label} — {criterion.max} marks</span><small>{criterion.description}</small></li>
+            ))}</ul>
+          </div>
+        ))}
+      </div>
+    </Modal>, document.body) : null;
+
+  const visibleQuestions = reviewing && reviewAttempt ? reviewQuestions : runningTest ? runningQuestions : questions;
+  const explainPanel = explainIndex !== null && visibleQuestions[explainIndex] ? (() => {
+    const question = visibleQuestions[explainIndex];
+    const detail = explainFor(question, reviewAttempt?.scoreResults.find(result => result.questionId === question.id));
+    return (
+      <div className="study-explain" role="status">
+        <strong>Explain · page {detail.page}</strong>
+        <p className="study-explain-text">{detail.explanation}</p>
+        <p className="study-explain-answer">Answer: {detail.answer}</p>
+        {detail.criteria.length > 0 && <ul className="study-explain-criteria">
+          {detail.criteria.map((criterion, index) => <li key={`${criterion}-${index}`}>{criterion}</li>)}
+        </ul>}
+        <div className="study-explain-actions">
+          <button className="link small" onClick={() => reveal(detail.page, detail.answer)}>
+            <Icon name="file" size={13} /> page {detail.page}
+          </button>
+          {onContinueInAskAI && (
+            <button className="link small" onClick={() => onContinueInAskAI(handoff(question, explainIndex))}>
+              <Icon name="sparkle" size={13} /> Continue in Ask AI
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  })() : null;
+
+  const currentQuestion = visibleQuestions[questionIndex];
+  const examQuestion = currentQuestion && isExamQuestion(currentQuestion) ? currentQuestion : null;
+  const currentNeedsImage = currentQuestion ? acceptsImageAnswer(currentQuestion, mode, examType) : false;
+
   return (
-    <div className="study-tools" aria-label={`${tab} study tools`}>
+    <div className="study-tools" aria-label="Test study tools">
       {tab === "quiz" && (
         <section className="study-tool-content">
           <div className="study-tool-title">
             <span className="study-tool-icon"><Icon name="check" size={16} /></span>
-            <div><h2>Practice quiz</h2></div>
+            <div><h2>Test</h2></div>
           </div>
-          {quizQuestions.length === 0 ? (
-            <div className="study-tool-empty">
-              <p>Make a self-check quiz from the text in this document. Your questions stay on this device.</p>
-              <p className="study-quiz-count">{study.quizAttempts} quizzes taken</p>
-              {quizLimitControl}
-              {actionButton("Generate quiz", () => void generateQuiz())}
-              {quizHistoryList}
-            </div>
-          ) : runningQuiz ? (
-            <div className="study-quiz">
-              <div className="study-quiz-progress">Question {questionIndex + 1} of {quizQuestions.length}</div>
-              <p className="study-question">{quizQuestions[questionIndex].prompt}</p>
-              <div className="study-choices" role="group" aria-label="Answer choices">
-                {quizQuestions[questionIndex].choices.map((choice, index) => {
-                  const correct = answer !== null && index === quizQuestions[questionIndex].answer;
-                  const wrong = answer === index && !correct;
-                  return <button key={`${quizQuestions[questionIndex].id}-${index}`} className={correct ? "correct" : wrong ? "wrong" : ""}
-                    disabled={answer !== null} onClick={() => selectAnswer(index)}>
-                    <span>{String.fromCharCode(65 + index)}</span>{choice}
-                  </button>;
-                })}
+          <div className="study-test-head">
+            <div className="study-mode-row">
+              <div className="study-mode-toggle" role="group" aria-label="Test mode">
+                <button aria-pressed={mode === "quiz"} className={mode === "quiz" ? "active" : ""}
+                  onClick={() => { resetTestState(); setMode("quiz"); }}>Practice quiz</button>
+                <button aria-pressed={mode === "exam"} className={mode === "exam" ? "active" : ""}
+                  onClick={() => { resetTestState(); setMode("exam"); }}>Practice examination</button>
               </div>
-              {answer !== null && (
-                <div className={`study-feedback ${answer === quizQuestions[questionIndex].answer ? "correct" : "wrong"}`} role="status">
-                  <p>{quizQuestions[questionIndex].explanation}</p>
-                  <button className="link small" onClick={() => reveal(quizQuestions[questionIndex].page, quizQuestions[questionIndex].hint || quizQuestions[questionIndex].choices[quizQuestions[questionIndex].answer])}>
-                    <Icon name="file" size={13} /> Hint � page {quizQuestions[questionIndex].page}
-                  </button>
-                  <button className="btn primary" onClick={continueQuiz}>
-                    {questionIndex + 1 === quizQuestions.length ? "Finish quiz" : "Next question"}
-                  </button>
+              <button className="link small study-criteria-button" aria-expanded={criteriaOpen}
+                onClick={() => setCriteriaOpen(value => !value)}>{labels.criteria}</button>
+            </div>
+          </div>
+          {mode === "exam" && (
+            <div className="study-mode-row">
+              <div className="study-mode-toggle" role="group" aria-label="Examination type">
+                <button aria-pressed={examType === "basic"} className={examType === "basic" ? "active" : ""}
+                  onClick={() => { resetTestState(); setExamType("basic"); }}>Entrance (basic)</button>
+                <button aria-pressed={examType === "standard"} className={examType === "standard" ? "active" : ""}
+                  onClick={() => { resetTestState(); setExamType("standard"); }}>Standard</button>
+              </div>
+            </div>
+          )}
+          {insightsPanel}
+          {generating && <p className="study-generating" role="status">Generating your {mode === "exam" ? "examination" : "quiz"}…</p>}
+          {runningTest && currentQuestion ? (
+            <div className="study-quiz">
+              <div className="study-quiz-progress">Question {questionIndex + 1} of {visibleQuestions.length}
+                {examQuestion && <span> · {examQuestion.marks} mark{examQuestion.marks === 1 ? "" : "s"}</span>}</div>
+              <p className="study-question">{currentQuestion.prompt}</p>
+              {examQuestion && <p className="study-question-source">{examQuestion.source} · page {examQuestion.page}</p>}
+              {!examQuestion || examQuestion.kind === "mcq" ? (
+                <div className="study-choices" role="group" aria-label="Answer choices">
+                  {(!examQuestion ? (currentQuestion as StudyQuestion).choices : examQuestion.options ?? []).map((choice: string, index: number) => {
+                    const correctIndex = !examQuestion ? currentQuestion!.answer : examQuestion.correctIndex ?? -1;
+                    const correct = answer !== null && index === correctIndex;
+                    const wrong = answer === index && !correct;
+                    return <button key={`${currentQuestion.id}-${index}`} className={correct ? "correct" : wrong ? "wrong" : ""}
+                      disabled={answer !== null} onClick={() => chooseAnswer(index)}>
+                      <span>{String.fromCharCode(65 + index)}</span>{choice}
+                    </button>;
+                  })}
+                </div>
+              ) : examQuestion.kind === "truefalse" ? (
+                <div className="study-choices" role="group" aria-label="Answer choices">
+                  {[true, false].map(value => (
+                    <button key={String(value)} disabled={answer !== null}
+                      className={answer !== null && value === examQuestion.correctBoolean ? "correct" : answer === value ? "wrong" : ""}
+                      onClick={() => chooseAnswer(value)}>{value ? "True" : "False"}</button>
+                  ))}
+                </div>
+              ) : (
+                <div className="study-written-answer">
+                  {(examQuestion.kind === "theory" || examQuestion.kind === "essay" || examQuestion.kind === "objective") && (
+                    <textarea aria-label={`Answer for question ${questionIndex + 1}`} rows={examQuestion.kind === "essay" ? 8 : 4}
+                      value={typedAnswer} placeholder="Type your answer…"
+                      onChange={event => imageAnswer
+                        ? recordAnswer({ dataUrl: imageAnswer, text: event.target.value })
+                        : recordAnswer(event.target.value)} />
+                  )}
+                  {currentNeedsImage && (
+                    <div className="study-image-answer">
+                      <label>Upload or draw an image answer
+                        <input type="file" accept="image/*" aria-label="Upload image answer"
+                          onChange={event => chooseImage(event.target.files?.[0])} />
+                      </label>
+                      {!imageScoringSupported && (
+                        <p className="study-image-notice">Image scoring needs Gemini, OpenRouter, or a custom endpoint. You can still submit a typed answer.</p>
+                      )}
+                      {imageAnswer && <img className="study-image-preview" src={imageAnswer} alt="Your answer" />}
+                    </div>
+                  )}
+                  {examQuestion.kind === "drawing" && !currentNeedsImage && (
+                    <p className="study-image-notice">Drawing items need Standard examination mode to accept an image.</p>
+                  )}
                 </div>
               )}
+              {answer !== null && (
+                <div className={`study-feedback ${!isObjectiveQuestion(currentQuestion) ? "" : scoreObjective(currentQuestion, answer) ? "correct" : "wrong"}`} role="status">
+                  <p>{!isObjectiveQuestion(currentQuestion)
+                    ? "Answer recorded. Written and drawing items are marked when you finish."
+                    : currentQuestion.explanation}</p>
+                  {scoring && <p>Scoring your written answer…</p>}
+                  <div className="study-feedback-actions">
+                    <button className="link small" onClick={() => setExplainIndex(questionIndex)}>
+                      <Icon name="file" size={13} /> Explain · page {currentQuestion.page}
+                    </button>
+                    <button className="btn primary" disabled={scoring} onClick={advanceTest}>
+                      {scoring ? "Scoring…" : questionIndex + 1 === visibleQuestions.length
+                        ? (mode === "exam" ? "Finish examination" : "Finish quiz") : "Next question"}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {explainPanel}
+            </div>
+          ) : !runningTest && !reviewing && questions.length === 0 ? (
+            <div className="study-tool-empty">
+              <p>{mode === "exam"
+                ? "Generate a model examination from the text in this document. Your paper and results stay on this device."
+                : "Make a self-check quiz from the text in this document. Your questions stay on this device."}</p>
+              {quizLimitControl}
+              {actionButton(labels.makeNew, () => void generateTest())}
+              {historyList}
             </div>
           ) : reviewing && reviewAttempt ? (
             <div className="study-review">
-              <strong>{reviewAttempt.correct} of {reviewAttempt.total} correct</strong>
-              {reviewQuestions.map((question, index) => (
-                <div key={question.id} className="study-review-question">
-                  <p>{index + 1}. {question.prompt}</p>
-                  <div className="study-review-choices">
-                    {question.choices.map((choice, choiceIndex) => (
-                      <span key={choiceIndex} className={choiceIndex === question.answer ? "correct"
-                        : reviewAnswers[index] === choiceIndex ? "wrong" : ""}>{String.fromCharCode(65 + choiceIndex)} � {choice}</span>
-                    ))}
+              <strong>{reviewAttempt.correct} of {reviewAttempt.total} marks</strong>
+              {reviewQuestions.map((question, index) => {
+                const result = reviewAttempt.scoreResults.find(item => item.questionId === question.id);
+                return (
+                  <div key={question.id} className="study-review-question">
+                    <p>{index + 1}. {question.prompt}</p>
+                    {!isExamQuestion(question) ? (
+                      <div className="study-review-choices">
+                        {question.choices.map((choice, choiceIndex) => (
+                          <span key={choiceIndex} className={choiceIndex === question.answer ? "correct"
+                            : reviewAnswers[index] === choiceIndex ? "wrong" : ""}>{String.fromCharCode(65 + choiceIndex)} · {choice}</span>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="study-review-answer">
+                        <small>{reviewAnswers[index] === null || reviewAnswers[index] === undefined ? "No answer"
+                          : typeof reviewAnswers[index] === "object" ? "Image answer"
+                            : String(reviewAnswers[index])}</small>
+                        {result && <span>{result.total}/{result.max} marks · {result.confidence} confidence{result.needsReview ? " · needs review" : ""}</span>}
+                        {result && result.criterionScores.length > 0 && (
+                          <ul className="study-review-criteria">
+                            {result.criterionScores.map(criterion => (
+                              <li key={criterion.id}>{criterionLabels[criterion.id] ?? criterion.label}: {criterion.marks}/{criterion.max}
+                                {criterion.evidence ? ` — ${criterion.evidence}` : ""}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                    <button className="link small" aria-expanded={explainIndex === index} onClick={() => setExplainIndex(explainIndex === index ? null : index)}>
+                      <Icon name="file" size={13} /> Explain · page {question.page}
+                    </button>
                   </div>
-                  <button className="link small" onClick={() => reveal(question.page, question.hint || question.choices[question.answer])}>
-                    <Icon name="file" size={13} /> Hint � page {question.page}
-                  </button>
-                </div>
-              ))}
+                );
+              })}
+              {explainPanel}
+              {onContinueInAskAI && explainIndex === null && reviewQuestions[0] && (
+                <button className="link small" onClick={() => onContinueInAskAI(handoff(reviewQuestions[0], 0))}>
+                  <Icon name="sparkle" size={13} /> Continue in Ask AI
+                </button>
+              )}
               <button className="study-generate" onClick={() => retakeAttempt(reviewAttempt)}>Retake</button>
-              {actionButton("Make a new quiz", () => void generateQuiz())}
+              {actionButton(labels.makeNew, () => void generateTest())}
+              {historyList}
             </div>
           ) : (
             <div className="study-tool-empty">
-              <strong>{quizQuestions.length} questions</strong>
-              {study.lastAttempt && <p>Last result: {study.lastAttempt.correct} of {study.lastAttempt.total} correct</p>}
+              <strong>{questions.length} questions</strong>
+              <p>{labels.lastResult}: {attempts[0]?.correct ?? 0} of {attempts[0]?.total ?? 0} marks</p>
               {quizLimitControl}
-              <button className="study-generate" onClick={() => startQuiz()}>Start quiz</button>
-              {actionButton("Make a new quiz", () => void generateQuiz())}
-              {quizHistoryList}
+              <button className="study-generate" onClick={() => startTest()}>{labels.start}</button>
+              {actionButton(labels.makeNew, () => void generateTest())}
+              {historyList}
             </div>
-          )}        </section>
+          )}
+          {criteriaPanel}
+        </section>
       )}
 
       {tab === "flashcards" && (
@@ -547,23 +1072,23 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
           ) : (
             <div className="study-summary">
               <div className="study-summary-range">
-                <strong>Pages {currentSummary?.startPage ?? 1}-{currentSummary?.endPage ?? pdf.numPages}</strong>
+                <strong>Pages {study.summaries[summaryIndex]?.startPage ?? 1}-{study.summaries[summaryIndex]?.endPage ?? pdf.numPages}</strong>
                 <small>Summary {summaryIndex + 1} of {study.summaries.length}</small>
               </div>
-              {currentSummary?.lines.length ? currentSummary.lines.map((line, index) => (
+              {study.summaries[summaryIndex]?.lines.length ? study.summaries[summaryIndex].lines.map((line, index) => (
                 <p key={`${index}-${line.text}`}>
                   {line.text}{" "}
                   <button className="link small" onClick={() => reveal(line.page, line.text.slice(0, 80))}>page {line.endPage && line.endPage > line.page ? `${line.page}-${line.endPage}` : line.page}</button>
                 </p>
               )) : (
-                <p className="study-summary-empty">No readable text was found in pages {currentSummary?.startPage ?? 1}-{currentSummary?.endPage ?? pdf.numPages}. Recognize these pages or refresh this range.</p>
+                <p className="study-summary-empty">No readable text was found in pages {study.summaries[summaryIndex]?.startPage ?? 1}-{study.summaries[summaryIndex]?.endPage ?? pdf.numPages}. Recognize these pages or refresh this range.</p>
               )}
               <div className="study-summary-nav">
                 <button className="study-summary-arrow" aria-label="Previous summary" title="Previous summary"
                   disabled={summaryIndex <= 0} onClick={() => moveSummary(-1)}>
                   <Icon name="chevronLeft" size={15} />
                 </button>
-                <button className="study-summary-refresh" disabled={busy} onClick={() => void generateSummary(currentSummary ?? undefined)}>
+                <button className="study-summary-refresh" disabled={busy} onClick={() => void generateSummary(study.summaries[summaryIndex] ?? undefined)}>
                   <Icon name="rotate" size={13} /> {busy ? "Reading document." : "Refresh summary"}
                 </button>
                 <button className="study-summary-arrow" aria-label="Next summary" title="Next summary"
@@ -579,6 +1104,7 @@ export function StudyTools({ pdf, docId, docName, tab, onGoToPage, onRecognizeTe
       {error && <div className="study-tool-error" role="alert">
         <p>{error}</p>
         {error.startsWith("No searchable text") && <button className="link small" onClick={onRecognizeText}>Recognize text</button>}
+        {error.startsWith("A valid paper") && <button className="link small" onClick={() => void generateTest()}>Retry</button>}
       </div>}
     </div>
   );

@@ -1,0 +1,357 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import type { ExamPaper, ExamQuestion, ScoreResult } from "./examSchema";
+import { appendQuizAttempt, updateDocumentStudy, type TestAttempt } from "./study";
+import {
+  acceptsImageAnswer,
+  clampQuestionCount,
+  continuePromptFor,
+  criteriaForMode,
+  explainFor,
+  filterTestAttempts,
+  scoreObjective,
+  StudyTools,
+  testLabels,
+  type TestHandoff,
+} from "./StudyTools";
+
+beforeAll(() => {
+  Object.assign(globalThis, { indexedDB: new IDBFactory(), IDBKeyRange });
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const mcq: ExamQuestion = {
+  id: "question-1",
+  kind: "mcq",
+  section: "objective",
+  prompt: "Which term is named in the passage?",
+  page: 1,
+  source: "The passage names Alpha.",
+  marks: 1,
+  options: ["Alpha", "Beta", "Gamma"],
+  correctIndex: 0,
+  explanation: "Alpha is the term used on page 1.",
+};
+
+const essay: ExamQuestion = {
+  id: "question-2",
+  kind: "essay",
+  section: "theory",
+  prompt: "Discuss the idea with examples.",
+  page: 2,
+  source: "The passage develops the idea.",
+  marks: 20,
+  explanation: "A full answer covers content, organisation, expression and mechanics.",
+  criteria: ["Content", "Organisation", "Expression", "Mechanical Accuracy"],
+  rubricId: "coem",
+};
+
+const objective: ExamQuestion = {
+  id: "question-3",
+  kind: "objective",
+  section: "objective",
+  prompt: "Name the process described in the passage.",
+  page: 3,
+  source: "The passage describes cell division.",
+  marks: 1,
+  answer: "Mitosis",
+  explanation: "The passage names mitosis.",
+};
+
+function paperFor(questions: ExamQuestion[]): ExamPaper {
+  return {
+    id: "paper-test",
+    mode: "quiz",
+    examType: "basic",
+    title: "Practice quiz",
+    instructions: "Answer all questions.",
+    questions,
+    totalMarks: questions.reduce((sum, question) => sum + question.marks, 0),
+    blueprint: { objective: questions.length, theory: 0, practical: 0 },
+    generatedAt: 1,
+    model: "test",
+    reviewNotes: [],
+  };
+}
+
+function attempt(overrides: Partial<TestAttempt> = {}): TestAttempt {
+  return {
+    id: "attempt-1",
+    mode: "quiz",
+    examType: "basic",
+    questions: [mcq],
+    answers: [0],
+    correct: 1,
+    total: 1,
+    completedAt: 10,
+    durationMs: 1000,
+    criterionScores: [],
+    scoreResults: [],
+    modelAssisted: false,
+    imageScoringCount: 0,
+    sectionScores: {},
+    ...overrides,
+  };
+}
+
+describe("Test mode labels", () => {
+  it("scopes every quiz action label to the quiz", () => {
+    expect(testLabels("quiz")).toMatchObject({
+      mode: "Practice quiz",
+      start: "Start quiz",
+      makeNew: "Make a new quiz",
+      past: "Past quizzes",
+    });
+  });
+
+  it("scopes every exam action label to the examination", () => {
+    expect(testLabels("exam")).toMatchObject({
+      mode: "Practice examination",
+      start: "Start examination",
+      makeNew: "Make a new examination",
+      past: "Past examinations",
+    });
+  });
+});
+
+describe("question count", () => {
+  it("clamps the shared input to the blueprint bounds", () => {
+    expect(clampQuestionCount("quiz", "basic", 0)).toBe(1);
+    expect(clampQuestionCount("quiz", "basic", 99)).toBe(30);
+    expect(clampQuestionCount("exam", "standard", 99)).toBe(30);
+  });
+
+  it("caps entrance papers at fifteen questions", () => {
+    expect(clampQuestionCount("exam", "basic", 40)).toBe(15);
+    expect(clampQuestionCount("exam", "basic", 3)).toBe(5);
+  });
+});
+
+describe("attempt filtering", () => {
+  it("keeps only the active mode and examination type", () => {
+    const attempts = [
+      attempt(),
+      attempt({ id: "exam-basic", mode: "exam", examType: "basic" }),
+      attempt({ id: "exam-standard", mode: "exam", examType: "standard" }),
+    ];
+    expect(filterTestAttempts(attempts, "quiz").map(item => item.id)).toEqual(["attempt-1"]);
+    expect(filterTestAttempts(attempts, "exam", "basic").map(item => item.id)).toEqual(["exam-basic"]);
+    expect(filterTestAttempts(attempts, "exam", "standard").map(item => item.id)).toEqual(["exam-standard"]);
+  });
+});
+
+describe("marking criteria", () => {
+  it("explains objective-only marking for quizzes and entrance papers", () => {
+    for (const [mode, examType] of [["quiz", "basic"], ["exam", "basic"]] as const) {
+      const result = criteriaForMode(mode, examType);
+      expect(result.rubrics).toEqual([]);
+      expect(result.note).toContain("objective");
+    }
+  });
+
+  it("lists the written and drawing rubrics for a standard paper", () => {
+    const result = criteriaForMode("exam", "standard", paperFor([mcq, essay]));
+    const ids = result.rubrics.map(rubric => rubric.id);
+    expect(ids).toContain("coem");
+    expect(ids).toContain("theory-short");
+    expect(ids).toContain("drawing-biology");
+    expect(result.note).toContain("Image answers");
+  });
+});
+
+describe("Explain and Continue in Ask AI", () => {
+  it("explains a quiz answer with its hint and page", () => {
+    const detail = explainFor({ id: "q", prompt: "p", choices: ["A", "B"], answer: 1, explanation: "Because.", page: 7, hint: "B" });
+    expect(detail).toMatchObject({ answer: "B", explanation: "Because.", page: 7 });
+  });
+
+  it("adds criterion marks and the model note to an exam explanation", () => {
+    const score: ScoreResult = {
+      questionId: essay.id,
+      rubricId: "coem",
+      criterionScores: [{ id: "coem-content", label: "Content", marks: 8, max: 10, evidence: "Good detail" }],
+      total: 8,
+      max: 10,
+      confidence: "high",
+      needsReview: false,
+      note: "Add more organisation.",
+    };
+    const detail = explainFor(essay, score);
+    expect(detail.criteria.join(" ")).toContain("8/10");
+    expect(detail.explanation).toContain("Add more organisation.");
+    expect(detail.page).toBe(2);
+    expect(continuePromptFor(essay, 1, "exam")).toContain("marking criteria");
+    expect(continuePromptFor(mcq, 0, "quiz")).toContain("correct");
+  });
+});
+
+describe("objective scoring", () => {
+  it("scores MCQ, true/false and short objective answers deterministically", () => {
+    expect(scoreObjective(mcq, 0)).toBe(true);
+    expect(scoreObjective(mcq, 1)).toBe(false);
+    expect(scoreObjective({ ...mcq, kind: "truefalse", correctBoolean: true }, true)).toBe(true);
+    expect(scoreObjective({ ...mcq, kind: "objective", answer: " Mitosis " }, "mitosis.")).toBe(true);
+    expect(scoreObjective(essay, "a long essay")).toBe(false);
+  });
+});
+
+describe("image answers", () => {
+  it("allows images only on written and drawing items in a standard exam", () => {
+    expect(acceptsImageAnswer({ ...essay, kind: "essay" }, "exam", "standard")).toBe(true);
+    expect(acceptsImageAnswer({ ...essay, kind: "theory" }, "exam", "standard")).toBe(true);
+    expect(acceptsImageAnswer({ ...essay, kind: "drawing" }, "exam", "standard")).toBe(true);
+    expect(acceptsImageAnswer(mcq, "exam", "standard")).toBe(false);
+    expect(acceptsImageAnswer({ ...mcq, kind: "truefalse" }, "exam", "standard")).toBe(false);
+    expect(acceptsImageAnswer({ ...mcq, kind: "objective" }, "exam", "standard")).toBe(false);
+    expect(acceptsImageAnswer(essay, "exam", "basic")).toBe(false);
+    expect(acceptsImageAnswer(essay, "quiz", "basic")).toBe(false);
+  });
+});
+
+let root: Root;
+let container: HTMLElement;
+let onContinueInAskAI: ReturnType<typeof vi.fn<(handoff: TestHandoff) => void>>;
+
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  onContinueInAskAI = vi.fn<(handoff: TestHandoff) => void>();
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  document.body.innerHTML = "";
+});
+
+const mounting = async (
+  generationRequest: { tab: "quiz" | "exam"; id: number; examType?: "basic" | "standard" } | null,
+  options: { docId?: string; persist?: boolean; paper?: ExamPaper } = {},
+) => {
+  await act(async () => {
+    root.render(createElement(StudyTools, {
+      pdf: { numPages: 3 } as never,
+      docId: options.docId ?? "doc-1",
+      docName: "Notes",
+      tab: "quiz",
+      onGoToPage: vi.fn(),
+      onRecognizeText: vi.fn(),
+      generationRequest,
+      onGenerateTest: async () => options.paper ?? paperFor([mcq]),
+      onScoreItem: async () => null,
+      onContinueInAskAI,
+      imageScoringSupported: false,
+      persist: options.persist ?? false,
+    }));
+  });
+};
+
+const button = (text: string) => [...container.querySelectorAll("button")].find(node => node.textContent?.includes(text));
+const click = async (node: Element | undefined) => { if (!node) throw new Error("Button not found"); await act(async () => { (node as HTMLButtonElement).click(); }); };
+const typeInto = async (node: HTMLTextAreaElement, value: string) => {
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  setter?.call(node, value);
+  await act(async () => { node.dispatchEvent(new Event("input", { bubbles: true })); });
+};
+const typeCharacterByCharacter = async (value: string) => {
+  for (const character of value) {
+    const textarea = container.querySelector("textarea");
+    if (!textarea) throw new Error("Answer textarea not found");
+    await typeInto(textarea, `${textarea.value}${character}`);
+  }
+};
+const settle = async () => {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  }
+};
+
+describe("Test surface", () => {
+  it("shows the Test heading, a mode toggle and the marking criteria button", async () => {
+    await mounting(null);
+    expect(container.querySelector("h2")?.textContent).toBe("Test");
+    expect(button("Practice quiz")).toBeTruthy();
+    expect(button("Practice examination")).toBeTruthy();
+    expect(button("Marking criteria")).toBeTruthy();
+    expect(button("Make a new quiz")).toBeTruthy();
+  });
+
+  it("scopes the actions when the examination toggle is chosen", async () => {
+    await mounting(null);
+    await click(button("Practice examination"));
+    expect(button("Make a new examination")).toBeTruthy();
+    expect(button("Entrance (basic)")).toBeTruthy();
+    expect(button("Standard")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Make a new quiz");
+  });
+
+  it("opens the rubric modal from the criteria button", async () => {
+    await mounting(null);
+    await click(button("Marking criteria"));
+    expect(document.body.textContent).toContain("Every item is objective");
+  });
+
+  it("offers Explain and hands the paper transcript off to Ask AI", async () => {
+    await mounting({ tab: "quiz", id: 1 });
+    await click(button("Start quiz"));
+    expect(container.textContent).toContain("Which term is named in the passage?");
+    await click(button("Alpha"));
+    await click(button("Explain · page 1"));
+    expect(container.textContent).toContain("Alpha is the term used on page 1.");
+    await click(button("Continue in Ask AI"));
+    expect(onContinueInAskAI).toHaveBeenCalledTimes(1);
+    expect(onContinueInAskAI.mock.calls[0][0].transcript).toContain("[Test paper: Practice quiz");
+  });
+
+  it("accepts a multi-character typed objective answer", async () => {
+    await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([objective]) });
+    await click(button("Start quiz"));
+    await typeCharacterByCharacter("Mitosis is the process described");
+    expect(container.querySelector("textarea")?.value).toBe("Mitosis is the process described");
+  });
+
+  it("keeps a past attempt in review when its exam type differs from the active one", async () => {
+    await updateDocumentStudy("doc-cross", current => appendQuizAttempt(current, attempt({
+      id: "quiz-standard", mode: "quiz", examType: "standard", questions: [objective], answers: ["Mitosis"],
+    })));
+    await mounting(null, { docId: "doc-cross", persist: true });
+    await settle();
+    expect(container.textContent).toContain("1 taken");
+    await click(button("Review"));
+    expect(container.textContent).toContain("Mitosis");
+    expect(container.textContent).toContain("1 of 1 marks");
+  });
+
+  it("explains and hands off the reviewed attempt, not the active paper", async () => {
+    const activePaper = { ...paperFor([mcq]), id: "paper-active", title: "Active paper", mode: "exam" as const, examType: "standard" as const };
+    await updateDocumentStudy("doc-review", current => appendQuizAttempt({
+      ...current,
+      paper: activePaper,
+    }, attempt({
+      id: "review-exam", mode: "exam", examType: "standard", paperId: "paper-review",
+      questions: [essay], answers: ["A long essay"], correct: 0, total: 20,
+    })));
+    await mounting(null, { docId: "doc-review", persist: true });
+    await settle();
+    await click(button("Practice examination"));
+    await click(button("Standard"));
+    await click(button("Review"));
+    expect(container.textContent).toContain("Discuss the idea with examples.");
+
+    await click(button("Continue in Ask AI"));
+    expect(onContinueInAskAI).toHaveBeenCalledTimes(1);
+    const handoff = onContinueInAskAI.mock.calls[0][0];
+    expect(handoff.transcript).toContain("Discuss the idea with examples.");
+    expect(handoff.transcript).not.toContain("Which term is named in the passage?");
+
+    await click(button("Explain · page 2"));
+    expect(container.textContent).toContain("A full answer covers content");
+    expect(container.textContent).not.toContain("Alpha is the term used on page 1.");
+  });
+});

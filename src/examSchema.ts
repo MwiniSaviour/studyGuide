@@ -1,0 +1,492 @@
+import {
+  blueprints,
+  blueprintKeyFor,
+  criterionLabels,
+  mcqRules,
+  rubricCriteria,
+  rubricIds,
+  rubrics,
+  sectionsForKind,
+  allowedKindsFor,
+} from "./examPatterns";
+import type {
+  BloomLevel,
+  BlueprintKey,
+  RubricId,
+  Section,
+  TestMode,
+  ExamType,
+  QuestionKind,
+} from "./examPatterns";
+
+export type { TestMode, ExamType, QuestionKind, RubricId } from "./examPatterns";
+
+export interface ExamQuestion {
+  id: string;
+  kind: QuestionKind;
+  section: Section;
+  prompt: string;
+  page: number;
+  source: string;
+  marks: number;
+  options?: string[];
+  correctIndex?: number;
+  correctBoolean?: boolean;
+  answer?: string;
+  explanation: string;
+  criteria?: string[];
+  rubricId?: RubricId;
+  imageAnswer?: boolean;
+  bloom?: BloomLevel;
+}
+
+export interface ExamPaper {
+  id: string;
+  mode: TestMode;
+  examType: ExamType;
+  title: string;
+  instructions: string;
+  questions: ExamQuestion[];
+  totalMarks: number;
+  blueprint: Record<string, number>;
+  generatedAt: number;
+  model: string;
+  reviewNotes: string[];
+}
+
+export interface CriterionScore {
+  id: string;
+  label: string;
+  marks: number;
+  max: number;
+  evidence: string;
+}
+
+export interface ScoreResult {
+  questionId: string;
+  rubricId: RubricId;
+  criterionScores: CriterionScore[];
+  total: number;
+  max: number;
+  confidence: "high" | "medium" | "low";
+  needsReview: boolean;
+  note: string;
+}
+
+type PaperResult = { ok: true; paper: ExamPaper } | { ok: false; error: string };
+type ScoreParseResult = { ok: true; score: ScoreResult } | { ok: false; error: string };
+
+const MODES: TestMode[] = ["quiz", "exam"];
+const EXAM_TYPES: ExamType[] = ["basic", "standard"];
+const KINDS: QuestionKind[] = ["mcq", "truefalse", "objective", "theory", "essay", "drawing"];
+const BLOOMS: BloomLevel[] = ["remember", "understand", "apply", "analyse", "evaluate", "create"];
+const SECTIONS: Section[] = ["objective", "theory", "practical"];
+const TRANSCRIPT_SUFFIX = "\n[truncated]";
+
+const LIMITS = {
+  title: 120,
+  instructions: 600,
+  prompt: 900,
+  source: 300,
+  answer: 240,
+  explanation: 1200,
+  option: 300,
+  criterion: 200,
+  note: 600,
+  evidence: 400,
+  model: 100,
+  questionId: 100,
+};
+
+export function isTestMode(value: unknown): value is TestMode {
+  return typeof value === "string" && (MODES as string[]).includes(value);
+}
+
+export function isExamType(value: unknown): value is ExamType {
+  return typeof value === "string" && (EXAM_TYPES as string[]).includes(value);
+}
+
+export function isExamQuestionKind(value: unknown): value is QuestionKind {
+  return typeof value === "string" && (KINDS as string[]).includes(value);
+}
+
+function isRubricId(value: unknown): value is RubricId {
+  return typeof value === "string" && (rubricIds() as string[]).includes(value);
+}
+
+function isBloomLevel(value: unknown): value is BloomLevel {
+  return typeof value === "string" && (BLOOMS as string[]).includes(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function fail<T extends { ok: false; error: string }>(error: string): T {
+  return { ok: false, error } as T;
+}
+
+function oneLine(value: unknown, limit: number): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+function asText(value: unknown, limit: number): string | null {
+  return oneLine(value, limit) || null;
+}
+
+function asPage(value: unknown, pageCount?: number): number | null {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) return null;
+  if (Number.isSafeInteger(pageCount) && (pageCount as number) >= 1 && value > (pageCount as number)) return null;
+  return value;
+}
+
+function asMarks(value: unknown, fallback?: number): number | null {
+  if (value === undefined && fallback !== undefined) return fallback;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 50) return null;
+  return value;
+}
+
+function normalize(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function extractObject(raw: unknown): Record<string, unknown> | null {
+  if (isRecord(raw)) return raw;
+  if (typeof raw !== "string") return null;
+  for (let start = 0; start < raw.length; start++) {
+    if (raw[start] !== "{") continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let index = start; index < raw.length; index++) {
+      const char = raw[index];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (char === "\\") escaped = true;
+        else if (char === '"') inString = false;
+        continue;
+      }
+      if (char === '"') inString = true;
+      else if (char === "{") depth++;
+      else if (char === "}") {
+        depth--;
+        if (depth !== 0) continue;
+        try {
+          const parsed: unknown = JSON.parse(raw.slice(start, index + 1));
+          if (isRecord(parsed)) return parsed;
+        } catch {}
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+export function questionCountForExam(mode: TestMode, count: number): number {
+  const blueprint = mode === "quiz" ? blueprints.quiz : blueprints.standard;
+  if (!Number.isSafeInteger(count)) return 5;
+  return Math.min(blueprint.maxQuestions, Math.max(blueprint.minQuestions, count));
+}
+
+function defaultCount(mode: TestMode, examType: ExamType): number {
+  return mode === "quiz" ? 5 : examType === "basic" ? 10 : 10;
+}
+
+function sectionCounts(questions: ExamQuestion[]): Record<string, number> {
+  const counts: Record<string, number> = { objective: 0, theory: 0, practical: 0 };
+  for (const question of questions) counts[question.section] = (counts[question.section] ?? 0) + 1;
+  return counts;
+}
+
+export function evaluateBlueprint(paper: {
+  mode: TestMode;
+  examType: ExamType;
+  questions: ExamQuestion[];
+  blueprint?: Record<string, number>;
+  totalMarks?: number;
+}): { ok: boolean; error?: string } {
+  if (!isTestMode(paper?.mode) || !isExamType(paper?.examType)) return { ok: false, error: "Unknown test mode or exam type." };
+  const key: BlueprintKey = blueprintKeyFor(paper.mode, paper.examType);
+  const blueprint = blueprints[key];
+  const questions = Array.isArray(paper.questions) ? paper.questions : [];
+  if (questions.length < blueprint.minQuestions || questions.length > blueprint.maxQuestions) {
+    return { ok: false, error: `${blueprint.label} needs ${blueprint.minQuestions}–${blueprint.maxQuestions} questions.` };
+  }
+  const counts = sectionCounts(questions);
+  if (key !== "standard" && (counts.theory > 0 || counts.practical > 0)) {
+    return { ok: false, error: "Quiz and entrance papers must use objective questions only." };
+  }
+  if (key === "standard" && (counts.objective === 0 || counts.theory === 0)) {
+    return { ok: false, error: "A standard paper must blend objective and theory questions." };
+  }
+  if (paper.blueprint !== undefined) {
+    if (!isRecord(paper.blueprint)) return { ok: false, error: "The paper blueprint must be an object." };
+    const blueprint = paper.blueprint;
+    const declared = SECTIONS.filter(section => blueprint[section] !== undefined);
+    for (const section of declared) {
+      const value = blueprint[section];
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value !== counts[section]) {
+        return { ok: false, error: `The blueprint count for ${section} does not match the questions.` };
+      }
+    }
+    if (declared.length === SECTIONS.length && declared.reduce((sum, section) => sum + Number(blueprint[section]), 0) !== questions.length) {
+      return { ok: false, error: "The blueprint counts do not add up to the question total." };
+    }
+  }
+  if (typeof paper.totalMarks === "number" && paper.totalMarks !== questions.reduce((sum, question) => sum + question.marks, 0)) {
+    return { ok: false, error: "The paper total marks do not match the questions." };
+  }
+  return { ok: true };
+}
+
+export function rubricFor(id: RubricId): { id: RubricId; label: string; total: number; criteria: ReturnType<typeof rubricCriteria>; weights: Record<string, number>; guidance: string[] } {
+  if (!isRubricId(id)) throw new Error(`Unknown rubric: ${String(id)}`);
+  const rubric = rubrics[id];
+  return { id, label: rubric.label, total: rubric.total, criteria: rubricCriteria(id), weights: Object.fromEntries(rubric.criteria.map(criterion => [criterion.id, criterion.max])), guidance: [...rubric.guidance] };
+}
+
+interface QuestionParse {
+  ok: true;
+  question: Omit<ExamQuestion, "id">;
+}
+
+function parseQuestion(raw: unknown, index: number, pageCount?: number): QuestionParse | { ok: false; error: string } {
+  const label = `Question ${index + 1}`;
+  if (!isRecord(raw)) return fail(`${label} is not an object.`);
+  if (!isExamQuestionKind(raw.kind)) return fail(`${label} has an unknown question kind.`);
+  const kind = raw.kind;
+  const section = sectionsForKind(kind);
+  if (raw.section !== undefined && raw.section !== section) return fail(`${label} has a section that does not match its kind.`);
+  const prompt = asText(raw.prompt, LIMITS.prompt);
+  if (prompt === null) return fail(`${label} has no prompt.`);
+  const source = asText(raw.source, LIMITS.source);
+  if (source === null) return fail(`${label} has no source.`);
+  const page = asPage(raw.page, pageCount);
+  if (page === null) return fail(`${label} has an invalid page number.`);
+  const explanation = asText(raw.explanation, LIMITS.explanation);
+  if (explanation === null) return fail(`${label} has no explanation.`);
+  const marks = asMarks(raw.marks, section === "objective" ? 1 : undefined);
+  if (marks === null) return fail(`${label} has invalid marks.`);
+  const question: Omit<ExamQuestion, "id"> = { kind, section, prompt, page, source, marks, explanation };
+
+  if (raw.bloom !== undefined) {
+    if (!isBloomLevel(raw.bloom)) return fail(`${label} has an unknown Bloom level.`);
+    question.bloom = raw.bloom;
+  }
+
+  if (kind === "mcq") {
+    const options = raw.options;
+    if (!Array.isArray(options) || options.length < mcqRules.optionCount.min || options.length > mcqRules.optionCount.max) {
+      return fail(`${label} needs ${mcqRules.optionCount.min}–${mcqRules.optionCount.max} options.`);
+    }
+    const cleaned: string[] = [];
+    for (const value of options) {
+      const option = asText(value, LIMITS.option);
+      if (option === null) return fail(`${label} has an empty option.`);
+      if (mcqRules.bannedPhrases.some(phrase => normalize(option).includes(phrase))) return fail(`${label} uses a banned option phrase.`);
+      if (cleaned.some(prior => normalize(prior) === normalize(option))) return fail(`${label} repeats an option.`);
+      if (cleaned.some(prior => normalize(option).includes(normalize(prior)) || normalize(prior).includes(normalize(option)))) {
+        return fail(`${label} has overlapping options.`);
+      }
+      cleaned.push(option);
+    }
+    if (typeof raw.correctIndex !== "number" || !Number.isSafeInteger(raw.correctIndex) || raw.correctIndex < 0 || raw.correctIndex >= cleaned.length) {
+      return fail(`${label} has an invalid correctIndex.`);
+    }
+    question.options = cleaned;
+    question.correctIndex = raw.correctIndex;
+  } else if (kind === "truefalse") {
+    if (typeof raw.correctBoolean !== "boolean") return fail(`${label} has no boolean key.`);
+    question.correctBoolean = raw.correctBoolean;
+  } else if (kind === "objective") {
+    const answer = asText(raw.answer, LIMITS.answer);
+    if (answer === null) return fail(`${label} has no answer.`);
+    question.answer = answer;
+  } else if (kind === "theory" || kind === "essay") {
+    if (!Array.isArray(raw.criteria) || raw.criteria.length === 0 || raw.criteria.length > 6) return fail(`${label} needs a short criteria list.`);
+    const criteria: string[] = [];
+    for (const value of raw.criteria) {
+      const criterion = asText(value, LIMITS.criterion);
+      if (criterion === null) return fail(`${label} has an empty criterion.`);
+      if (criteria.some(prior => normalize(prior) === normalize(criterion))) return fail(`${label} repeats a criterion.`);
+      criteria.push(criterion);
+    }
+    question.criteria = criteria;
+    const rubricId = raw.rubricId === undefined ? (kind === "essay" ? "coem" : "theory-short") : raw.rubricId;
+    if (!isRubricId(rubricId)) return fail(`${label} has an unknown rubric.`);
+    question.rubricId = rubricId;
+    if (raw.imageAnswer !== undefined) {
+      if (typeof raw.imageAnswer !== "boolean") return fail(`${label} has an invalid imageAnswer flag.`);
+      question.imageAnswer = raw.imageAnswer;
+    }
+  } else {
+    const rubricId = raw.rubricId;
+    if (!isRubricId(rubricId) || !String(rubricId).startsWith("drawing-")) return fail(`${label} needs a drawing rubric.`);
+    if (raw.imageAnswer !== true) return fail(`${label} must accept an image answer.`);
+    question.rubricId = rubricId;
+    question.imageAnswer = true;
+  }
+  return { ok: true, question };
+}
+
+function answerKey(question: Omit<ExamQuestion, "id">): string {
+  if (question.kind === "mcq") return normalize(question.options?.[question.correctIndex ?? -1] ?? "");
+  if (question.kind === "truefalse") return "";
+  return normalize(question.answer ?? (question.kind === "drawing" ? `${question.prompt}:${question.source}` : question.explanation));
+}
+
+export function parseExamPaper(
+  raw: unknown,
+  expected: { mode: TestMode; examType: ExamType; count?: number; pageCount?: number },
+): PaperResult {
+  if (!expected || !isTestMode(expected.mode) || !isExamType(expected.examType)) return fail("Unknown test mode or exam type.");
+  const object = extractObject(raw);
+  if (object === null) return fail("The response did not contain a JSON object.");
+  if (object.mode !== undefined && object.mode !== expected.mode) return fail(`Expected ${expected.mode} mode, got ${String(object.mode)}.`);
+  if (object.examType !== undefined && object.examType !== expected.examType) return fail(`Expected ${expected.examType} exam type, got ${String(object.examType)}.`);
+  const { mode, examType } = expected;
+  const key: BlueprintKey = blueprintKeyFor(mode, examType);
+  const blueprint = blueprints[key];
+  let count = questionCountForExam(mode, Number.isSafeInteger(expected.count) ? expected.count as number : defaultCount(mode, examType));
+  if (key === "entrance-basic") count = Math.min(blueprint.maxQuestions, Math.max(blueprint.minQuestions, count));
+  if (!Array.isArray(object.questions) || object.questions.length === 0) return fail("No questions in the response.");
+  if (Number.isSafeInteger(expected.count) && object.questions.length !== count) {
+    return fail(`Expected ${count} question${count === 1 ? "" : "s"}, got ${object.questions.length}.`);
+  }
+
+  const questions: ExamQuestion[] = [];
+  const prompts = new Set<string>();
+  const keys = new Set<string>();
+  for (const [index, rawQuestion] of object.questions.entries()) {
+    const parsed = parseQuestion(rawQuestion, index, expected.pageCount);
+    if (!parsed.ok) return fail(parsed.error);
+    const prompt = normalize(parsed.question.prompt);
+    if (prompts.has(prompt)) return fail(`Question ${index + 1} repeats an earlier prompt.`);
+    const keyText = answerKey(parsed.question);
+    if (keyText && keys.has(keyText)) return fail(`Question ${index + 1} repeats an earlier answer.`);
+    prompts.add(prompt);
+    if (keyText) keys.add(keyText);
+    questions.push({ id: `question-${questions.length + 1}`, ...parsed.question });
+  }
+  if (questions.length === 0) return fail("No questions in the response.");
+
+  const allowed = allowedKindsFor(mode, examType);
+  const banned = questions.find(question => !allowed.includes(question.kind));
+  if (banned) return fail(`${blueprint.label} cannot include ${banned.kind} questions.`);
+  const counts = sectionCounts(questions);
+  const declared = object.blueprint === undefined ? counts : object.blueprint;
+  const totalMarks = questions.reduce((sum, question) => sum + question.marks, 0);
+  const evaluation = evaluateBlueprint({ mode, examType, questions, blueprint: isRecord(declared) ? (declared as Record<string, number>) : undefined, totalMarks: object.totalMarks as number | undefined });
+  if (!evaluation.ok) return fail(evaluation.error ?? "The paper does not match its blueprint.");
+
+  const title = asText(object.title, LIMITS.title) ?? blueprint.label;
+  const instructions = asText(object.instructions, LIMITS.instructions) ?? (key === "standard"
+    ? "Answer all questions. Objective items carry one mark; written and drawing items show their marks. Cite the page you used."
+    : "Answer all questions. Each item carries one mark. Cite the page you used.");
+  const paper: ExamPaper = {
+    id: `paper-${Date.now().toString(36)}`,
+    mode,
+    examType,
+    title,
+    instructions,
+    questions,
+    totalMarks,
+    blueprint: counts,
+    generatedAt: Date.now(),
+    model: asText(object.model, LIMITS.model) ?? "",
+    reviewNotes: [],
+  };
+  return { ok: true, paper };
+}
+
+function numericField(source: Record<string, unknown>, names: string[]): number | undefined {
+  for (const name of names) {
+    const value = source[name];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+function textField(source: Record<string, unknown>, names: string[], limit: number): string {
+  for (const name of names) {
+    const text = asText(source[name], limit);
+    if (text !== null) return text;
+  }
+  return "";
+}
+
+export function parseExamScore(
+  raw: unknown,
+  expected: { questionId: string; rubricId: RubricId },
+): ScoreParseResult {
+  if (!expected || typeof expected.questionId !== "string" || !expected.questionId.trim() || !isRubricId(expected.rubricId)) {
+    return fail("Unknown scoring request.");
+  }
+  const object = extractObject(raw);
+  if (object === null) return fail("The response did not contain a JSON object.");
+  if (object.questionId !== undefined && object.questionId !== expected.questionId) return fail("The score is for a different question.");
+  if (object.rubricId !== undefined && object.rubricId !== expected.rubricId) return fail("The score uses a different rubric.");
+  const values = object.criteria ?? object.criterionScores;
+  if (!Array.isArray(values) || values.length === 0) return fail("No criterion scores in the response.");
+  const rubric = rubricFor(expected.rubricId);
+  const criterionScores: CriterionScore[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (!isRecord(value)) return fail("A criterion score is not an object.");
+    const suppliedId = textField(value, ["id", "criterion", "label"], LIMITS.questionId);
+    const reference = rubric.criteria.find(criterion => criterion.id === suppliedId || normalize(criterion.label) === normalize(suppliedId ?? ""));
+    if (!reference) return fail(`Criterion ${suppliedId ?? "?"} is not part of the ${expected.rubricId} rubric.`);
+    const id = reference.id;
+    if (seen.has(normalize(id))) return fail("A criterion is scored twice.");
+    seen.add(normalize(id));
+    const label = textField(value, ["label", "criterion"], LIMITS.criterion) || reference.label || criterionLabels[id] || id;
+    const declared = value.max !== undefined ? value.max : value.maximum !== undefined ? value.maximum : value.outOf;
+    if (declared !== undefined && declared !== reference.max) return fail(`Criterion ${id} has an incorrect maximum.`);
+    const max = reference.max;
+    const marks = numericField(value, ["marks", "score", "awarded", "points"]);
+    if (typeof marks !== "number" || !Number.isFinite(marks) || marks < 0 || marks > max) return fail(`Criterion ${id} has invalid marks.`);
+    const evidence = textField(value, ["evidence", "quote", "comment"], LIMITS.evidence);
+    criterionScores.push({ id, label, marks, max, evidence });
+  }
+  const total = criterionScores.reduce((sum, criterion) => sum + criterion.marks, 0);
+  const max = criterionScores.reduce((sum, criterion) => sum + criterion.max, 0);
+  if (typeof object.total === "number" && Math.abs(object.total - total) > 0.5) return fail("The total does not match the criterion marks.");
+  const missing = rubric.criteria.filter(criterion => !seen.has(normalize(criterion.id))).map(criterion => criterion.id);
+  if (missing.length > 0) return fail(`Missing criterion scores: ${missing.join(", ")}.`);
+  const confidence = object.confidence === "high" || object.confidence === "medium" || object.confidence === "low" ? object.confidence : "medium";
+  const inferredReview = confidence === "low" || criterionScores.some(criterion => !criterion.evidence);
+  const needsReview = inferredReview || object.needsReview === true;
+  const note = textField(object, ["note", "improvementNote", "improvement", "feedback"], LIMITS.note);
+  return { ok: true, score: {
+    questionId: expected.questionId,
+    rubricId: expected.rubricId,
+    criterionScores,
+    total,
+    max,
+    confidence,
+    needsReview,
+    note,
+  } };
+}
+
+export function examPaperTranscript(paper: ExamPaper, maxChars = 4000): string {
+  const limit = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 4000;
+  if (limit === 0) return "";
+  const title = oneLine(paper?.title, LIMITS.title) || "Test paper";
+  const lines = [`[Test paper: ${title} (${paper?.mode ?? "quiz"}/${paper?.examType ?? "standard"})]`];
+  lines.push(oneLine(paper?.instructions, LIMITS.instructions));
+  for (const [index, question] of (Array.isArray(paper?.questions) ? paper.questions : []).entries()) {
+    lines.push(`${index + 1}. [${question.kind}/${question.section}, ${question.marks} mark${question.marks === 1 ? "" : "s"}] ${oneLine(question.prompt, LIMITS.prompt)} ... (p. ${question.page})`);
+    const key = question.kind === "mcq"
+      ? `option ${(question.correctIndex ?? -1) + 1}${question.options?.[question.correctIndex ?? -1] ? ` — ${oneLine(question.options[question.correctIndex ?? -1], LIMITS.option)}` : ""}`
+      : question.kind === "truefalse" ? String(question.correctBoolean)
+        : question.kind === "objective" ? oneLine(question.answer, LIMITS.answer)
+          : question.rubricId ?? "";
+    lines.push(`   Key: ${key}`);
+    lines.push(`   Source: ${oneLine(question.source, LIMITS.source)} — ${oneLine(question.explanation, LIMITS.explanation)}`);
+  }
+  const body = lines.join("\n");
+  if (body.length <= limit) return body;
+  return body.slice(0, Math.max(0, limit - TRANSCRIPT_SUFFIX.length)) + TRANSCRIPT_SUFFIX.slice(0, limit);
+}
