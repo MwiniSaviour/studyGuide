@@ -64,8 +64,34 @@ function buildContents(input, image) {
   return contents;
 }
 
+function plainTitle(value, url) {
+  return String(value || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/[\[\]()]/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)
+    || new URL(url).hostname;
+}
+
+/** Gemini's native web search returns grounding metadata we show as plain-text/Markdown sources. */
+function groundingFooter(metadata) {
+  if (!metadata) return "";
+  const seen = new Set();
+  const sources = [];
+  for (const chunk of Array.isArray(metadata.groundingChunks) ? metadata.groundingChunks : []) {
+    const web = chunk?.web;
+    if (typeof web?.uri !== "string" || !/^https:\/\//i.test(web.uri) || seen.has(web.uri)) continue;
+    seen.add(web.uri);
+    sources.push(`[${plainTitle(web.title, web.uri)}](${web.uri.slice(0, 512)})`);
+    if (sources.length === 5) break;
+  }
+  const parts = [];
+  if (sources.length) parts.push("\n\nWeb sources: " + sources.join(", "));
+  // The API also supplies an HTML search widget; studyGuide shows the queries as plain text instead of rendering HTML.
+  const queries = (Array.isArray(metadata.webSearchQueries) ? metadata.webSearchQueries : [])
+    .filter(query => typeof query === "string" && query.trim()).slice(0, 3).map(query => query.trim().slice(0, 120));
+  if (queries.length) parts.push("\n\nRelated searches: " + queries.join(" · "));
+  return parts.join("");
+}
+
 /** Streams text from Gemini's SSE response to `emit`; skips thinking parts and throws on blocks or truncation. */
-async function readGeminiAnswer(response, emit) {
+async function readGeminiAnswer(response, emit, onGrounding) {
   if (!response.body) throw new Error(`${NAME} returned an empty answer.`);
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = "", finished = false, received = false;
@@ -77,6 +103,7 @@ async function readGeminiAnswer(response, emit) {
     if (packet?.error) throw geminiError(Number(packet.error.code), packet.error);
     if (packet?.promptFeedback?.blockReason) throw new Error("The model declined to return this answer.");
     const candidate = packet?.candidates?.[0];
+    if (candidate?.groundingMetadata && onGrounding) onGrounding(candidate.groundingMetadata);
     const parts = candidate?.content?.parts;
     if (Array.isArray(parts)) {
       for (const part of parts) {
@@ -187,19 +214,22 @@ function createGemini({ net, safeStorage, file, writeAtomic }) {
         return b.id.localeCompare(a.id, undefined, { numeric: true });
       });
     },
-    ask: async ({ model, document, messages, image }, emit, signal) => {
+    ask: async ({ model, document, messages, image, webSearch }, emit, signal) => {
       const id = normalizeModel(model);
       if (!validModel(id)) throw new Error("Choose a Gemini model in Settings.");
       const { instructions, input } = chatRequest(id, cloudDocument(document, messages), messages, image);
       const body = JSON.stringify({
         systemInstruction: { parts: [{ text: instructions }] },
         contents: buildContents(input, image),
+        ...(webSearch ? { tools: [{ googleSearch: {} }] } : {}),
       });
       const timer = AbortSignal.timeout(5 * 60_000);
       try {
         const response = await request(`/models/${id}:streamGenerateContent?alt=sse`, await credential(),
           { method: "POST", body, signal: AbortSignal.any([signal, timer]) });
-        await readGeminiAnswer(response, emit);
+        let grounding = null;
+        await readGeminiAnswer(response, emit, (metadata) => { grounding = metadata; });
+        if (webSearch) { const footer = groundingFooter(grounding); if (footer) emit(footer); }
       } catch (error) {
         if (timer.aborted && !signal.aborted) throw new Error("Gemini didn't finish answering within 5 minutes. Try again, or ask about a shorter passage.");
         throw error;
@@ -208,4 +238,4 @@ function createGemini({ net, safeStorage, file, writeAtomic }) {
   };
 }
 
-module.exports = { createGemini, validModel, buildContents, geminiImagePart };
+module.exports = { createGemini, validModel, buildContents, geminiImagePart, groundingFooter };

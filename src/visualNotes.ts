@@ -1,8 +1,39 @@
+import type { NormalizedRegion } from "./imageSelection";
+
 export interface VisualNote {
   page: number;
   text: string;
   createdAt: number;
   failed?: boolean;
+  id?: string;
+  source?: string;
+  region?: NormalizedRegion;
+}
+
+export function imageDiscussionNote(answer: string, passage: { page: number; region?: NormalizedRegion },
+  meta: { id?: string; createdAt?: number } = {}): VisualNote {
+  const { region } = passage;
+  const area = region
+    ? ` (left ${region.left.toFixed(3)}, top ${region.top.toFixed(3)}, right ${region.right.toFixed(3)}, bottom ${region.bottom.toFixed(3)})`
+    : "";
+  return {
+    page: passage.page,
+    text: `[Page ${passage.page} · selected image region${area}]\n${answer.trim()}`,
+    createdAt: meta.createdAt ?? Date.now(),
+    id: meta.id ?? crypto.randomUUID(),
+    source: "image-discussion",
+    region,
+  };
+}
+
+export function appendVisualNote(notes: VisualNote[], note: VisualNote): VisualNote[] {
+  return note.id ? [...notes.filter(existing => existing.id !== note.id), note] : [...notes, note];
+}
+
+/** Keeps image-discussion notes written elsewhere from being lost by Ask AI's own note autosave. */
+export function mergeStoredVisualNotes(own: VisualNote[], stored: VisualNote[]): VisualNote[] {
+  const external = stored.filter(note => note.source === "image-discussion" && note.id);
+  return [...own.filter(note => note.source !== "image-discussion" && !external.some(item => item.id === note.id)), ...external];
 }
 
 const STOPWORDS = new Set(["the", "a", "an", "and", "or", "of", "for", "on", "in", "to", "is", "are", "what", "does", "do", "how", "why", "with", "about", "this", "that", "it", "as", "by", "show", "describe"]);

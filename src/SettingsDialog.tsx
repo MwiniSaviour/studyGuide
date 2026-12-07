@@ -1,7 +1,8 @@
 import { clearRecognizedText } from "./recent";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Modal } from "./Dialogs";
-import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, saveAiPreference, saveLocalEndpoints, saveVisionEnabled, saveVisionModel, signInChatGPT, subscribeAiPreferences, USAGE_URL, type AiProvider } from "./ai";
+import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, savedWebSearchMode, saveAiPreference, saveLocalEndpoints, saveVisionEnabled, saveVisionModel, saveWebSearchMode, signInChatGPT, subscribeAiPreferences, USAGE_URL, type AiProvider } from "./ai";
+import { WEB_SEARCH_MODES } from "./webSearch";
 import { OpenRouterSettings } from "./OpenRouterSettings";
 import { GeminiSettings } from "./GeminiSettings";
 import { CustomEndpointSettings } from "./CustomEndpointSettings";
@@ -193,6 +194,11 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
   const visionModel = useSyncExternalStore(subscribeAiPreferences, savedVisionModel);
   const visionEnabled = useSyncExternalStore(subscribeAiPreferences, savedVisionEnabled);
   const geminiMode = useSyncExternalStore(subscribeAiPreferences, savedGeminiMode);
+  const webMode = useSyncExternalStore(subscribeAiPreferences, savedWebSearchMode);
+  const [webUrl, setWebUrl] = useState("");
+  const [webKey, setWebKey] = useState("");
+  const [webResult, setWebResult] = useState("");
+  useEffect(() => { if (aiStatus?.webSearch?.configured) setWebUrl(aiStatus.webSearch.baseUrl); }, [aiStatus?.webSearch]);
   const [signingIn, setSigningIn] = useState(false);
   useEffect(() => {
     if (section !== "Ask AI" || mode !== "offline" || !ai) return;
@@ -207,6 +213,30 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
       .catch(() => { if (current) setError("Couldn't check the provider connections."); });
     return () => { current = false; };
   }, [ai, section, mode]);
+
+  const saveWeb = async () => {
+    if (!ai?.webSearchConfig) return;
+    setWebResult("");
+    const result = await ai.webSearchConfig("save", { baseUrl: webUrl.trim(), key: webKey });
+    setWebResult(result.ok ? "Endpoint saved and checked." : result.error ?? "Couldn't save the endpoint.");
+    if (result.ok) {
+      setWebKey("");
+      if (result.status) setAiStatus(current => current && { ...current, webSearch: result.status! });
+    }
+  };
+  const testWeb = async () => {
+    if (!ai?.webSearchConfig) return;
+    setWebResult("");
+    const result = await ai.webSearchConfig("check");
+    setWebResult(result.ok ? `Connected. ${result.sources?.length ?? 0} sample results.` : result.error ?? "The test didn't find usable results.");
+  };
+  const removeWeb = async () => {
+    if (!ai?.webSearchConfig) return;
+    setWebResult("");
+    const result = await ai.webSearchConfig("remove");
+    setWebResult(result.ok ? "Endpoint removed." : result.error ?? "Couldn't remove the endpoint.");
+    if (result.ok) { setWebUrl(""); setWebKey(""); if (result.status) setAiStatus(current => current && { ...current, webSearch: result.status! }); }
+  };
 
   const [signatures, setSignatures] = useState(readSignatures);
 
@@ -329,6 +359,29 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
             {provider === "custom" && (aiStatus ? <CustomEndpointSettings ai={ai} status={aiStatus.custom}
               onStatus={custom => setAiStatus({ ...aiStatus, custom })} /> : <p className="settings-hint">Checking connection…</p>)}
             </>}
+            <Section title="Web search">
+              <Row label="Mode" hint="Off keeps document-only answers. Web results are short, cited supporting context.">
+                <Choice label="Web search mode" value={webMode} onChange={next => { saveWebSearchMode(next); setWebResult(""); }} options={WEB_SEARCH_MODES} />
+              </Row>
+              {mode === "offline" && <p className="settings-hint">Web search is unavailable with local AI.</p>}
+              {webMode === "native" && <p className="settings-hint">Native uses Gemini's Google Search tool. Other providers show a notice and answer from the document.</p>}
+              {webMode === "endpoint" && mode === "online" && <>
+                <Row label="Endpoint URL" hint="A SearXNG-compatible JSON search address. https only; a local http address asks for approval.">
+                  <input aria-label="Web search endpoint URL" value={webUrl} placeholder="https://search.example.com/search?format=json"
+                    onChange={event => setWebUrl(event.target.value)} />
+                </Row>
+                <Row label="Key" hint="Optional. Kept in your system key store.">
+                  <input aria-label="Web search key" type="password" value={webKey} placeholder="No key needed"
+                    onChange={event => setWebKey(event.target.value)} />
+                </Row>
+                <div className="form-actions">
+                  <button className="btn ghost" disabled={!webUrl.trim()} onClick={() => void saveWeb()}>Save</button>
+                  <button className="btn ghost" disabled={!aiStatus?.webSearch?.configured || !ai?.webSearchConfig} onClick={() => void testWeb()}>Test</button>
+                  <button className="btn ghost" disabled={!aiStatus?.webSearch?.configured || !ai?.webSearchConfig} onClick={() => void removeWeb()}>Remove</button>
+                </div>
+                {webResult && <p className="settings-hint" role="status">{webResult}</p>}
+              </>}
+            </Section>
           </section>
         )}
 

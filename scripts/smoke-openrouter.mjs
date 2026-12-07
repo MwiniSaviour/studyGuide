@@ -7,6 +7,7 @@ export async function checkOpenRouter(app, page) {
   pdf.addPage([480, 520]).drawText("Field notes", { x: 38, y: 435, size: 28 });
   pdf.addPage([480, 520]).drawText("Terns nest along the coast.", { x: 38, y: 435, size: 20 });
   const bytes = Buffer.from(await pdf.save()).toString("base64");
+  const previousFrameName = await page.window.locator("iframe.document-reader.active").getAttribute("name");
   await app.evaluate(({ webContents, net, safeStorage }, bytes) => {
     const target = webContents.getAllWebContents().find(c => c.getURL().startsWith("app://studyguide/"));
     const fetch = net.fetch;
@@ -41,6 +42,12 @@ export async function checkOpenRouter(app, page) {
   }, bytes);
   try {
     await page.window.waitForFunction(() => document.title.startsWith("Field notes.pdf"));
+    await page.window.waitForFunction(previous => {
+      const frame = document.querySelector("iframe.document-reader.active");
+      const doc = frame?.contentDocument;
+      return !!frame && frame.name !== previous && doc?.readyState === "complete"
+        && !!doc.querySelector('button[aria-label="Ask AI"]');
+    }, previousFrameName, { timeout: 30_000 });
     await page.getByRole("button", { name: "Ask AI", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "Course AI Study Assistant" });
     const provider = panel.getByRole("combobox", { name: "AI provider" });

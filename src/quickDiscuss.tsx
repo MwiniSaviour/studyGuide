@@ -23,6 +23,15 @@ export interface QuickPassage {
 
 export interface QuickTurn { role: "user" | "assistant"; content: string; error?: string }
 
+export function savedAnswerFromTurns(turns: QuickTurn[]): string {
+  return turns
+    .filter(turn => turn.role === "assistant" && !turn.error && turn.content.trim())
+    .map(turn => turn.content)
+    .join("\n\n")
+    .trim()
+    .slice(0, 2000);
+}
+
 export const QUICK_INITIAL_PROMPT = "Explain this passage in plain words.";
 export const IMAGE_INITIAL_PROMPT = "Describe the selected image region, not the whole page, and explain what it shows.";
 const MAX_IMAGE_DATA_URL = 8_000_000;
@@ -300,12 +309,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
     if (id) void ai?.cancel(id);
   };
 
-  const savedAnswer = messages
-    .filter(turn => turn.role === "assistant" && turn.content.trim())
-    .map(turn => turn.content)
-    .join("\n\n")
-    .trim()
-    .slice(0, 2000);
+  const savedAnswer = savedAnswerFromTurns(messages);
   const quote = passage.text.replace(/\s+/g, " ").trim();
 
   return <div className="quick-discuss" data-side={placement.side} data-pointer={placement.pointer.edge}

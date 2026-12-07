@@ -11,7 +11,7 @@ import {
 } from "./viewer";
 import { AnnotationEditorParamsType, AnnotationEditorType } from "pdfjs-dist";
 import { loadPdf, copyPdfPages, thumbnailDataUrl, type PDFDocumentProxy } from "./pdf";
-import { contentKey, getRecent, MAX_RECENT_FILE_BYTES, onStoredDataCleared, removeRecent, saveRecent, updateLastPage } from "./recent";
+import { contentKey, getRecent, getVisualNotes, MAX_RECENT_FILE_BYTES, onStoredDataCleared, removeRecent, saveRecent, saveVisualNotes, updateLastPage } from "./recent";
 import { readPdfBlob, readPdfResponse } from "./pdfInput";
 import { getCourseDocument, saveCourseDocument, saveCourseFile } from "./courseFiles";
 import { loadNotes, rememberNotes, saveNotes } from "./presentationNotes";
@@ -39,6 +39,7 @@ import { recognizeScannedPages } from "./pageOcr";
 import { scanLanguagesFrom } from "./scanLanguage";
 import { ImageMenu, ImageViewer, type ImageTarget } from "./ImageViewer";
 import { pageTextFromDocument, surroundingPageText, type ImageSelection } from "./imageSelection";
+import { appendVisualNote, imageDiscussionNote } from "./visualNotes";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
 import { IS_MAC, keys } from "./platform";
 import { AiPanel, forgetClearedChats, type AiContext } from "./AiPanel";
@@ -2288,7 +2289,21 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             passage={imageAssistant}
             stageWidth={window.innerWidth}
             stageHeight={window.innerHeight}
-            onClose={() => setImageAssistant(null)} />
+            onClose={() => setImageAssistant(null)}
+            onSave={answer => {
+              const current = docRef.current;
+              const id = current?.sourceId ?? current?.id;
+              const image = imageAssistant.image;
+              if (!id || !image) return;
+              const note = imageDiscussionNote(answer, { page: image.pageNumber, region: image.region });
+              void getVisualNotes(id).then(async ({ notes, generation }) => {
+                if (docRef.current !== current || (docRef.current?.sourceId ?? docRef.current?.id) !== id) return;
+                await saveVisualNotes(id, appendVisualNote(notes, note), generation);
+                flash("Discussion saved as a note");
+              }).catch(() => flash("Couldn't save the discussion note."));
+              setImageAssistant(null);
+              document.getSelection()?.removeAllRanges();
+            }} />
         </div>,
         document.body)}
       {dialog === "url" && <OpenUrlDialog key={linkDraft} initial={linkDraft} onClose={() => setDialog(null)} onSubmit={(url) => { setDialog(null); tabs.open([{ kind: "url", name: new URL(url).hostname, url, courseId: urlCourseId }]); }} />}

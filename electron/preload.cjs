@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     geminiModels: () => ipcRenderer.invoke("studyguide:ai-gemini-models"),
     customEndpoint: (action, input) => ipcRenderer.invoke("studyguide:ai-custom-endpoint", action, input),
     customModels: () => ipcRenderer.invoke("studyguide:ai-custom-models"),
+    webSearchConfig: (action, input) => ipcRenderer.invoke("studyguide:web-search-config", action, input),
     localStatus: (endpoints) => ipcRenderer.invoke("studyguide:ai-local-status", endpoints),
     speechStatus: () => ipcRenderer.invoke("studyguide:speech-status"),
 

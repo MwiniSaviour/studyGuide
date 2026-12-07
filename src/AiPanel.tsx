@@ -5,9 +5,11 @@ import { copyText } from "./clipboard";
 import type { PDFDocumentProxy } from "./pdf";
 import { getAiHistory, getRecent, saveAiHistory } from "./recent";
 import { ocrSession } from "./lib/ocr";
-import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, saveAiPreference, saveMode, saveVisionEnabled, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
+import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, savedWebSearchMode, saveAiPreference, saveMode, saveVisionEnabled, saveWebSearchMode, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
+import { effectiveWebMode, nextWebSearchMode, webSearchUnavailable } from "./webSearch";
 import { getVisualNotes, listAiConversations, onStoredDataCleared, saveVisualNotes } from "./recent";
-import { capNotes, pageOrder, renderPageImage, visibleNotes, type VisualNote } from "./visualNotes";
+import { capNotes, mergeStoredVisualNotes, pageOrder, renderPageImage, visibleNotes, type VisualNote } from "./visualNotes";
+
 import { suggestionsFor } from "./suggestions";
 import { attachmentReference, referencesFor, type AttachmentReference } from "./attachments";
 import { suggestModels } from "./phoneModels";
@@ -338,6 +340,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const ai = window.studyGuideDesktop?.ai;
   const [status, setStatus] = useState<AiStatus | null>(null);
   const mode = useSyncExternalStore(subscribeAiPreferences, savedMode);
+  const webMode = useSyncExternalStore(subscribeAiPreferences, savedWebSearchMode);
+  const [webNotice, setWebNotice] = useState("");
   const [endpoints, setEndpoints] = useState<LocalEndpoint[]>(() => savedLocalEndpoints());
   const [localStatuses, setLocalStatuses] = useState<LocalRuntimeStatus[]>([]);
   const [localChoice, setLocalChoice] = useState<{ id: string; name: string; baseUrl: string; bytes: number } | null>(null);  const [offline, setOffline] = useState<OfflineRuntimeStatus | null>(null);
@@ -387,6 +391,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const provider = useSyncExternalStore(subscribeAiPreferences, savedProvider);
   const geminiMode = useSyncExternalStore(subscribeAiPreferences, savedGeminiMode);
   const askProvider = mode === "offline" ? (runtimeChoice === "bundled" ? "bundled" : "local") : provider === "gemini" && geminiMode === "agy" ? "agy" : provider;
+  const effectiveWebModeValue = effectiveWebMode(webMode, askProvider, mode === "offline");
+  const webWarning = mode === "online" && !status ? "" : webSearchUnavailable(webMode, askProvider, mode === "offline", !!status?.webSearch?.configured);
   const keyRevision = useSyncExternalStore(subscribeAiPreferences, () => readSetting("studyguide:ai-key-revision"));
   const [models, setModels] = useState<{ id: string; name: string }[]>([]);
   const agyModels = useMemo(() => [{ id: "", name: "Default model" }, ...(status?.agy?.models ?? [])], [status?.agy?.models]);
@@ -474,8 +480,21 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   }, [docId, persist]);
   useEffect(() => {
     if (notesGeneration === null || !persist) return;
-    void saveVisualNotes(docId, notes.map(({ page, text, createdAt }) => ({ page, text, createdAt })), notesGeneration);
+    let current = true;
+    void getVisualNotes(docId).then(({ notes: stored, generation }) => {
+      if (!current) return;
+      if (generation !== notesGeneration) {
+        setNotes(stored);
+        setNotesGeneration(generation);
+        return;
+      }
+      void saveVisualNotes(docId, mergeStoredVisualNotes(notes, stored), notesGeneration);
+    }).catch(() => {
+      if (current) void saveVisualNotes(docId, mergeStoredVisualNotes(notes, []), notesGeneration);
+    });
+    return () => { current = false; };
   }, [docId, notes, notesGeneration, persist]);
+
   useEffect(() => onStoredDataCleared((category, generation) => {
     if (category === "vision" && generation > (notesGeneration ?? 0)) { setNotes([]); setNotesGeneration(generation); }
   }), [notesGeneration]);
@@ -516,6 +535,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   useEffect(() => {
     if (!ai) return;
     return ai.onEvent((event) => {
+      if (event.type === "notice") { if (event.id === busyRef.current) setWebNotice(event.message ?? ""); return; }
       if (event.id !== busyRef.current) return;
       setMessages((list) => {
         const next = list.slice();
@@ -585,9 +605,10 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       const result = await ai.visionDescribe({ baseUrl: vlm.baseUrl, model: vlm.id, image, bytes: vlm.bytes, question: "Describe this page" });
       if (!result.ok) throw new Error(result.error || "Vision failed.");
       const text = (result.text || "").trim().slice(0, 200);
-      setNotes(list => [...list.filter(note => note.page !== page), { page, text, createdAt: Date.now() }]);
+      setNotes(list => [...list.filter(note => note.page !== page || note.source === "image-discussion"), { page, text, createdAt: Date.now() }]);
     } catch {
-      setNotes(list => [...list.filter(note => note.page !== page), { page, text: "", createdAt: Date.now(), failed: true }]);
+      setNotes(list => [...list.filter(note => note.page !== page || note.source === "image-discussion"), { page, text: "", createdAt: Date.now(), failed: true }]);
+
     }
   }, [ai, vlm, pdf, notes]);
 
@@ -620,6 +641,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     setAttachments([]);
     setImageData(null);
     setLoadedContext([]);
+    setWebNotice("");
     onClearContext();
     try {
       const session = ocrSession(pdf);
@@ -712,7 +734,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         bytes: mode === "offline" ? (runtimeChoice === "bundled" ? offline?.model?.sizeBytes : localModel?.bytes) : undefined,
         contextTokens: mode === "offline" ? 4096 : undefined,
         document: { name: docName, ...document },
-        messages: history.map(({ role, content, context }) => ({ role, content, ...(context ? { context } : {}) })) });
+        messages: history.map(({ role, content, context }) => ({ role, content, ...(context ? { context } : {}) })),
+        webSearch: { mode: effectiveWebModeValue, query: prompt } });
     } catch (error) {
       if (busyRef.current !== id) return;
       preparing.current = null;
@@ -728,7 +751,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         return next;
       });
     }
-  }, [ai, pdf, context, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready]);
+  }, [ai, pdf, context, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready, effectiveWebModeValue]);
 
   const retryQuestion = (index: number) => {
     const original = messagesRef.current[index];
@@ -1276,11 +1299,12 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             <details className="vision-notes">
               <summary>Vision{notes.length ? ` · ${notes.length}` : ""}</summary>
               {notes.length === 0 ? <p className="fine">No visual notes yet.</p> : notes.slice(0, 8).map(note => (
-                <div key={note.page} className="vision-note">
+                <div key={note.id ?? note.page} className="vision-note">
                   <button className="link small" onClick={() => onGoToPage(note.page)}>p. {note.page}</button>
                   <span>{note.failed ? "Couldn't describe this page." : note.text || "No description."}</span>
-                  <button className="link small" aria-label={`Delete visual note for page ${note.page}`} onClick={() => setNotes(list => list.filter(item => item.page !== note.page))}>×</button>
+                  <button className="link small" aria-label={`Delete visual note for page ${note.page}`} onClick={() => setNotes(list => list.filter(item => item.source === "image-discussion" || (note.id ? item.id !== note.id : item.page !== note.page)))}>×</button>
                 </div>
+
               ))}
             </details>
             <button className="link small" disabled={!!busy} onClick={() => void describePage(currentPage)}>Describe page</button>
@@ -1367,6 +1391,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             </div>
           )}
           {voiceNotice && <p className="voice-notice" role="status">{voiceNotice}</p>}
+          {webWarning && <p className="web-notice" role="status">{webWarning}</p>}
+          {webNotice && <p className="web-notice" role="status">{webNotice}</p>}
           <div className="composer-actions">
             <div className="attachment-wrap" ref={attachmentWrap}>
               <button type="button" className="composer-chip" aria-label="Attach image or file" title="Attach image or file"
@@ -1384,6 +1410,11 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
             </button>
             <button type="button" className="composer-chip chip-mode" title="Change mode" onClick={() => saveMode(mode === "offline" ? "online" : "offline")}>
               {mode === "offline" ? "local" : "cloud"}
+            </button>
+            <button type="button" className={`composer-chip chip-web${webMode !== "off" ? " on" : ""}`}
+              aria-label={`Web search: ${webMode}`} title={`Web search: ${webMode}. Click to change.`}
+              onClick={() => saveWebSearchMode(nextWebSearchMode(webMode))}>
+              Web {webMode}
             </button>
             <button type="button" className={`composer-chip ${listening ? "listening" : ""}`} aria-label="Voice input" title="Voice input" onClick={() => void startVoice()}>
               <Icon name="mic" size={15} />

@@ -57,6 +57,7 @@ interface AiStatus {
   gemini: { configured: boolean };
   openrouter: { configured: boolean };
   custom: CustomEndpointStatus;
+  webSearch?: WebSearchStatus;
   chatgpt: { connected: boolean; email: string; name: string; welcomeSeen: boolean; encrypted: boolean };
   claude: { installed: boolean; loggedIn: boolean; version?: string; subscription?: boolean; authMethod?: string };
 }
@@ -93,9 +94,13 @@ interface AiMessage {
   context?: { text: string; page: number };
 }
 
+interface WebSearchStatus { configured: boolean; baseUrl: string; hasKey: boolean }
+interface WebSource { title: string; url: string; snippet: string }
+type WebSearchMode = "off" | "endpoint" | "native";
+
 interface AiEvent {
   id: string;
-  type: "delta" | "done" | "error" | "reading";
+  type: "delta" | "done" | "error" | "reading" | "notice";
   text?: string;
   message?: string;
   code?: string;
@@ -121,6 +126,7 @@ interface StudyGuideAi {
   geminiModels(): Promise<{ ok: boolean; models?: OpenRouterModel[]; error?: string }>;
   customEndpoint(action: "save" | "check" | "remove", input?: { baseUrl: string; key: string }): Promise<{ ok: boolean; status?: CustomEndpointStatus; error?: string }>;
   customModels(): Promise<{ ok: boolean; models?: OpenRouterModel[]; error?: string }>;
+  webSearchConfig?(action: "save" | "check" | "remove", input?: { baseUrl: string; key: string }): Promise<{ ok: boolean; status?: WebSearchStatus; sources?: WebSource[]; error?: string }>;
   localStatus(endpoints: LocalEndpoint[]): Promise<LocalRuntimeStatus[]>;
   speechStatus?(): Promise<{ asr: SpeechModelStatus | null; tts: SpeechModelStatus | null }>;
 
@@ -152,7 +158,9 @@ interface StudyGuideAi {
   ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local" | "bundled"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number;
     /** Data URL of the selected image region (data:image/...;base64). Only Gemini, OpenRouter and custom endpoints can inspect it. */
     image?: string; document: { name: string; text: string; truncated: boolean; recognized: boolean };
-    messages: AiMessage[] }): Promise<boolean>;
+    messages: AiMessage[];
+    /** Web search is ignored for local models. Native mode works only with the Gemini API key provider. */
+    webSearch?: { mode: WebSearchMode; query?: string } }): Promise<boolean>;
   cancel(id: string): Promise<boolean>;
   onEvent(callback: (event: AiEvent) => void): () => void;
 }

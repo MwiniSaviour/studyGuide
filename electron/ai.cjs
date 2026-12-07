@@ -18,6 +18,7 @@ const { createOpenRouter } = require("./openrouter.cjs");
 const { createGemini } = require("./gemini.cjs");
 const { createAgy } = require("./agy.cjs");
 const { createCustomEndpoint } = require("./custom-endpoint.cjs");
+const { createWebSearchConfig } = require("./web-search.cjs");
 const { createLocalRuntime, isLoopback } = require("./local-runtime.cjs");
 const { createRuntimeManager, binaryPath } = require("./runtime-manager.cjs");
 const modelCatalog = require("./model-catalog.cjs");
@@ -47,6 +48,9 @@ const agy = createAgy({
 // Set by register(): main.cjs owns the window, so it shows the local-address question.
 let confirmLocalAddress = async () => false;
 const customEndpoint = createCustomEndpoint({ fetch: endpointFetch, resolve: (url) => resolveDestination(url, sessions.defaultSession),
+  confirmLocal: (url, addresses) => confirmLocalAddress(url, addresses), safeStorage, file, writeAtomic });
+// Same guarded fetch and approval prompt as custom endpoints: a local search address is never used silently.
+const webSearch = createWebSearchConfig({ fetch: endpointFetch, resolve: (url) => resolveDestination(url, sessions.defaultSession),
   confirmLocal: (url, addresses) => confirmLocalAddress(url, addresses), safeStorage, file, writeAtomic });
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 
@@ -569,6 +573,8 @@ function validRequest(req) {
     && (req.provider !== "local" || (typeof req.baseUrl === "string" && isLoopback(req.baseUrl) && req.model.trim().length > 0))
     && (req.bytes === undefined || (Number.isFinite(req.bytes) && req.bytes >= 0))
     && (req.image === undefined || (typeof req.image === "string" && req.image.length < MAX_IMAGE_CHARS && IMAGE_DATA_URL.test(req.image)))
+    && (req.webSearch === undefined || (req.webSearch && ["off", "endpoint", "native"].includes(req.webSearch.mode)
+      && (req.webSearch.query === undefined || (typeof req.webSearch.query === "string" && req.webSearch.query.length <= 500))))
     && typeof req.document?.name === "string" && typeof req.document.text === "string" && typeof req.document.truncated === "boolean" && typeof req.document.recognized === "boolean"
     && Array.isArray(req.messages) && req.messages.length > 0 && req.messages.length < 200
     && req.messages.every((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string"
@@ -706,7 +712,19 @@ function register(handle, send, { confirmLocal } = {}) {
   });
   handle("studyguide:ai-status", async () => {
     const [chatgpt, claude, agyStatus] = await Promise.all([chatgptStatus(), claudeStatus(), agy.status()]);
-    return { chatgpt, claude, agy: agyStatus, gemini: gemini.status(), openrouter: openRouter.status(), custom: customEndpoint.status() };
+    return { chatgpt, claude, agy: agyStatus, gemini: gemini.status(), openrouter: openRouter.status(), custom: customEndpoint.status(),
+      webSearch: webSearch.status() };
+  });
+  handle("studyguide:web-search-config", async (_event, action, input) => {
+    try {
+      if (action === "save") await webSearch.save(input);
+      else if (action === "remove") webSearch.remove();
+      else if (action === "check") {
+        const { sources } = await webSearch.check();
+        return { ok: true, status: webSearch.status(), sources };
+      } else throw new Error("Unknown web search action.");
+      return { ok: true, status: webSearch.status() };
+    } catch (error) { return { ok: false, error: error.message }; }
   });
   handle("studyguide:ai-router-key", async (_event, action, key) => {
     try {
@@ -789,7 +807,27 @@ function register(handle, send, { confirmLocal } = {}) {
     const { name, text, truncated, recognized } = req.document;
     const messages = req.messages.map(({ role, content, context }) => context
       ? { role, content, context: { text: context.text, page: context.page } } : { role, content });
-    Promise.resolve(guarded({ model: req.model, document: { name, text, truncated, recognized }, messages, image: req.image }, emit, controller.signal))
+    const cloud = !["local", "bundled"].includes(req.provider);
+    const requested = req.webSearch?.mode;
+    const mode = cloud && (requested === "endpoint" || requested === "native") ? requested : "off";
+    const notice = (message) => { if (!controller.signal.aborted) send("studyguide:ai-event", { id: req.id, type: "notice", message }); };
+    void (async () => {
+      let document = { name, text, truncated, recognized };
+      let native = false;
+      if (mode === "endpoint") {
+        const query = String(req.webSearch?.query ?? messages.at(-1)?.content ?? "").slice(0, 500);
+        try {
+          const result = await webSearch.search(query, controller.signal);
+          if (result.error) notice(result.error);
+          else document = { ...document, webSources: result.sources };
+        } catch (error) { notice(error?.message || "Web search couldn't be reached. Document answers still work."); }
+      } else if (mode === "native") {
+        if (req.provider === "gemini") native = true;
+        else notice("Native web search is only available with Gemini. Choose another Web mode or switch providers.");
+      }
+      if (controller.signal.aborted) return;
+      return guarded({ model: req.model, document, messages, image: req.image, webSearch: native }, emit, controller.signal);
+    })()
       .then(() => send("studyguide:ai-event", { id: req.id, type: "done" }))
       .catch((e) => send("studyguide:ai-event", controller.signal.aborted ? { id: req.id, type: "done" }
         : { id: req.id, type: "error", message: e.message || "Something went wrong.", code: e.code ?? "", link: e.link ?? "" }))

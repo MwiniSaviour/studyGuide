@@ -3417,6 +3417,18 @@ body:has(.signature-field-picker) .signature-suggestion { display: none; }
   margin-top: 18px;
 }
 
+.composer-chip.chip-web.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.web-notice {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
 
 
 

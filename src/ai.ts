@@ -5,6 +5,7 @@ export const PROVIDERS = { chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini
 export type AiProvider = keyof typeof PROVIDERS;
 export type GeminiMode = "agy" | "api";
 export type AiMode = "offline" | "online";
+export { type WebSearchMode } from "./webSearch";
 export interface LocalEndpoint { kind: "ollama" | "llama-server"; baseUrl: string }
 
 const DEFAULT_ENDPOINTS: LocalEndpoint[] = [
@@ -55,6 +56,15 @@ export function savedMode(): AiMode {
 
 export function saveMode(mode: AiMode) {
   saveAiPreference("studyguide:ai-mode", mode);
+}
+
+export function savedWebSearchMode(): WebSearchMode {
+  const saved = readSetting("studyguide:web-search-mode");
+  return saved === "endpoint" || saved === "native" ? saved : "off";
+}
+
+export function saveWebSearchMode(mode: WebSearchMode) {
+  saveAiPreference("studyguide:web-search-mode", mode);
 }
 
 export function savedVisionModel(): string {

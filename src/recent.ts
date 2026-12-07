@@ -1,5 +1,7 @@
 // Recently opened files, kept locally in IndexedDB so they can be reopened with one click.
 
+import type { VisualNote } from "./visualNotes";
+
 export interface RecentFile {
   id: string;
   name: string;
@@ -376,7 +378,7 @@ export async function listAiConversations(): Promise<AiConversationSummary[]> {
 
 // ── Per-page visual notes ──────────────────────────────────────────────
 
-export interface StoredVisualNotes { notes: { page: number; text: string; createdAt: number }[] }
+export interface StoredVisualNotes { notes: VisualNote[] }
 
 export async function getVisualNotes(id: string) {
   const { value, generation } = await readStored<StoredVisualNotes>(VISION, id);
