@@ -72,7 +72,7 @@ export function ImageMenu({ x, y, stageWidth, href, onView, onAsk, onDiscuss, on
   onDiscuss?: () => void;
   onOpen: () => void;
 }) {
-  const width = href ? 470 : 330;
+  const width = href ? 510 : 360;
   const left = Math.min(Math.max(8, x - width / 2), Math.max(8, stageWidth - width - 8));
   return (
     <div className="selection-popover" role="toolbar" aria-label="Image" style={{ left, top: Math.max(8, y - 54) }}>

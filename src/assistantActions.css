@@ -34,15 +34,17 @@
 }
 .assistant-edit textarea {
   width: 100%;
-  min-height: 58px;
+  min-height: 112px;
+  max-height: 280px;
   resize: vertical;
-  padding: 7px 8px;
+  padding: 9px 10px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.55;
 }
 .assistant-edit textarea:focus-visible {
   outline: 2px solid var(--accent);

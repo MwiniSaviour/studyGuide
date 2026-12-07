@@ -365,6 +365,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const [imageMenu, setImageMenu] = useState<{ target: ImageTarget; x: number; y: number } | null>(null);
   const [imageView, setImageView] = useState<ImageTarget | null>(null);
   const [imageAssistant, setImageAssistant] = useState<QuickPassage | null>(null);
+  const [imageAskAttachment, setImageAskAttachment] = useState<{ dataUrl: string; page: number; nonce: string } | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [aiContext, setAiContext] = useState<AiContext | null>(null);
@@ -1128,7 +1129,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       container.removeEventListener("scroll", onScroll);
     };
   }, [container]);
-  useEffect(() => { setImageMenu(null); setImageView(null); setImageAssistant(null); }, [doc]);
+  useEffect(() => { setImageMenu(null); setImageView(null); setImageAssistant(null); setImageAskAttachment(null); }, [doc]);
   const menuMark = highlightMenu ? markup.marks.find((m) => m.id === highlightMenu.id) : undefined;
 
   const removeHighlight = (id: string) => {
@@ -1168,18 +1169,30 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       pageText, surroundingText, pageTruncated, pageRecognized });
   };
 
-  const askAboutImage = async (target: ImageTarget) => {
+  const clearImageAskAttachment = useCallback(() => setImageAskAttachment(null), []);
+
+  const captureAndUseImage = async (target: ImageTarget, use: (selection: ImageSelection) => void | Promise<void>) => {
     const current = docRef.current;
     if (!current) return;
     try {
       const selection = await captureImageTargetSelection(current.pdf, target);
       if (docRef.current !== current) return;
       setImageMenu(null);
-      await openImageAssistant(selection);
+      await use(selection);
     } catch {
       flash("Couldn't read that image. Try opening it larger first.");
     }
   };
+
+  const askImageInChat = (target: ImageTarget) => captureAndUseImage(target, selection => {
+    setAiContext({ text: "", page: selection.pageNumber });
+    setImageAskAttachment({ dataUrl: selection.dataUrl, page: selection.pageNumber, nonce: crypto.randomUUID() });
+    setAiOpen(true);
+    setHistoryOpen(false);
+    document.getSelection()?.removeAllRanges();
+  });
+
+  const discussImage = (target: ImageTarget) => captureAndUseImage(target, selection => openImageAssistant(selection));
 
   useEffect(() => setContainer(containerRef.current), []);
   // Panels and focus mode change the space the page has: re-fit "auto"/"fit" zoom once they finish sliding.
@@ -2135,6 +2148,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               stageWidth={stageWidth}
               href={imageMenu.target.href}
               onView={() => { setImageView(imageMenu.target); setImageMenu(null); }}
+              onAsk={() => void askImageInChat(imageMenu.target)}
+              onDiscuss={() => void discussImage(imageMenu.target)}
               onOpen={() => { window.open(imageMenu.target.href!, "_blank", "noopener"); setImageMenu(null); }}
             />
           )}
@@ -2217,6 +2232,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             docName={doc.name}
             context={aiContext}
             onClearContext={() => setAiContext(null)}
+            imageAttachment={imageAskAttachment}
+            onClearImageAttachment={clearImageAskAttachment}
             onGoToPage={goTo}
             onSettings={() => setDialog("ai-settings")}
             onClose={() => setAiOpen(false)}
