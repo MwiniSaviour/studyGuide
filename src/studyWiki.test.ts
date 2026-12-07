@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildFlashcards, buildQuiz } from "./study";
 import { buildStudyWiki, retrieveStudyContext } from "./studyWiki";
 
 const marker = (page: number, body: string) => `[Page ${page}]\n${body}\n\n`;
@@ -209,5 +210,32 @@ describe("document micro-wiki", () => {
     expect(context.pageIds[0]).toBe("overview");
     expect(context.text).toContain("overview");
     expect(context.text.toLowerCase()).toContain("index");
+  });
+
+  it("emits each citation as a page marker followed by a newline and its snippet", () => {
+    const text =
+      marker(3, "Glycolysis breaks glucose into pyruvate inside the cytoplasm of the cell.") +
+      marker(7, "The citric acid cycle completes oxidation and produces electron carriers.");
+    const wiki = buildStudyWiki({ docId: "format", name: "Format", text, pageCount: 7 });
+    const context = retrieveStudyContext(wiki, "glycolysis glucose oxidation", 4000);
+
+    expect(context.citations.length).toBeGreaterThan(0);
+    expect(context.text).toMatch(/\[Page \d+\]\n[^\n]/);
+    for (const citation of context.citations) {
+      expect(context.text).toContain(`[Page ${citation.page}]\n${citation.snippet}`);
+    }
+    expect(context.text).not.toMatch(/\[Page \d+\] \S/);
+  });
+
+  it("keeps retrieved passages readable by the local study generators", () => {
+    const text = makeDoc(6, page =>
+      `Photosynthesis converts sunlight into chemical energy inside chloroplasts on page ${page}. ` +
+      "Chlorophyll absorbs light and helps the plant produce glucose from carbon dioxide.");
+    const wiki = buildStudyWiki({ docId: "local", name: "Plants", text, pageCount: 6 });
+    const context = retrieveStudyContext(wiki, "photosynthesis chlorophyll glucose", 18_000);
+
+    expect(context.text).toContain("[Page 1]\n");
+    expect(buildQuiz(context.text, 5).length).toBeGreaterThan(0);
+    expect(buildFlashcards(context.text, 5).length).toBeGreaterThan(0);
   });
 });

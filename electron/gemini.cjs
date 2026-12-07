@@ -39,14 +39,27 @@ function geminiError(status, detail = {}) {
   return new Error(`${NAME} couldn't complete the request. Please try again.`);
 }
 
+/** The crop travels as inline data, not as a URL: Gemini expects base64 bytes plus their MIME type. */
+function geminiImagePart(image) {
+  const match = typeof image === "string" && /^data:image\/([a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i.exec(image);
+  if (!match || !match[2].trim()) throw new Error("The selected image couldn't be attached. Try selecting the area again.");
+  return { inlineData: { mimeType: `image/${match[1].toLowerCase()}`, data: match[2].replace(/\s+/g, "") } };
+}
+
 /** Converts studyGuide's chat turns to Gemini's alternating user/model contents array. */
-function buildContents(input) {
+function buildContents(input, image) {
   const contents = [];
   for (const item of input) {
     const role = item.role === "assistant" ? "model" : "user";
+    const text = typeof item.content === "string" ? item.content
+      : Array.isArray(item.content) ? item.content.filter(part => part?.type === "text" && typeof part.text === "string").map(part => part.text).join("\n") : "";
     const last = contents.at(-1);
-    if (last && last.role === role) last.parts.push({ text: item.content });
-    else contents.push({ role, parts: [{ text: item.content }] });
+    if (last && last.role === role) last.parts.push({ text });
+    else contents.push({ role, parts: [{ text }] });
+  }  if (image) {
+    const last = contents.at(-1);
+    if (last?.role === "user") last.parts.push(geminiImagePart(image));
+    else contents.push({ role: "user", parts: [geminiImagePart(image)] });
   }
   return contents;
 }
@@ -174,13 +187,13 @@ function createGemini({ net, safeStorage, file, writeAtomic }) {
         return b.id.localeCompare(a.id, undefined, { numeric: true });
       });
     },
-    ask: async ({ model, document, messages }, emit, signal) => {
+    ask: async ({ model, document, messages, image }, emit, signal) => {
       const id = normalizeModel(model);
       if (!validModel(id)) throw new Error("Choose a Gemini model in Settings.");
-      const { instructions, input } = chatRequest(id, cloudDocument(document, messages), messages);
+      const { instructions, input } = chatRequest(id, cloudDocument(document, messages), messages, image);
       const body = JSON.stringify({
         systemInstruction: { parts: [{ text: instructions }] },
-        contents: buildContents(input),
+        contents: buildContents(input, image),
       });
       const timer = AbortSignal.timeout(5 * 60_000);
       try {
@@ -195,4 +208,4 @@ function createGemini({ net, safeStorage, file, writeAtomic }) {
   };
 }
 
-module.exports = { createGemini, validModel };
+module.exports = { createGemini, validModel, buildContents, geminiImagePart };

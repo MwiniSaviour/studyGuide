@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "./icons";
-import { savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionModel } from "./ai";
+import { savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionModel, type AiMode, type AiProvider } from "./ai";
 import { readSetting } from "./preferences";
 import { buildImageDocumentText, type ImageSelection } from "./imageSelection";
 import "./imageAssistant.css";
@@ -15,6 +15,8 @@ export interface QuickPassage {
   image?: ImageSelection;
   /** Extracted text of the page the image is on. */
   pageText?: string;
+  /** Short `[Page N]` excerpts of the readable pages beside the selected page. */
+  surroundingText?: string;
   pageTruncated?: boolean;
   pageRecognized?: boolean;
 }
@@ -22,7 +24,13 @@ export interface QuickPassage {
 export interface QuickTurn { role: "user" | "assistant"; content: string; error?: string }
 
 export const QUICK_INITIAL_PROMPT = "Explain this passage in plain words.";
-export const IMAGE_INITIAL_PROMPT = "Describe the selected image region and explain what it shows.";
+export const IMAGE_INITIAL_PROMPT = "Describe the selected image region, not the whole page, and explain what it shows.";
+const MAX_IMAGE_DATA_URL = 8_000_000;
+
+/** Only these online providers can inspect the crop itself; everything else uses a local VLM description. */
+export function canAskWithImage(mode: AiMode, provider: AiProvider | "local" | "agy"): boolean {
+  return mode === "online" && (provider === "gemini" || provider === "openrouter" || provider === "custom");
+}
 
 export function buildQuickMessages(passage: QuickPassage, turns: QuickTurn[] = []) {
   const first = passage.image
@@ -211,37 +219,8 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
       : [...list, { role: "user", content: question.trim() }, { role: "assistant", content: "" }]);
     setInput("");
     try {
-      let requestDocument: { name: string; text: string; truncated: boolean; recognized: boolean };
-      if (passage.image) {
-        setImageNote("Looking at the selected image…");
-        let description: string | null = null;
-        const vlm = await findLocalVisionModel(ai);
-        if (busyRef.current !== id) return;
-        if (vlm) {
-          try {
-            const seen = await ai.visionDescribe({ baseUrl: vlm.baseUrl, model: vlm.id, image: passage.image.dataUrl,
-              bytes: vlm.bytes, question: `Describe the selected region of page ${passage.page} in two or three sentences.` });
-            if (busyRef.current !== id) return;
-            if (seen.ok && seen.text?.trim()) {
-              description = seen.text.trim();
-              setImageNote("A local vision model described the selected area.");
-            } else {
-              setImageNote("The local vision model couldn't describe the selected area; the answer uses the page text.");
-            }
-          } catch {
-            setImageNote("The local vision model couldn't describe the selected area; the answer uses the page text.");
-          }
-        } else {
-          setImageNote("No local vision model is available; the answer uses the page text and won't claim to see the image.");
-        }
-        requestDocument = { name: `Image region p. ${passage.page}`,
-          text: buildImageDocumentText({ pageNumber: passage.page, region: passage.image.region, pageText: passage.pageText, description }),
-          truncated: passage.pageTruncated ?? false, recognized: passage.pageRecognized ?? false };
-      } else {
-        requestDocument = { name: `Passage p. ${passage.page}`, text: `[Page ${passage.page}]\n${passage.text}\n\n`, truncated: false, recognized: false };
-      }
       const mode = savedMode();
-      let provider: "local" | "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom";
+      let provider: "local" | "agy" | AiProvider;
       let model = "";
       let baseUrl: string | undefined;
       if (mode === "offline") {
@@ -258,7 +237,47 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
         provider = saved === "gemini" && savedGeminiMode() === "agy" ? "agy" : saved;
         model = readSetting(`studyguide:ai-model:${provider}`) ?? "";
       }
-      await ai.ask({ id, provider, model, baseUrl,
+      const imageTooLarge = !!passage.image && passage.image.dataUrl.length >= MAX_IMAGE_DATA_URL;
+      const withImage = canAskWithImage(mode, provider) && !imageTooLarge;
+      let image: string | undefined;
+      let description: string | null = null;
+      let requestDocument: { name: string; text: string; truncated: boolean; recognized: boolean };
+      if (passage.image) {
+        if (withImage) {
+          image = passage.image.dataUrl;
+          setImageNote("The selected area is attached to the question.");
+        } else {
+          setImageNote(imageTooLarge
+            ? "The selected area is too large to send; the answer uses a local description when available."
+            : "Looking at the selected image…");
+          const vlm = await findLocalVisionModel(ai);
+          if (busyRef.current !== id) return;
+          if (vlm) {
+            try {
+              const seen = await ai.visionDescribe({ baseUrl: vlm.baseUrl, model: vlm.id, image: passage.image.dataUrl,
+                bytes: vlm.bytes, question: `Describe the selected region of page ${passage.page} in two or three sentences.` });
+              if (busyRef.current !== id) return;
+              if (seen.ok && seen.text?.trim()) {
+                description = seen.text.trim();
+                setImageNote("A local vision model described the selected area.");
+              } else {
+                setImageNote("The local vision model couldn't describe the selected area; the answer uses the page text.");
+              }
+            } catch {
+              setImageNote("The local vision model couldn't describe the selected area; the answer uses the page text.");
+            }
+          } else {
+            setImageNote("No local vision model is available; the answer uses the page text and won't claim to see the image.");
+          }
+        }
+        requestDocument = { name: `Image region p. ${passage.page}`,
+          text: buildImageDocumentText({ pageNumber: passage.page, region: passage.image.region, pageText: passage.pageText,
+            surroundingText: passage.surroundingText, description, imageAttached: withImage }),
+          truncated: passage.pageTruncated ?? false, recognized: passage.pageRecognized ?? false };
+      } else {
+        requestDocument = { name: `Passage p. ${passage.page}`, text: `[Page ${passage.page}]\n${passage.text}\n\n`, truncated: false, recognized: false };
+      }
+      await ai.ask({ id, provider, model, baseUrl, image,
         document: requestDocument,
         messages: buildQuickMessages(passage, initial ? [] : nextHistory) });
     } catch (error) {

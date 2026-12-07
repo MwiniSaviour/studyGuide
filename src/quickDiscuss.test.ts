@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildQuickMessages, placeQuickDiscuss, sendsQuickMessage } from "./quickDiscuss";
+import { buildQuickMessages, canAskWithImage, placeQuickDiscuss, sendsQuickMessage } from "./quickDiscuss";
 
 describe("passage discussion", () => {
   const passage = { text: "A cell is the smallest unit of life.", page: 3 };
@@ -34,6 +34,21 @@ describe("passage discussion", () => {
     expect(sendsQuickMessage("Enter", true, false)).toBe(false);
     expect(sendsQuickMessage("Enter", false, true)).toBe(false);
     expect(sendsQuickMessage("a", false, false)).toBe(false);
+  });
+});
+
+describe("image-capable providers", () => {
+  it("sends the crop only to online providers that can inspect images", () => {
+    for (const provider of ["gemini", "openrouter", "custom"] as const) {
+      expect(canAskWithImage("online", provider)).toBe(true);
+    }
+  });
+
+  it("keeps local and unsupported online providers on the text/vision-description path", () => {
+    for (const provider of ["local", "chatgpt", "claude", "agy"] as const) {
+      expect(canAskWithImage("online", provider)).toBe(false);
+    }
+    expect(canAskWithImage("offline", "gemini")).toBe(false);
   });
 });
 

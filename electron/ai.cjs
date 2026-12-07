@@ -556,12 +556,19 @@ async function askClaude({ model, document, messages }, emit, signal) {
 // ── IPC surface ────────────────────────────────────────────────────────────────────────────
 const active = new Map();
 const MAX_CHARS = 1_500_000;
+const MAX_IMAGE_CHARS = 8_000_000;
+const IMAGE_DATA_URL = /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=\r\n]+$/i;
+const IMAGE_PROVIDERS = new Set(["gemini", "openrouter", "custom"]);
+const IMAGE_UNSUPPORTED = "The selected provider cannot inspect images. Choose Gemini, OpenRouter, or a custom endpoint, or use a local vision model.";
+
+const canAskWithImage = (provider) => IMAGE_PROVIDERS.has(provider);
 
 function validRequest(req) {
   return req && typeof req.id === "string" && req.id.length < 100 && ["chatgpt", "claude", "agy", "gemini", "openrouter", "custom", "local", "bundled"].includes(req.provider)
     && typeof req.model === "string" && req.model.length <= (req.provider === "agy" || req.provider === "gemini" || req.provider === "openrouter" || req.provider === "custom" || req.provider === "local" || req.provider === "bundled" ? 256 : 99)
     && (req.provider !== "local" || (typeof req.baseUrl === "string" && isLoopback(req.baseUrl) && req.model.trim().length > 0))
     && (req.bytes === undefined || (Number.isFinite(req.bytes) && req.bytes >= 0))
+    && (req.image === undefined || (typeof req.image === "string" && req.image.length < MAX_IMAGE_CHARS && IMAGE_DATA_URL.test(req.image)))
     && typeof req.document?.name === "string" && typeof req.document.text === "string" && typeof req.document.truncated === "boolean" && typeof req.document.recognized === "boolean"
     && Array.isArray(req.messages) && req.messages.length > 0 && req.messages.length < 200
     && req.messages.every((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string"
@@ -767,7 +774,7 @@ function register(handle, send, { confirmLocal } = {}) {
     const controller = new AbortController();
     active.set(req.id, controller);
     const emit = (text) => send("studyguide:ai-event", { id: req.id, type: "delta", text });
-    const ask = { chatgpt: askChatGPT, claude: askClaude, agy: agy.ask, gemini: gemini.ask, openrouter: openRouter.ask, custom: customEndpoint.ask,
+    const selected = { chatgpt: askChatGPT, claude: askClaude, agy: agy.ask, gemini: gemini.ask, openrouter: openRouter.ask, custom: customEndpoint.ask,
       local: (input, emit, signal) => local.ask({ baseUrl: req.baseUrl, model: input.model, bytes: req.bytes, document: input.document, messages: input.messages, contextTokens: req.contextTokens }, emit, signal),
       bundled: async (input, emit, signal) => {
         const model = offlineModel();
@@ -776,10 +783,13 @@ function register(handle, send, { confirmLocal } = {}) {
         return local.ask({ baseUrl: runtime.baseUrl, token: runtime.token, model: input.model || model.id,
           bytes: model.sizeBytes, document: input.document, messages: input.messages, contextTokens: model.contextTokens }, emit, signal);
       } }[req.provider];
+    const guarded = (input, emit, signal) => input.image && !canAskWithImage(req.provider)
+      ? Promise.reject(new Error(IMAGE_UNSUPPORTED))
+      : selected(input, emit, signal);
     const { name, text, truncated, recognized } = req.document;
     const messages = req.messages.map(({ role, content, context }) => context
       ? { role, content, context: { text: context.text, page: context.page } } : { role, content });
-    Promise.resolve(ask({ model: req.model, document: { name, text, truncated, recognized }, messages }, emit, controller.signal))
+    Promise.resolve(guarded({ model: req.model, document: { name, text, truncated, recognized }, messages, image: req.image }, emit, controller.signal))
       .then(() => send("studyguide:ai-event", { id: req.id, type: "done" }))
       .catch((e) => send("studyguide:ai-event", controller.signal.aborted ? { id: req.id, type: "done" }
         : { id: req.id, type: "error", message: e.message || "Something went wrong.", code: e.code ?? "", link: e.link ?? "" }))
@@ -789,4 +799,4 @@ function register(handle, send, { confirmLocal } = {}) {
   handle("studyguide:ai-cancel", (_event, id) => { active.get(id)?.abort(); return true; });
 }
 
-module.exports = { register, validRequest, validVisionRequest };
+module.exports = { register, validRequest, validVisionRequest, canAskWithImage, IMAGE_UNSUPPORTED };

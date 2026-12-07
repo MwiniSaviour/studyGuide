@@ -90,40 +90,79 @@ export function cropCanvasToDataUrl(source: HTMLCanvasElement, region: Normalize
   return url;
 }
 
+interface PageBlock { page: number; text: string }
+
+function pageBlocks(text: string): PageBlock[] {
+  const matches = [...text.matchAll(/\[Page (\d+)\]\n/g)];
+  return matches.map((match, index) => {
+    const start = (match.index ?? 0) + match[0].length;
+    const end = index + 1 < matches.length ? (matches[index + 1].index ?? text.length) : text.length;
+    return { page: Number(match[1]), text: text.slice(start, end).trim() };
+  });
+}
+
 /** The text of one page from documentText's `[Page N]` format. */
 export function pageTextFromDocument(text: string, pageNumber: number): string {
-  const matches = [...text.matchAll(/\[Page (\d+)\]\n/g)];
-  const index = matches.findIndex(match => Number(match[1]) === pageNumber);
-  if (index === -1) return "";
-  const start = (matches[index].index ?? 0) + matches[index][0].length;
-  const end = index + 1 < matches.length ? (matches[index + 1].index ?? text.length) : text.length;
-  return text.slice(start, end).trim();
+  return pageBlocks(text).find(block => block.page === pageNumber)?.text ?? "";
+}
+
+const MAX_SURROUNDING_CHARS = 1200;
+const excerpt = (text: string) => text.length > MAX_SURROUNDING_CHARS
+  ? `${text.slice(0, MAX_SURROUNDING_CHARS).trimEnd()}…`
+  : text;
+
+/**
+ * Nearest readable page before and after the selected one, as short `[Page N]` excerpts.
+ * Together with the selected page that is at most three pages of context.
+ */
+export function surroundingPageText(text: string, pageNumber: number, maxPages = 2): string {
+  const blocks = pageBlocks(text);
+  const index = blocks.findIndex(block => block.page === pageNumber);
+  if (index < 0 || maxPages < 1) return "";
+  const neighbors: PageBlock[] = [];
+  for (let i = index - 1; i >= 0; i--) {
+    if (blocks[i].text) { neighbors.push(blocks[i]); break; }
+  }
+  for (let i = index + 1; i < blocks.length; i++) {
+    if (blocks[i].text) { neighbors.push(blocks[i]); break; }
+  }
+  return neighbors.slice(0, maxPages)
+    .map(block => `[Page ${block.page}]\n${excerpt(block.text)}`)
+    .join("\n\n");
 }
 
 export interface ImageContextInput {
   pageNumber: number;
   region: NormalizedRegion;
   pageText?: string;
-  /** What a vision model saw, when one was available. */
+  /** Short `[Page N]` excerpts of the readable pages beside the selected one. */
+  surroundingText?: string;
+  /** What a local vision model saw, when one was available. */
   description?: string | null;
+  /** The crop itself is attached to the question, so no description is needed. */
+  imageAttached?: boolean;
 }
 
-/** The document text sent with an image question: the crop's location, its interpretation, and the page text. */
-export function buildImageDocumentText({ pageNumber, region, pageText, description }: ImageContextInput): string {
+/** The document text sent with an image question: the crop's location, its interpretation and nearby pages. */
+export function buildImageDocumentText({ pageNumber, region, pageText, surroundingText, description, imageAttached }: ImageContextInput): string {
   const area = [
     `left ${region.left.toFixed(3)}`,
     `top ${region.top.toFixed(3)}`,
     `right ${region.right.toFixed(3)}`,
     `bottom ${region.bottom.toFixed(3)}`,
   ].join(", ");
-  const image = description?.trim()
-    ? `[What the selected image region shows]\n${description.trim()}`
-    : "[What the selected image region shows]\nThe selected image region could not be visually interpreted because no vision-capable model is available. Use the page text below, and do not claim to have seen the image.";
+  const image = imageAttached
+    ? "[What the selected image region shows]\nThe cropped image is attached to the question. It shows only the selected region, not the whole page; describe that region from the image."
+    : description?.trim()
+      ? `[What the selected image region shows]\n${description.trim()}`
+      : "[What the selected image region shows]\nThe selected image region could not be visually interpreted because no vision-capable model is available. Use the page text below, and do not claim to have seen the image.";
   const page = pageText?.trim() || "(No extractable text on this page.)";
-  return [
+  const sections = [
     `[Selected image region — page ${pageNumber}]`,
     `Area: ${area} (each value is a fraction of the page image).`,
     image,
-    `[Page ${pageNumber} text]\n${page}`,
-  ].join("\n\n");
+    `[Page ${pageNumber} — selected page text]\n${page}`,
+  ];
+  if (surroundingText?.trim()) sections.push(`[Surrounding page text]\n${surroundingText.trim()}`);
+  return sections.join("\n\n");
 }

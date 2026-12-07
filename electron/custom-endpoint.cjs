@@ -138,10 +138,10 @@ function createCustomEndpoint({ fetch, resolve, confirmLocal, safeStorage, file,
       fs.rmSync(file(LEGACY_KEY_FILE), { force: true });
     }),
     models: async () => listModels(await connection()),
-    ask: async ({ model, document, messages }, emit, signal) => {
+    ask: async ({ model, document, messages, image }, emit, signal) => {
       if (!validModel(model)) throw new Error("Choose a model for your custom endpoint in Settings.");
       const endpoint = await connection();
-      const { instructions, input } = chatRequest(model, cloudDocument(document, messages), messages);
+      const { instructions, input } = chatRequest(model, cloudDocument(document, messages), messages, image);
       const body = JSON.stringify({ model, messages: [{ role: "system", content: instructions }, ...input], stream: true });
       const name = nameOf(endpoint.baseUrl), timer = AbortSignal.timeout(5 * 60_000);
       try {

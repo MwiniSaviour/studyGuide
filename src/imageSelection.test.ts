@@ -7,6 +7,7 @@ import {
   isUsableRegion,
   normalizeRegion,
   pageTextFromDocument,
+  surroundingPageText,
 } from "./imageSelection";
 
 describe("image selection geometry", () => {
@@ -70,11 +71,61 @@ describe("image context payload", () => {
     expect(text).not.toContain("could not be visually interpreted");
   });
 
+  it("says the attached crop is only the selected region", () => {
+    const text = buildImageDocumentText({ pageNumber: 4, region, pageText: "Cell diagram.", imageAttached: true });
+    expect(text).toContain("attached to the question");
+    expect(text).toContain("not the whole page");
+    expect(text).toContain("only the selected region");
+    expect(text).not.toContain("could not be visually interpreted");
+  });
+
+  it("labels the selected page and cites surrounding excerpts", () => {
+    const text = buildImageDocumentText({ pageNumber: 4, region, pageText: "Selected page words.",
+      surroundingText: "[Page 3]\nPrevious page words.\n\n[Page 5]\nNext page words." });
+    expect(text).toContain("[Page 4 — selected page text]\nSelected page words.");
+    expect(text).toContain("[Surrounding page text]\n[Page 3]");
+    expect(text).toContain("[Page 5]\nNext page words.");
+  });
+
   it("asks about the selected region without putting image bytes in the chat", () => {
     const messages = buildQuickMessages({ text: "", page: 4,
       image: { dataUrl: "data:image/png;base64,AAAA", mime: "image/png", pageNumber: 4, region } });
     expect(messages[0].content).toContain("selected image region");
+    expect(messages[0].content).toContain("not the whole page");
     expect(messages[0].content).not.toContain("base64");
+  });
+});
+
+describe("surrounding page text", () => {
+  const document = "[Page 1]\nFirst page text.\n\n[Page 2]\n\n\n[Page 3]\nSelected page text.\n\n[Page 4]\nFourth page text.\n\n[Page 5]\nFifth page text.\n\n";
+
+  it("takes the nearest readable page on each side, with [Page N] citations", () => {
+    const around = surroundingPageText(document, 3);
+    expect(around).toContain("[Page 1]\nFirst page text.");
+    expect(around).toContain("[Page 4]\nFourth page text.");
+    expect(around).not.toContain("[Page 2]");
+    expect(around).not.toContain("[Page 5]");
+    expect(around.split("[Page ").length - 1).toBe(2);
+  });
+
+  it("caps the result to three pages including the selection", () => {
+    expect(surroundingPageText(document, 3, 1)).toBe("[Page 1]\nFirst page text.");
+  });
+
+  it("skips empty pages when looking for neighbors", () => {
+    expect(surroundingPageText(document, 1)).toBe("[Page 3]\nSelected page text.");
+  });
+
+  it("returns nothing when there are no readable neighbors", () => {
+    expect(surroundingPageText("[Page 1]\nOnly.", 1)).toBe("");
+    expect(surroundingPageText(document, 99)).toBe("");
+  });
+
+  it("trims long excerpts", () => {
+    const long = "[Page 1]\n" + "a".repeat(1400) + "\n\n[Page 2]\nSelected.\n\n";
+    const around = surroundingPageText(long, 2);
+    expect(around.length).toBeLessThan(1300);
+    expect(around.endsWith("…")).toBe(true);
   });
 });
 

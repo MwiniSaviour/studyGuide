@@ -508,7 +508,7 @@ function formatPageBlock(page: WikiPage): string {
     page.summary,
   ];
   for (const source of page.sources.slice(0, maxSources)) {
-    lines.push(`[Page ${source.page}] ${source.snippet}`);
+    lines.push(`[Page ${source.page}]\n${source.snippet}`);
   }
   return `${lines.filter(line => line.length > 0).join("\n")}\n\n`;
 }

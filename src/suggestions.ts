@@ -1,3 +1,5 @@
+import { detectStudyIntent, practicePromptsFor } from "./studyIntent";
+
 const STOPWORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "into", "about", "when", "where", "which", "would", "could", "should", "have", "has", "are", "was", "were", "its", "their", "press", "studyguide", "document", "page", "text", "try", "use", "read", "make"]);
 
 function topics(text: string): string[] {
@@ -17,9 +19,16 @@ function topics(text: string): string[] {
   return found.slice(0, 3);
 }
 
-export function suggestionsFor(text: string, context: { page: number; text: string } | null): string[] {
-  if (context) return ["Explain this passage in plain words", "Define the key term in this passage", "Give an example from this passage"];
-  const found = topics(text).slice(0, 3);
-  const verbs = ["Explain", "Define", "Give an example of"];
-  return found.map((topic, index) => `${verbs[index] ?? verbs[0]} "${topic}"`);
+/**
+ * Without a query the original prompts are returned. With one, an intent replaces the chips;
+ * an ordinary question keeps them and adds the practice prompts as defaults.
+ */
+export function suggestionsFor(text: string, context: { page: number; text: string } | null, query?: string): string[] {
+  const base = context
+    ? ["Explain this passage in plain words", "Define the key term in this passage", "Give an example from this passage"]
+    : topics(text).slice(0, 3).map((topic, index) => `${["Explain", "Define", "Give an example of"][index] ?? "Explain"} "${topic}"`);
+  if (query === undefined) return base;
+  const intent = detectStudyIntent(query);
+  if (intent) return practicePromptsFor(intent);
+  return [...base, ...practicePromptsFor(null)];
 }

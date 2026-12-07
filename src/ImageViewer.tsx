@@ -109,6 +109,7 @@ export function ImageViewer({ pdf, target, onClose, onAsk, onDiscuss, assistantO
   const [drag, setDrag] = useState<{ region: NormalizedRegion; rect: DisplayRect } | null>(null);
   const [cropError, setCropError] = useState("");
   const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const selectButton = useRef<HTMLButtonElement>(null);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
 
@@ -133,6 +134,8 @@ export function ImageViewer({ pdf, target, onClose, onAsk, onDiscuss, assistantO
     dragStart.current = null;
   }, [target]);
 
+  const focusSelectButton = () => selectButton.current?.focus();
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -145,12 +148,14 @@ export function ImageViewer({ pdf, target, onClose, onAsk, onDiscuss, assistantO
         setSelection(null);
         setSelectMode(false);
         setCropError("");
+        focusSelectButton();
         return;
       }
       if (selection) {
         setSelection(null);
         setSelectMode(false);
         setCropError("");
+        focusSelectButton();
         return;
       }
       if (selectMode) {
@@ -270,7 +275,7 @@ export function ImageViewer({ pdf, target, onClose, onAsk, onDiscuss, assistantO
       onMouseDown={(e) => e.target === e.currentTarget && !selectMode && !live && onClose()}>
       <div className="image-viewer-bar">
         <span className="image-viewer-title">Page {target.pageNumber}{image ? ` · ${image.width} × ${image.height}` : ""}</span>
-        <button className="pop-btn" onClick={toggleSelectMode} disabled={!image} aria-pressed={selectMode}
+        <button ref={selectButton} className="pop-btn" onClick={toggleSelectMode} disabled={!image} aria-pressed={selectMode}
           title={selectMode ? "Cancel area selection" : "Select an area of the image"}>
           <Icon name={selectMode ? "close" : "grid"} size={15} /> {selectMode ? "Cancel selection" : "Select area"}
         </button>
@@ -316,7 +321,7 @@ export function ImageViewer({ pdf, target, onClose, onAsk, onDiscuss, assistantO
             </button>
           )}
           <button className="pop-btn icon-only" aria-label="Clear selection" title="Clear selection (Esc)"
-            onClick={() => { setSelection(null); setSelectMode(false); setCropError(""); }}>
+            onClick={() => { setSelection(null); setSelectMode(false); setCropError(""); focusSelectButton(); }}>
             <Icon name="close" size={15} />
           </button>
         </div>
