@@ -2119,8 +2119,6 @@
   background: var(--surface);
   color: var(--text);
   border-left: 1px solid var(--line);
-  backdrop-filter: var(--glass-blur, none);
-  -webkit-backdrop-filter: var(--glass-blur, none);
 }
 .study-panel .ai-head { min-height: 43px; padding: 8px 8px 8px 12px; gap: 6px; }
 .study-panel .ai-title { min-width: 0; flex: 1; gap: 5px; font-size: 12.5px; white-space: nowrap; }

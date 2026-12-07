@@ -5,6 +5,7 @@ import { AnnotationEditorParamsType, AnnotationEditorType } from "pdfjs-dist";
 import type { EventBus, PDFViewer } from "./viewer";
 import type { PDFDocumentProxy } from "./pdf";
 import { getNotes, saveNotes, type DocNotes, type StoredMark } from "./recent";
+import { validateSavedDiscussion, validateSavedDiscussions, type SavedDiscussion } from "./discussionNotes";
 
 export type Mark = StoredMark;
 
@@ -61,6 +62,7 @@ export interface MarkupState {
   marks: Mark[];
   note: string;
   bookmarkedPages: number[] | null;
+  discussions: Record<string, SavedDiscussion>;
 }
 
 export class MarkupController {
@@ -73,6 +75,9 @@ export class MarkupController {
   #persist = false;
   #note = "";
   #bookmarkedPages: number[] | null = null;
+  #discussions = new Map<string, SavedDiscussion>();
+  /** Fields added by older versions (quiz or document data) that must survive a save. */
+  #extras: Record<string, unknown> = {};
   /** Saved marks whose page hasn't rendered yet, keyed by page index. */
   #pending = new Map<number, Mark[]>();
   /** Last known record for every mark (text, note, created time survive re-serialization). */
@@ -121,7 +126,8 @@ export class MarkupController {
   }
 
   get state(): MarkupState {
-    return { marks: this.#sorted(), note: this.#note, bookmarkedPages: this.#bookmarkedPages };
+    return { marks: this.#sorted(), note: this.#note, bookmarkedPages: this.#bookmarkedPages,
+      discussions: Object.fromEntries(this.#discussions) };
   }
 
   stampRects(pageIndex: number): number[][] {
@@ -152,7 +158,7 @@ export class MarkupController {
   }
 
   /** Loads saved markup for a newly opened document. Password-protected documents aren't persisted. */
-  async load(docId: string, persist: boolean, reading?: Pick<MarkupState, "note" | "bookmarkedPages">) {
+  async load(docId: string, persist: boolean, reading?: Pick<MarkupState, "note" | "bookmarkedPages" | "discussions">) {
     const readingGeneration = this.#storageGeneration;
     this.unload();
     const generation = this.#generation;
@@ -166,6 +172,10 @@ export class MarkupController {
     this.#persist = persist;
     this.#note = reading?.note ?? saved?.note ?? "";
     this.#bookmarkedPages = reading?.bookmarkedPages ?? saved?.bookmarkedPages ?? [];
+    const extras: Record<string, unknown> = { ...(saved ?? {}) };
+    for (const key of ["id", "note", "marks", "bookmarkedPages", "discussions", "updatedAt"]) delete extras[key];
+    this.#extras = extras;
+    this.#discussions = new Map(Object.entries(validateSavedDiscussions(reading?.discussions ?? saved?.discussions)));
     for (const mark of saved?.marks ?? []) {
       this.#known.set(mark.id, mark);
       const list = this.#pending.get(mark.page) ?? [];
@@ -194,6 +204,8 @@ export class MarkupController {
     this.#docId = null;
     this.#pending.clear();
     this.#known.clear();
+    this.#discussions.clear();
+    this.#extras = {};
     this.#note = "";
     this.#bookmarkedPages = null;
     this.#emit();
@@ -209,6 +221,8 @@ export class MarkupController {
     this.#restoring.clear();
     this.#pending.clear();
     this.#known.clear();
+    this.#discussions.clear();
+    this.#extras = {};
     this.#note = "";
     this.#bookmarkedPages = [];
     for (const editor of this.#liveEditors()) editor.remove();
@@ -396,9 +410,26 @@ export class MarkupController {
   flush() {
     window.clearTimeout(this.#saveTimer);
     if (!this.#persist || !this.#docId) return;
-    const notes: DocNotes = { id: this.#docId, note: this.#note, marks: [...this.#known.values()],
-      bookmarkedPages: this.#bookmarkedPages ?? [], updatedAt: Date.now() };
+    const notes: DocNotes = { ...this.#extras, id: this.#docId, note: this.#note, marks: [...this.#known.values()],
+      bookmarkedPages: this.#bookmarkedPages ?? [], discussions: Object.fromEntries(this.#discussions), updatedAt: Date.now() };
     return saveNotes(notes, this.#storageGeneration);
+  }
+
+  /** Adds or replaces a saved chat. Returns false for documents studyGuide can't store. */
+  async saveDiscussion(discussion: SavedDiscussion): Promise<boolean> {
+    const clean = validateSavedDiscussion(discussion);
+    if (!clean) return false;
+    this.#discussions.set(clean.id, clean);
+    this.#emit();
+    if (!this.#persist || !this.#docId) return false;
+    await this.flush();
+    return true;
+  }
+
+  removeDiscussion(id: string) {
+    if (!this.#discussions.delete(id)) return;
+    this.#emit();
+    this.#scheduleSave();
   }
 
   /**
@@ -558,6 +589,9 @@ export class MarkupController {
       else this.#pending.delete(page);
     }
     this.#known.delete(markId);
+    for (const [id, discussion] of this.#discussions) {
+      if (discussion.passage.markId === markId) this.#discussions.delete(id);
+    }
     this.#emit();
     this.#scheduleSave();
   }

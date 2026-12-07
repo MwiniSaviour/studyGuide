@@ -3,6 +3,7 @@ import { Icon } from "./icons";
 import { savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionModel, type AiMode, type AiProvider } from "./ai";
 import { readSetting } from "./preferences";
 import { buildImageDocumentText, type ImageSelection } from "./imageSelection";
+import { serializeRange, type SavedPassage, type SavedTurn } from "./discussionNotes";
 import "./imageAssistant.css";
 import { visionFailedMessage, visionUnavailableMessage } from "./visionSuggestion";
 
@@ -20,9 +21,34 @@ export interface QuickPassage {
   surroundingText?: string;
   pageTruncated?: boolean;
   pageRecognized?: boolean;
+  /** Live selection captured when the chat opens; restored before the passage is highlighted. */
+  range?: Range;
 }
 
 export interface QuickTurn { role: "user" | "assistant"; content: string; error?: string }
+
+export interface QuickSavePayload {
+  answer: string;
+  turns: SavedTurn[];
+  passage: SavedPassage;
+}
+
+/** Turns keep their order and any failure, so a reopened chat shows what actually happened. */
+export function toSavedTurns(turns: QuickTurn[]): SavedTurn[] {
+  return turns
+    .filter(turn => turn.content.trim() || turn.error)
+    .map(turn => ({ role: turn.role, content: turn.content || turn.error || "", ...(turn.error ? { error: true } : {}) }));
+}
+
+/** A passage is stored as plain, JSON-safe data; the live Range becomes node paths. */
+export function savedPassageFrom(passage: QuickPassage): SavedPassage {
+  const { range, image, ...rest } = passage;
+  return {
+    ...rest,
+    ...(image ? { image: { dataUrl: image.dataUrl, mime: image.mime, pageNumber: image.pageNumber, region: image.region } } : {}),
+    ...(range ? { range: serializeRange(range) } : {}),
+  };
+}
 
 export function savedAnswerFromTurns(turns: QuickTurn[]): string {
   return turns
@@ -49,7 +75,10 @@ export function buildQuickMessages(passage: QuickPassage, turns: QuickTurn[] = [
   const history = turns
     .filter(turn => turn.content.trim() && !turn.error)
     .map(turn => ({ role: turn.role, content: turn.content }));
-  return [first, ...history];
+  // Restored chats already asked the opening question; adding it again sends the same prompt twice.
+  const opening = passage.image ? IMAGE_INITIAL_PROMPT : QUICK_INITIAL_PROMPT;
+  const alreadyAsked = history.some(turn => turn.role === "user" && turn.content.startsWith(opening));
+  return alreadyAsked ? history : [first, ...history];
 }
 
 /** Finds a local model that can look at images, preferring the one chosen in Settings. */
@@ -134,15 +163,19 @@ export function placeQuickDiscuss(
   };
 }
 
-export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave }: {
+export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave, onSaveDiscussion, initialTurns }: {
   passage: QuickPassage;
   stageWidth: number;
   stageHeight: number;
   onClose: () => void;
   onSave?: (answer: string) => void;
+  onSaveDiscussion?: (saved: QuickSavePayload) => void;
+  initialTurns?: SavedTurn[];
 }) {
   const ai = window.studyGuideDesktop?.ai;
-  const [messages, setMessages] = useState<QuickTurn[]>([]);
+  const [messages, setMessages] = useState<QuickTurn[]>(() => (initialTurns ?? []).map(turn => ({
+    role: turn.role, content: turn.content, ...(turn.error ? { error: "Couldn't answer." } : {}),
+  })));
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [imageNote, setImageNote] = useState("");
@@ -225,7 +258,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
     const history = initial ? [] : messagesRef.current.filter(turn => turn.content.trim() && !turn.error);
     const nextHistory: QuickTurn[] = [...history, { role: "user", content: question.trim() }];
     setMessages(list => initial
-      ? [{ role: "assistant", content: "" }]
+      ? [{ role: "user", content: question.trim() }, { role: "assistant", content: "" }]
       : [...list, { role: "user", content: question.trim() }, { role: "assistant", content: "" }]);
     setInput("");
     try {
@@ -301,7 +334,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
     }
   }, [ai, passage]);
 
-  useEffect(() => { void ask(QUICK_INITIAL_PROMPT, true); }, []);
+  useEffect(() => { if (!initialTurns) void ask(passage.image ? IMAGE_INITIAL_PROMPT : QUICK_INITIAL_PROMPT, true); }, []);
 
   const stop = () => {
     const id = busyRef.current;
@@ -373,7 +406,11 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
       </div>
       <div className="quick-discuss-foot">
         <span className="quick-hint"><kbd>Enter</kbd> to send <span aria-hidden="true">·</span> <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
-        {onSave && <button className="quick-save" type="button" disabled={!savedAnswer} onClick={() => onSave(savedAnswer)}>
+        {(onSave || onSaveDiscussion) && <button className="quick-save" type="button" disabled={!savedAnswer}
+          onClick={() => {
+            onSaveDiscussion?.({ answer: savedAnswer, turns: toSavedTurns(messages), passage: savedPassageFrom(passage) });
+            onSave?.(savedAnswer);
+          }}>
           <Icon name="note" size={12} /> Save note
         </button>}
       </div>

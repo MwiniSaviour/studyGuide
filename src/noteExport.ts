@@ -1,7 +1,8 @@
 import type { Mark, MarkupState } from "./markup";
 import type { OutlineItem, PDFDocumentProxy } from "./pdf";
+import { validateSavedDiscussion } from "./discussionNotes";
 
-export function notesMarkdown(name: string, { note, marks, bookmarkedPages }: MarkupState) {
+export function notesMarkdown(name: string, { note, marks, bookmarkedPages, discussions }: MarkupState) {
   const lines = [`# Notes: ${name.replace(/\.pdf$/i, "")}`, ""];
   if (note.trim()) lines.push(note.trim(), "");
   for (const mark of marks) {
@@ -14,6 +15,17 @@ export function notesMarkdown(name: string, { note, marks, bookmarkedPages }: Ma
       lines.push(`- Text box (${page}): ${mark.text}`, "");
     } else if (mark.type === "ink") {
       lines.push(`- ${mark.shape ?? "Drawing"} (${page})`, "");
+    }
+  }
+  const saved = Object.values(discussions ?? {}).sort((a, b) => a.createdAt - b.createdAt);
+  if (saved.length) {
+    lines.push("## Discussions", "");
+    for (const discussion of saved) {
+      lines.push(`### ${discussion.passage.image ? "Image discussion" : "Passage discussion"} (p. ${discussion.passage.page})`, "");
+      if (discussion.passage.text.trim()) lines.push(`> ${discussion.passage.text.replace(/\s+/g, " ").trim()}`, "");
+      for (const turn of discussion.turns) {
+        lines.push(`**${turn.role === "user" ? "You" : "Assistant"}:** ${turn.content.trim()}`, "");
+      }
     }
   }
   if (bookmarkedPages?.length) lines.push("## Bookmarked pages", "", ...bookmarkedPages.map(n => `- p. ${n}`));
@@ -58,5 +70,6 @@ export async function notesJson(doc: { name: string; id: string; pdf: PDFDocumen
     schemaVersion: 1, document: { id: doc.id, name: doc.name, pageCount: doc.pdf.numPages },
     coordinateSpace: "PDF user space on the unrotated page (x increases right, y increases up)",
     documentNote: state.note, annotations: state.marks.map(annotation), bookmarks, bookmarkedPages: state.bookmarkedPages ?? [],
+    discussions: Object.values(state.discussions ?? {}).map(discussion => validateSavedDiscussion(discussion) ?? discussion),
   }, null, 2) + "\n";
 }

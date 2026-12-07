@@ -2,8 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QuickDiscuss, savedAnswerFromTurns, type QuickPassage } from "./quickDiscuss";
+import { QuickDiscuss, QUICK_INITIAL_PROMPT, savedAnswerFromTurns, type QuickPassage, type QuickSavePayload } from "./quickDiscuss";
 import { appendVisualNote, imageDiscussionNote, mergeStoredVisualNotes, type VisualNote } from "./visualNotes";
+import { createSavedDiscussion, validateSavedDiscussion, type SavedTurn } from "./discussionNotes";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,6 +26,7 @@ let container: HTMLElement;
 let listeners: Set<(event: AiEvent) => void>;
 let askedId: string | undefined;
 let onSave: ReturnType<typeof vi.fn<(answer: string) => void>>;
+let onSaveDiscussion: ReturnType<typeof vi.fn<(saved: QuickSavePayload) => void>>;
 
 beforeEach(() => {
   localStorage.setItem("studyguide:ai-mode", "online");
@@ -46,6 +48,7 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   onSave = vi.fn<(answer: string) => void>();
+  onSaveDiscussion = vi.fn<(saved: QuickSavePayload) => void>();
 });
 
 afterEach(() => {
@@ -57,7 +60,7 @@ afterEach(() => {
 
 const mount = async () => {
   await act(async () => {
-    root.render(createElement(QuickDiscuss, { passage, stageWidth: 900, stageHeight: 700, onClose: () => {}, onSave }));
+    root.render(createElement(QuickDiscuss, { passage, stageWidth: 900, stageHeight: 700, onClose: () => {}, onSave, onSaveDiscussion }));
   });
 };
 const emit = async (type: string, extra: Partial<AiEvent> = {}) => {
@@ -117,5 +120,40 @@ describe("saving an image discussion", () => {
     expect(merged).toContain(own[0]);
     expect(merged.find(note => note.id === "image-note")?.text).toBe(imageNote.text);
     expect(merged.filter(note => note.source === "image-discussion")).toHaveLength(1);
+  });
+
+  it("passes the crop and every turn to the discussion store", async () => {
+    await mount();
+    await emit("delta", { text: ANSWER });
+    await emit("done");
+    await act(async () => { saveButton().click(); });
+    expect(onSaveDiscussion).toHaveBeenCalledTimes(1);
+    const saved = onSaveDiscussion.mock.calls[0][0];
+    expect(saved.turns).toEqual([
+      { role: "user", content: "Describe the selected image region, not the whole page, and explain what it shows." },
+      { role: "assistant", content: ANSWER },
+    ]);
+    const record = createSavedDiscussion(saved.passage, saved.turns);
+    expect(record.passage.image).toEqual(passage.image);
+    expect(validateSavedDiscussion(JSON.parse(JSON.stringify(record)))).toEqual(record);
+  });
+
+  it("restores a saved image history without a second auto-ask", async () => {
+    const turns: SavedTurn[] = [
+      { role: "user", content: "Describe the selected image region, not the whole page, and explain what it shows." },
+      { role: "assistant", content: ANSWER },
+      { role: "user", content: "Is it a jellyfish?" },
+      { role: "assistant", content: "Yes." },
+    ];
+    await act(async () => {
+      root.render(createElement(QuickDiscuss, {
+        passage, stageWidth: 900, stageHeight: 700, onClose: () => {}, onSave, onSaveDiscussion, initialTurns: turns,
+      }));
+    });
+    expect(askedId).toBeUndefined();
+    expect(container.textContent).toContain("Is it a jellyfish?");
+    expect(saveButton().disabled).toBe(false);
+    await act(async () => { saveButton().click(); });
+    expect(onSaveDiscussion.mock.calls[0][0].turns).toEqual(turns);
   });
 });

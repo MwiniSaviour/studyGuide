@@ -22,35 +22,47 @@ export interface ImageTarget {
   href: string | null;
 }
 
-const MAX_OUTPUT_PX = 2600;
-const MAX_RENDER_PIXELS = 48_000_000;
+const MAX_CROP_SCALE = 8;
+const MAX_CROP_PIXELS = 12_000_000;
 
 /** Renders just the image's area of the page at high resolution. */
-async function renderRegion(pdf: PDFDocumentProxy, target: ImageTarget, signal: AbortSignal) {
+export async function renderRegion(pdf: PDFDocumentProxy, target: ImageTarget, signal: AbortSignal) {
+  signal.throwIfAborted();
   const page = await pdf.getPage(target.pageNumber);
-  const base = page.getViewport({ scale: 1, rotation: (page.rotate + target.rotation) % 360 });
+  signal.throwIfAborted();
+  const rotation = (page.rotate + target.rotation) % 360;
+  const base = page.getViewport({ scale: 1, rotation });
   const { region } = target;
-  const regionWidth = (region.right - region.left) * base.width;
-  const regionHeight = (region.bottom - region.top) * base.height;
-  let scale = Math.min(8, Math.max(1, MAX_OUTPUT_PX / Math.max(regionWidth, regionHeight)));
-  scale = Math.min(scale, Math.sqrt(MAX_RENDER_PIXELS / (base.width * base.height)));
-  const viewport = page.getViewport({ scale, rotation: (page.rotate + target.rotation) % 360 });
-  const full = document.createElement("canvas");
-  full.width = Math.floor(viewport.width);
-  full.height = Math.floor(viewport.height);
-  const task = page.render({ canvas: full, viewport });
-  signal.addEventListener("abort", () => task.cancel(), { once: true });
-  await task.promise;
-  const sx = Math.floor(region.left * full.width);
-  const sy = Math.floor(region.top * full.height);
-  const sw = Math.max(1, Math.ceil(region.right * full.width) - sx);
-  const sh = Math.max(1, Math.ceil(region.bottom * full.height) - sy);
-  const out = document.createElement("canvas");
-  out.width = sw;
-  out.height = sh;
-  out.getContext("2d")!.drawImage(full, sx, sy, sw, sh, 0, 0, sw, sh);
-  full.width = full.height = 0;
-  return out;
+  const sx = Math.floor(region.left * base.width);
+  const sy = Math.floor(region.top * base.height);
+  const sw = Math.max(1, Math.min(base.width - sx, Math.ceil(region.right * base.width) - sx));
+  const sh = Math.max(1, Math.min(base.height - sy, Math.ceil(region.bottom * base.height) - sy));
+  const scale = Math.min(MAX_CROP_SCALE, Math.sqrt(MAX_CROP_PIXELS / (sw * sh)));
+  const width = Math.max(1, Math.floor(sw * scale));
+  const height = Math.max(1, Math.floor(sh * scale));
+  // Shifting the viewport, rather than rendering the full page, keeps the raster the size of the crop.
+  const viewport = page.getViewport({ scale, rotation, offsetX: -sx * scale, offsetY: -sy * scale });
+  const scratch = document.createElement("canvas");
+  scratch.width = width;
+  scratch.height = height;
+  let task: ReturnType<typeof page.render> | undefined;
+  const cancel = () => task?.cancel();
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    signal.throwIfAborted();
+    task = page.render({ canvas: scratch, viewport });
+    await task.promise;
+    signal.throwIfAborted();
+    const out = document.createElement("canvas");
+    out.width = width;
+    out.height = height;
+    out.getContext("2d")!.drawImage(scratch, 0, 0);
+    return out;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    scratch.width = 0;
+    scratch.height = 0;
+  }
 }
 
 export async function captureImageTargetSelection(pdf: PDFDocumentProxy, target: ImageTarget): Promise<ImageSelection> {
@@ -135,9 +147,15 @@ export function ImageViewer({ pdf, target, onClose, onAsk, onDiscuss, assistantO
 
   useEffect(() => {
     const controller = new AbortController();
-    renderRegion(pdf, target, controller.signal).then(setImage).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    renderRegion(pdf, target, controller.signal).then(setImage).catch(error => {
+      if (controller.signal.aborted) return;
+      console.warn("Image view render failed", error);
+      setFailed(true);
+    });
     return () => controller.abort();
   }, [pdf, target]);
+
+  useEffect(() => () => { if (image) image.width = image.height = 0; }, [image]);
 
   useEffect(() => {
     const el = holder.current;

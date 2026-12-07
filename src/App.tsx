@@ -11,7 +11,7 @@ import {
 } from "./viewer";
 import { AnnotationEditorParamsType, AnnotationEditorType } from "pdfjs-dist";
 import { loadPdf, copyPdfPages, thumbnailDataUrl, type PDFDocumentProxy } from "./pdf";
-import { contentKey, getRecent, getVisualNotes, MAX_RECENT_FILE_BYTES, onStoredDataCleared, removeRecent, saveRecent, saveVisualNotes, updateLastPage } from "./recent";
+import { contentKey, getRecent, MAX_RECENT_FILE_BYTES, onStoredDataCleared, removeRecent, saveRecent, updateLastPage } from "./recent";
 import { readPdfBlob, readPdfResponse } from "./pdfInput";
 import { getCourseDocument, saveCourseDocument, saveCourseFile } from "./courseFiles";
 import { loadNotes, rememberNotes, saveNotes } from "./presentationNotes";
@@ -29,7 +29,7 @@ import { Welcome } from "./Welcome";
 import { Sidebar, type SidebarTab } from "./Sidebar";
 import { MarkupController, type Mark, type MarkupState } from "./markup";
 import { HighlightMenu, NoteBox, SelectionPopover, useTextSelection, type SelectionInfo } from "./Selection";
-import { QuickDiscuss, type QuickPassage } from "./quickDiscuss";
+import { QuickDiscuss, type QuickPassage, type QuickSavePayload } from "./quickDiscuss";
 import { ReadingPlayer } from "./ReadingPlayer";
 import { NotesPanel } from "./NotesPanel";
 import { notesJson, notesMarkdown } from "./noteExport";
@@ -39,7 +39,7 @@ import { recognizeScannedPages } from "./pageOcr";
 import { scanLanguagesFrom } from "./scanLanguage";
 import { ImageMenu, ImageViewer, captureImageTargetSelection, type ImageTarget } from "./ImageViewer";
 import { pageTextFromDocument, surroundingPageText, type ImageSelection } from "./imageSelection";
-import { appendVisualNote, imageDiscussionNote } from "./visualNotes";
+import { createSavedDiscussion, restoreRange, type SavedDiscussion, type SavedPassage } from "./discussionNotes";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
 import { IS_MAC, keys } from "./platform";
 import { AiPanel, forgetClearedChats, type AiContext } from "./AiPanel";
@@ -353,7 +353,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const signatureTargets = detection?.targets.length && detection.pdf === doc?.pdf && detection.page === page
     ? uncoveredTargets(detection.targets, stampRects(page - 1)) : [];
   const [dismissedSignaturePages, setDismissedSignaturePages] = useState<number[]>([]);
-  const [markup, setMarkup] = useState<MarkupState>({ marks: [], note: "", bookmarkedPages: null });
+  const [markup, setMarkup] = useState<MarkupState>({ marks: [], note: "", bookmarkedPages: null, discussions: {} });
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("pages");
   const [studyCourse, setStudyCourse] = useState<StudyCourse | null>(null);
   const [noteBox, setNoteBox] = useState<{ markId: string; anchor: { x: number; top: number; bottom: number }; quote: string; initial: string } | null>(null);
@@ -1034,24 +1034,26 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const toolRef = useRef(tool);
   toolRef.current = tool;
 
-  const quickHighlight = async (hex: string, note = "") => {
+  const quickHighlight = async (hex: string, note = "", restored?: Range) => {
     const info = selection;
-    if (!info) return;
+    if (!info && !restored) return false;
+    const range = restored ?? info!.range;
     setColors((c) => ({ ...c, highlight: hex }));
-    if (pinned) {
+    if (pinned || restored) {
       const current = document.getSelection();
       current?.removeAllRanges();
-      current?.addRange(info.range);
+      current?.addRange(range);
     }
     setPinned(null);
     const owner = docRef.current;
     const id = await markupRef.current!.highlightSelection(hex);
-    if (owner !== docRef.current) return;
+    if (owner !== docRef.current) return false;
     if (!id) {
       flash("Couldn't highlight that selection");
-      return;
+      return false;
     }
     if (note) markupRef.current!.setNote(id, note);
+    return true;
   };
 
   const dismissSelection = () => {
@@ -1139,6 +1141,54 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   };
 
   const [quickPassage, setQuickPassage] = useState<QuickPassage | null>(null);
+  const [quickDiscussion, setQuickDiscussion] = useState<SavedDiscussion | null>(null);
+  const [imageDiscussion, setImageDiscussion] = useState<SavedDiscussion | null>(null);
+
+  // A saved passage is plain JSON; its crop and selection become live values again before it can be discussed.
+  const passageFromSaved = (passage: SavedPassage): QuickPassage => ({
+    text: passage.text,
+    page: passage.page,
+    markId: passage.markId,
+    anchor: passage.anchor,
+    image: passage.image && {
+      dataUrl: passage.image.dataUrl,
+      mime: passage.image.mime as ImageSelection["mime"],
+      pageNumber: passage.image.pageNumber,
+      region: passage.image.region as ImageSelection["region"],
+    },
+    pageText: passage.pageText,
+    surroundingText: passage.surroundingText,
+    pageTruncated: passage.pageTruncated,
+    pageRecognized: passage.pageRecognized,
+    range: restoreRange(passage.range) ?? undefined,
+  });
+
+  const continueDiscussion = (discussion: SavedDiscussion) => {
+    const passage = passageFromSaved(discussion.passage);
+    if (passage.image) {
+      setImageDiscussion(discussion);
+      setImageAssistant(passage);
+    } else {
+      setQuickDiscussion(discussion);
+      setQuickPassage(passage);
+    }
+  };
+
+  const saveDiscussion = async (saved: QuickSavePayload, previous: SavedDiscussion | null, liveRange?: Range) => {
+    const controller = markupRef.current;
+    if (!controller) return;
+    const discussion = createSavedDiscussion(saved.passage, saved.turns, previous
+      ? { id: previous.id, createdAt: previous.createdAt } : {});
+    if (!saved.passage.image) {
+      if (saved.passage.markId) controller.setNote(saved.passage.markId, saved.answer);
+      else {
+        const range = restoreRange(saved.passage.range) ?? liveRange;
+        if (range) await quickHighlight(highlightColor, saved.answer, range);
+      }
+    }
+    // Password-protected documents aren't persisted, and saving them must not report success.
+    if (await controller.saveDiscussion(discussion)) flash("Discussion saved as a note");
+  };
 
   const askAbout = (text: string | undefined, pageNumber: number | undefined) => {
     setAiContext({ text: typeof text === "string" ? text : "", page: Number.isFinite(pageNumber) ? pageNumber! : 1 });
@@ -1165,6 +1215,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         // The image note still tells the model that the crop wasn't visually interpreted.
       }
     }
+    setImageDiscussion(null);
     setImageAssistant({ text: "", page: selection.pageNumber, image: selection,
       pageText, surroundingText, pageTruncated, pageRecognized });
   };
@@ -2002,6 +2053,9 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
                 onRemove={(id) => markupRef.current!.remove(id)}
                 onDocNote={(note) => markupRef.current!.setDocNote(note)}
                 onAsk={(mark: Mark) => askAbout(mark.text, mark.page + 1)}
+                onContinueDiscussion={continueDiscussion}
+                onDeleteDiscussion={(id) => markupRef.current?.removeDiscussion(id)}
+                onGoToPage={goTo}
               />
             }
           />
@@ -2134,7 +2188,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               onAsk={() => { setPinned(null); askAbout(selection.text, selection.page); }}
               onQuickDiscuss={() => {
                 setPinned(null);
-                setQuickPassage({ text: selection.text, page: selection.page,
+                setQuickDiscussion(null);
+                setQuickPassage({ text: selection.text, page: selection.page, range: selection.range,
                   anchor: { left: selection.left, right: selection.right, top: selection.top, bottom: selection.bottom } });
               }}
               onPin={() => setPinned(selection)}
@@ -2169,6 +2224,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               onAsk={() => { askAbout(menuMark.text, menuMark.page + 1); setHighlightMenu(null); }}
               onQuickDiscuss={() => {
                 const anchor = highlightMenu.rect;
+                setQuickDiscussion(null);
                 setQuickPassage({ text: menuMark.text, page: menuMark.page + 1, markId: menuMark.id, anchor });
                 setHighlightMenu(null);
               }}
@@ -2194,20 +2250,21 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
             </button>
           )}
           {quickPassage && <QuickDiscuss
-            key={quickPassage.markId ?? `${quickPassage.page}:${quickPassage.text.slice(0, 40)}`}
+            key={quickDiscussion?.id ?? quickPassage.markId ?? `${quickPassage.page}:${quickPassage.text.slice(0, 40)}`}
             passage={quickPassage}
+            initialTurns={quickDiscussion?.turns}
             stageWidth={stageWidth}
             stageHeight={stageHeight}
             onClose={() => {
               setQuickPassage(null);
+              setQuickDiscussion(null);
               document.getSelection()?.removeAllRanges();
             }}
-            onSave={answer => {
-              if (quickPassage.markId) markupRef.current?.setNote(quickPassage.markId, answer);
-              else void quickHighlight(highlightColor, answer);
+            onSaveDiscussion={(saved) => {
+              void saveDiscussion(saved, quickDiscussion, quickPassage.range);
               setQuickPassage(null);
+              setQuickDiscussion(null);
               document.getSelection()?.removeAllRanges();
-              flash("Discussion saved as a note");
             }} />}
         </main>
 
@@ -2308,30 +2365,23 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       {dialog === "changelog" && <ChangelogDialog onClose={() => setDialog("settings")} />}
       {dialog === "upgrade" && <ChangelogDialog upgradeNotes={upgradeNotes} onClose={() => setDialog(null)} />}
       {doc && imageView && <ImageViewer pdf={doc.pdf} target={imageView}
-        onClose={() => { setImageView(null); setImageAssistant(null); }}
+        onClose={() => { setImageView(null); setImageAssistant(null); setImageDiscussion(null); }}
         assistantOpen={!!imageAssistant}
         onAsk={selection => void openImageAssistant(selection)}
         onDiscuss={selection => void openImageAssistant(selection)} />}
       {imageAssistant && createPortal(
         <div className="image-assistant-layer">
           <QuickDiscuss
-            key={`image:${imageAssistant.page}:${imageAssistant.image?.dataUrl.slice(0, 48) ?? ""}`}
+            key={imageDiscussion?.id ?? `image:${imageAssistant.page}:${imageAssistant.image?.dataUrl.slice(0, 48) ?? ""}`}
             passage={imageAssistant}
+            initialTurns={imageDiscussion?.turns}
             stageWidth={window.innerWidth}
             stageHeight={window.innerHeight}
-            onClose={() => setImageAssistant(null)}
-            onSave={answer => {
-              const current = docRef.current;
-              const id = current?.sourceId ?? current?.id;
-              const image = imageAssistant.image;
-              if (!id || !image) return;
-              const note = imageDiscussionNote(answer, { page: image.pageNumber, region: image.region });
-              void getVisualNotes(id).then(async ({ notes, generation }) => {
-                if (docRef.current !== current || (docRef.current?.sourceId ?? docRef.current?.id) !== id) return;
-                await saveVisualNotes(id, appendVisualNote(notes, note), generation);
-                flash("Discussion saved as a note");
-              }).catch(() => flash("Couldn't save the discussion note."));
+            onClose={() => { setImageAssistant(null); setImageDiscussion(null); }}
+            onSaveDiscussion={(saved) => {
+              void saveDiscussion(saved, imageDiscussion);
               setImageAssistant(null);
+              setImageDiscussion(null);
               document.getSelection()?.removeAllRanges();
             }} />
         </div>,

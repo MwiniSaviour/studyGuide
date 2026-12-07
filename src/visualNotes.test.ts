@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { capNotes, hasUsableText, pageOrder, visibleNotes } from "./visualNotes";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { capNotes, hasUsableText, pageOrder, renderPageImage, visibleNotes } from "./visualNotes";
 
 describe("visual note scheduling", () => {
   it("prioritizes the current page, then its nearest neighbors", () => {
@@ -34,5 +35,70 @@ describe("notes in answers", () => {
   it("caps notes and characters", () => {
     expect(capNotes(notes, 2, 100)).toEqual(notes.slice(0, 2));
     expect(capNotes([{ page: 1, text: "x".repeat(100), createdAt: 1 }], 8, 40)[0].text.length).toBeLessThanOrEqual(40);
+  });
+});
+
+function fakePdf(size: { width: number; height: number }, handlers: {
+  onRender?: (canvas: HTMLCanvasElement) => void;
+  onCancel?: () => void;
+  promise?: () => Promise<void>;
+} = {}) {
+  const page = {
+    getViewport({ scale }: { scale: number }) {
+      return { width: size.width * scale, height: size.height * scale };
+    },
+    render({ canvas }: { canvas: HTMLCanvasElement }) {
+      handlers.onRender?.(canvas);
+      return { cancel: () => handlers.onCancel?.(), promise: handlers.promise?.() ?? Promise.resolve() };
+    },
+  };
+  return { getPage: async () => page };
+}
+
+describe("background page rendering", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("caps the page image and releases its canvas after encoding", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(() => "data:image/jpeg;base64,AAAA");
+    let rendered: HTMLCanvasElement | undefined;
+    let dimensions: number[] = [];
+    const pdf = fakePdf({ width: 3000, height: 2000 }, {
+      onRender: canvas => { rendered = canvas; dimensions = [canvas.width, canvas.height]; },
+    });
+    const image = await renderPageImage(pdf as never, 1, 1500);
+    expect(dimensions).toEqual([1500, 1000]);
+    expect(image).toContain("data:image/jpeg");
+    expect(rendered!.width).toBe(0);
+    expect(rendered!.height).toBe(0);
+  });
+
+  it("cancels the page render and releases its canvas on abort", async () => {
+    let cancelled = 0;
+    let rendered: HTMLCanvasElement | undefined;
+    let rejectRender: (() => void) | undefined;
+    let started!: () => void;
+    const rendering = new Promise<void>(resolve => { started = resolve; });
+    const pdf = fakePdf({ width: 1000, height: 800 }, {
+      onRender: canvas => { rendered = canvas; started(); },
+      onCancel: () => { cancelled++; rejectRender?.(); },
+      promise: () => new Promise<void>((_, reject) => { rejectRender = () => reject(new Error("Rendering cancelled")); }),
+    });
+    const controller = new AbortController();
+    const pending = renderPageImage(pdf as never, 1, 1500, controller.signal);
+    await rendering;
+    controller.abort();
+    await expect(pending).rejects.toThrow(/abort|cancel/i);
+    expect(cancelled).toBe(1);
+    expect(rendered!.width).toBe(0);
+    expect(rendered!.height).toBe(0);
+  });
+
+  it("does not render a page when the signal was already aborted", async () => {
+    let pages = 0;
+    const pdf = { getPage: async () => { pages++; throw new Error("unexpected"); } };
+    const controller = new AbortController();
+    controller.abort();
+    await expect(renderPageImage(pdf as never, 1, 1500, controller.signal)).rejects.toThrow();
+    expect(pages).toBe(0);
   });
 });

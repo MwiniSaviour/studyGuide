@@ -351,6 +351,13 @@ function contextText(context: AiContext | null | undefined) {
   return typeof context?.text === "string" ? context.text : "";
 }
 
+/** pdf.js marks a viewer page while its own render task owns the page canvas. */
+function viewerPageRendering(page: number) {
+  const el = document.querySelector(`.page[data-page-number="${page}"]`);
+  return !!el && (el.classList.contains("loadingIcon") || el.classList.contains("loading"));
+}
+
+
 function Conversation({ messages, busy, docName, context, onGoToPage, provider, onSignIn, onSuggestion, suggestions, onSpeak, onRetry, onEdit, onActivityChange }: {
   messages: Message[];
   busy: string | null;
@@ -639,6 +646,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const examRef = useRef<ExamRequest | null>(null);
   const examStreamRef = useRef("");
   const testHandoffRef = useRef<{ seed: string; transcript: string } | null>(null);
+  const visionController = useRef<AbortController | null>(null);
+  const visionPages = useRef(new Set<number>());
+  const abortVision = useCallback(() => {
+    visionController.current?.abort();
+    visionController.current = null;
+    visionPages.current.clear();
+  }, []);
+  useEffect(() => () => abortVision(), [abortVision]);
+  useEffect(() => { abortVision(); }, [docId, abortVision]);
 
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -1038,30 +1054,41 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   }, []);
 
 
-  const describePage = useCallback(async (page: number) => {
-    if (!ai || !vlm || busyRef.current) return;
-    const already = notes.some(note => note.page === page);
-    if (already) return;
+  const describePage = useCallback(async (page: number, signal: AbortSignal) => {
+    if (!ai || !vlm || busyRef.current || signal.aborted) return;
+    // A viewer render owns that page's canvas; rasterizing it again offscreen would invalidate it.
+    if (viewerPageRendering(page)) return;
+    if (notes.some(note => note.page === page) || visionPages.current.has(page)) return;
+    visionPages.current.add(page);
     try {
-      const image = await renderPageImage(pdf, page);
+      const image = await renderPageImage(pdf, page, 1536, signal);
+      if (signal.aborted || busyRef.current) return;
       const result = await ai.visionDescribe({ baseUrl: vlm.baseUrl, model: vlm.id, image, bytes: vlm.bytes, question: "Describe this page" });
+      if (signal.aborted || busyRef.current) return;
       if (!result.ok) throw new Error(result.error || "Vision failed.");
       const text = (result.text || "").trim().slice(0, 200);
+      if (signal.aborted) return;
       setNotes(list => [...list.filter(note => note.page !== page || note.source === "image-discussion"), { page, text, createdAt: Date.now() }]);
-    } catch {
+    } catch (error) {
+      if (signal.aborted || busyRef.current) return;
+      console.warn(`Background vision failed on page ${page}`, error);
       setNotes(list => [...list.filter(note => note.page !== page || note.source === "image-discussion"), { page, text: "", createdAt: Date.now(), failed: true }]);
-
+    } finally {
+      if (visionController.current?.signal === signal) visionPages.current.delete(page);
     }
   }, [ai, vlm, pdf, notes]);
 
   useEffect(() => {
-    if (!visionReady || !persist) return;
+    if (!visionReady || !persist || busy || input.trim()) return;
+    const controller = visionController.current ?? (visionController.current = new AbortController());
+    const signal = controller.signal;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       for (const page of pageOrder(currentPage, pdf.numPages)) {
-        if (cancelled || busyRef.current || input.trim()) return;
-        if (notes.some(note => note.page === page)) continue;
-        await describePage(page);
+        if (cancelled || signal.aborted || busyRef.current || input.trim()) return;
+        if (notes.some(note => note.page === page) || visionPages.current.has(page)) continue;
+        if (viewerPageRendering(page)) continue;
+        await describePage(page, signal);
       }
     }, 5000);
     return () => { cancelled = true; window.clearTimeout(timer); };
@@ -1069,6 +1096,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
 
   const send = useCallback(async (question: string, options?: { prior?: Message[]; turn?: Message }) => {
     if (!ai || !question.trim() || busyRef.current || !ready) return;
+    // Streaming owns the main thread and the live page canvases; idle vision work must not race it.
+    abortVision();
     const prior = options?.prior ?? messagesRef.current;
     const turn: Message = options?.turn ?? { role: "user", content: question.trim(), ...(context ? { context } : {}) };
     const prompt = turn.content;
@@ -1195,7 +1224,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         return next;
       });
     }
-  }, [ai, dispatchAsk, pdf, context, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready, effectiveWebModeValue]);
+  }, [ai, dispatchAsk, pdf, context, askProvider, model, mode, localModel, runtimeChoice, offline, vlm, imageData, attachments, docName, docId, course, notes, onClearContext, ready, effectiveWebModeValue, abortVision]);
 
   const retryQuestion = (index: number) => {
     const original = messagesRef.current[index];
@@ -1753,7 +1782,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
 
               ))}
             </details>
-            <button className="link small" disabled={!!busy} onClick={() => void describePage(currentPage)}>Describe page</button>
+            <button className="link small" disabled={!!busy} onClick={() => void describePage(currentPage, (visionController.current ??= new AbortController()).signal)}>Describe page</button>
             {visionEnabled && <button className="link small" onClick={() => setVisionPaused(value => !value)}>{visionPaused ? "Resume" : "Pause"}</button>}
           </div>
         )}

@@ -108,8 +108,6 @@
 [data-theme="porcelain"] :is(.topbar, .sidebar, .document-tabs, .reading-progress, .ai-panel, .ai-foot, .notes-panel),
 [data-theme="midnight"] :is(.topbar, .sidebar, .document-tabs, .reading-progress, .ai-panel, .ai-foot, .notes-panel) {
   background: var(--surface);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
 }
 
 * {

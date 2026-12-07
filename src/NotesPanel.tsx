@@ -3,6 +3,7 @@ import { Icon } from "./icons";
 import { keys } from "./platform";
 import { MoreMenu } from "./MoreMenu";
 import type { Mark, MarkupState } from "./markup";
+import { discussionPreview, type SavedDiscussion } from "./discussionNotes";
 
 interface Props {
   state: MarkupState;
@@ -13,6 +14,9 @@ interface Props {
   onRemove: (id: string) => void;
   onDocNote: (note: string) => void;
   onAsk: (mark: Mark) => void;
+  onContinueDiscussion: (discussion: SavedDiscussion) => void;
+  onDeleteDiscussion: (id: string) => void;
+  onGoToPage: (page: number) => void;
 }
 
 /** Commits text after the reader pauses typing (and on blur), so every keystroke isn't a save. */
@@ -53,17 +57,19 @@ function GrowingTextarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement
   return <textarea ref={ref} {...props} onInput={autoGrow} />;
 }
 
-export function NotesPanel({ state, onExport, persisted, onReveal, onNote, onRemove, onDocNote, onAsk }: Props) {
+export function NotesPanel({ state, onExport, persisted, onReveal, onNote, onRemove, onDocNote, onAsk,
+  onContinueDiscussion, onDeleteDiscussion, onGoToPage }: Props) {
   const docNote = useDebouncedField(state.note, onDocNote);
   const highlights = state.marks.filter((m) => m.type === "highlight" || (m.type === "freetext" && m.text));
   const other = state.marks.length - highlights.length;
+  const discussions = Object.values(state.discussions ?? {}).sort((a, b) => a.createdAt - b.createdAt);
 
   return (
     <div className="notes-panel">
       <div className="notes-head">
         <span>{highlights.length ? `${highlights.length} highlight${highlights.length === 1 ? "" : "s"}` : "Notes"}</span>
         <MoreMenu label="Export" items={[
-          { kind: "action", icon: "copy", label: "Copy Markdown", disabled: !state.marks.length && !docNote.value.trim() && !state.bookmarkedPages?.length,
+          { kind: "action", icon: "copy", label: "Copy Markdown", disabled: !state.marks.length && !docNote.value.trim() && !state.bookmarkedPages?.length && !discussions.length,
             onSelect: () => onExport("markdown") },
           { kind: "action", icon: "download", label: "Save JSON…", disabled: state.bookmarkedPages === null, onSelect: () => onExport("json") },
         ]} />
@@ -90,6 +96,17 @@ export function NotesPanel({ state, onExport, persisted, onReveal, onNote, onRem
         </ul>
       )}
       {other > 0 && <p className="notes-foot">Plus {other} drawing{other === 1 ? "" : "s"} on the pages.</p>}
+
+      {discussions.length > 0 && <>
+        <div className="notes-head"><span>Discussions</span></div>
+        <ul className="mark-list">
+          {discussions.map(discussion => (
+            <DiscussionCard key={discussion.id} discussion={discussion}
+              onContinue={onContinueDiscussion} onDelete={onDeleteDiscussion} onGoToPage={onGoToPage} />
+          ))}
+        </ul>
+      </>}
+
       <p className="notes-foot">
         {keys(persisted ? "Saved automatically on this computer. Ctrl+S saves a PDF copy that includes them."
           : "Password-protected documents aren't saved in studyGuide. Use Ctrl+S to keep a copy with your highlights.")}
@@ -122,6 +139,32 @@ function MarkCard({ mark, onReveal, onNote, onRemove, onAsk }: {
           </button>
         )}
         <button className="pill-btn" onClick={() => onRemove(mark.id)} title="Delete" aria-label="Delete highlight">
+          <Icon name="trash" size={14} />
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function DiscussionCard({ discussion, onContinue, onDelete, onGoToPage }: {
+  discussion: SavedDiscussion;
+  onContinue: (discussion: SavedDiscussion) => void;
+  onDelete: (id: string) => void;
+  onGoToPage: (page: number) => void;
+}) {
+  return (
+    <li className="mark-card discussion-card" style={{ "--mark": "var(--accent)" } as React.CSSProperties}>
+      <button className="mark-quote" onClick={() => onGoToPage(discussion.passage.page)} title="Show on page">
+        <span className="mark-page">p. {discussion.passage.page}</span>
+        {discussionPreview(discussion)}
+      </button>
+      <div className="mark-actions">
+        <button className="pill-btn" onClick={() => onContinue(discussion)} title="Continue this discussion"
+          aria-label="Continue discussion">
+          <Icon name="sparkle" size={14} />
+        </button>
+        <button className="pill-btn" onClick={() => onDelete(discussion.id)} title="Delete"
+          aria-label="Delete discussion">
           <Icon name="trash" size={14} />
         </button>
       </div>

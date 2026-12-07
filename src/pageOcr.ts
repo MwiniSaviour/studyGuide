@@ -21,8 +21,8 @@ async function hasPageImage(page: PDFPageProxy) {
   return fnArray.some(op => IMAGE_OPS.has(op));
 }
 
-async function readWords(page: PDFPageProxy, worker: OcrWorker, signal: AbortSignal): Promise<ReturnType<typeof toItems>> {
-  signal.throwIfAborted();
+async function readWords(page: PDFPageProxy, worker: OcrWorker, signal?: AbortSignal): Promise<ReturnType<typeof toItems>> {
+  signal?.throwIfAborted();
   // Read at a consistent resolution even in fit-page mode. Bound both dimensions on oversized scans.
   const base = page.getViewport({ scale: 1 });
   const scale = Math.min(3, 2400 / Math.max(base.width, base.height));
@@ -32,25 +32,25 @@ async function readWords(page: PDFPageProxy, worker: OcrWorker, signal: AbortSig
   canvas.height = Math.ceil(viewport.height);
   const render = page.render({ canvas, viewport });
   const cancel = () => render.cancel();
-  signal.addEventListener("abort", cancel, { once: true });
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
     await render.promise;
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     // A language switch or document close can terminate the worker during image encoding.
     // Encode here so we can check ownership before Tesseract posts its recognition job.
     const png = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => {
       if (blob) resolve(blob);
       else reject(new Error("Couldn't prepare the scan image."));
     }));
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     const bytes = new Uint8Array(await png.arrayBuffer());
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     const { data } = await worker.recognize(bytes as unknown as Buffer, {}, { blocks: true, text: false });
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     const lines = (data.blocks ?? []).flatMap(block => block.paragraphs.flatMap(p => p.lines));
     return toItems(lines, viewport);
   } finally {
-    signal.removeEventListener("abort", cancel);
+    signal?.removeEventListener("abort", cancel);
     canvas.width = canvas.height = 0;
   }
 }

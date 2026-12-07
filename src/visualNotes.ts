@@ -38,18 +38,25 @@ export function mergeStoredVisualNotes(own: VisualNote[], stored: VisualNote[]):
 
 const STOPWORDS = new Set(["the", "a", "an", "and", "or", "of", "for", "on", "in", "to", "is", "are", "what", "does", "do", "how", "why", "with", "about", "this", "that", "it", "as", "by", "show", "describe"]);
 
-export async function renderPageImage(pdf: { getPage(n: number): Promise<{ getViewport(options: { scale: number; rotation: number }): { width: number; height: number }; render(params: unknown): { promise: Promise<void> } }> }, pageNumber: number, maxEdge = 1536): Promise<string> {
+export async function renderPageImage(pdf: { getPage(n: number): Promise<{ getViewport(options: { scale: number; rotation: number }): { width: number; height: number }; render(params: unknown): { promise: Promise<void>; cancel(): void } }> }, pageNumber: number, maxEdge = 1536, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
   const page = await pdf.getPage(pageNumber);
+  signal?.throwIfAborted();
   const base = page.getViewport({ scale: 1, rotation: 0 });
   const scale = Math.min(1, maxEdge / Math.max(base.width, base.height));
   const viewport = page.getViewport({ scale, rotation: 0 });
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.floor(viewport.width));
   canvas.height = Math.max(1, Math.floor(viewport.height));
+  const task = page.render({ canvas, viewport });
+  const cancel = () => task.cancel();
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
-    await page.render({ canvas, viewport }).promise;
+    await task.promise;
+    signal?.throwIfAborted();
     return canvas.toDataURL("image/jpeg", 0.7);
   } finally {
+    signal?.removeEventListener("abort", cancel);
     canvas.width = 0;
     canvas.height = 0;
   }

@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildQuickMessages } from "./quickDiscuss";
+import { renderRegion, type ImageTarget } from "./ImageViewer";
+import type { PDFDocumentProxy } from "./pdf";
 import {
   buildImageDocumentText,
   cropRectForRegion,
@@ -139,5 +142,94 @@ describe("page text lookup", () => {
 
   it("returns an empty string when the page has no text block", () => {
     expect(pageTextFromDocument(document, 3)).toBe("");
+  });
+});
+
+type RenderParams = { canvas: HTMLCanvasElement; viewport: { transform: number[] } };
+
+function fakePage(size: { width: number; height: number }, handlers: {
+  onRender?: (params: RenderParams) => void;
+  onCancel?: () => void;
+  promise?: () => Promise<void>;
+} = {}) {
+  return {
+    rotate: 0,
+    getViewport({ scale, rotation, offsetX = 0, offsetY = 0 }: { scale: number; rotation: number; offsetX?: number; offsetY?: number }) {
+      return { width: size.width * scale, height: size.height * scale,
+        transform: [scale, 0, 0, -scale, offsetX, offsetY] };
+    },
+    render(params: RenderParams) {
+      handlers.onRender?.(params);
+      return { cancel: () => handlers.onCancel?.(), promise: handlers.promise?.() ?? Promise.resolve() };
+    },
+  };
+}
+
+function pdfOf(page: unknown): PDFDocumentProxy {
+  return { getPage: async () => page } as unknown as PDFDocumentProxy;
+}
+
+const targetFor = (region: ImageTarget["region"]): ImageTarget =>
+  ({ pageNumber: 1, region, rotation: 0, href: null });
+
+describe("image crop rendering", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("renders only the crop with a translated viewport, not an 8x full page", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => ({ drawImage() {} }) as unknown as CanvasRenderingContext2D);
+    let rendered: RenderParams | undefined;
+    let dimensions: number[] = [];
+    const pdf = pdfOf(fakePage({ width: 1000, height: 800 }, {
+      onRender: params => { rendered = params; dimensions = [params.canvas.width, params.canvas.height]; },
+    }));
+    const out = await renderRegion(pdf, targetFor({ left: 0.25, top: 0.25, right: 0.5, bottom: 0.5 }), new AbortController().signal);
+    expect(dimensions).toEqual([2000, 1600]);
+    expect(rendered!.viewport.transform.slice(4)).toEqual([-2000, -1600]);
+    expect([out.width, out.height]).toEqual([2000, 1600]);
+    expect(rendered!.canvas.width).toBe(0);
+    expect(rendered!.canvas.height).toBe(0);
+  });
+
+  it("caps the crop at 12 megapixels", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => ({ drawImage() {} }) as unknown as CanvasRenderingContext2D);
+    let dimensions: number[] = [];
+    const pdf = pdfOf(fakePage({ width: 10000, height: 10000 }, {
+      onRender: params => { dimensions = [params.canvas.width, params.canvas.height]; },
+    }));
+    const out = await renderRegion(pdf, targetFor({ left: 0, top: 0, right: 1, bottom: 1 }), new AbortController().signal);
+    expect(dimensions[0] * dimensions[1]).toBeLessThanOrEqual(12_000_000);
+    expect(out.width * out.height).toBeLessThanOrEqual(12_000_000);
+  });
+
+  it("cancels the render and releases the canvas when aborted", async () => {
+    let cancelled = 0;
+    let rendered: RenderParams | undefined;
+    let rejectRender: (() => void) | undefined;
+    let started!: () => void;
+    const rendering = new Promise<void>(resolve => { started = resolve; });
+    const pdf = pdfOf(fakePage({ width: 1000, height: 800 }, {
+      onRender: params => { rendered = params; started(); },
+      onCancel: () => { cancelled++; rejectRender?.(); },
+      promise: () => new Promise<void>((_, reject) => { rejectRender = () => reject(new Error("Rendering cancelled")); }),
+    }));
+    const controller = new AbortController();
+    const pending = renderRegion(pdf, targetFor({ left: 0, top: 0, right: 0.5, bottom: 0.5 }), controller.signal);
+    await rendering;
+    controller.abort();
+    await expect(pending).rejects.toThrow(/abort|cancel/i);
+    expect(cancelled).toBe(1);
+    expect(rendered!.canvas.width).toBe(0);
+    expect(rendered!.canvas.height).toBe(0);
+  });
+
+  it("refuses an already-aborted render before asking pdf.js for a page", async () => {
+    let pages = 0;
+    const pdf = { getPage: async () => { pages++; return fakePage({ width: 1000, height: 800 }); } } as unknown as PDFDocumentProxy;
+    const controller = new AbortController();
+    controller.abort();
+    await expect(renderRegion(pdf, targetFor({ left: 0, top: 0, right: 1, bottom: 1 }), controller.signal)).rejects.toThrow();
+    expect(pages).toBe(0);
   });
 });

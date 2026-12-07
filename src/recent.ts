@@ -2,6 +2,7 @@
 
 import type { VisualNote } from "./visualNotes";
 import type { StudyInteraction } from "./studyInteractionSchema";
+import type { SavedDiscussion } from "./discussionNotes";
 
 export interface RecentFile {
   id: string;
@@ -235,6 +236,8 @@ export interface DocNotes {
   note: string;
   marks: StoredMark[];
   bookmarkedPages?: number[]; // One-based, absent in older records.
+  /** Saved passage/image chats, keyed by discussion id. */
+  discussions?: Record<string, SavedDiscussion>;
   updatedAt: number;
 }
 
@@ -333,7 +336,11 @@ export function getNotes(id: string) {
 }
 
 export function saveNotes(notes: DocNotes, generation: number) {
-  const keep = notes.note.trim() || notes.marks.length || notes.bookmarkedPages?.length;
+  const OWN_FIELDS = new Set(["id", "note", "marks", "bookmarkedPages", "discussions", "updatedAt"]);
+  // Unknown fields from older records (quiz or document data) are part of the note too.
+  const extra = Object.keys(notes).some(key => !OWN_FIELDS.has(key));
+  const keep = notes.note.trim() || notes.marks.length || notes.bookmarkedPages?.length
+    || Object.keys(notes.discussions ?? {}).length || extra;
   return saveStored(NOTES, notes.id, keep ? notes : undefined, generation);
 }
 
