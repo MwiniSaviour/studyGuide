@@ -1469,9 +1469,20 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 10px 12px 10px 18px;
+  padding: 10px 12px 10px 10px;
   color: #ddd;
 }
+.image-viewer-close { flex: none; }
+.image-viewer-meta {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #aaa;
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.image-viewer-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .image-viewer-bar .pop-btn {
   color: #ddd;
   text-decoration: none;

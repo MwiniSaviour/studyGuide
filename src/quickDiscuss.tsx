@@ -4,6 +4,7 @@ import { savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVi
 import { readSetting } from "./preferences";
 import { buildImageDocumentText, type ImageSelection } from "./imageSelection";
 import "./imageAssistant.css";
+import { visionFailedMessage, visionUnavailableMessage } from "./visionSuggestion";
 
 export interface QuickPassage {
   text: string;
@@ -270,13 +271,13 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
                 description = seen.text.trim();
                 setImageNote("A local vision model described the selected area.");
               } else {
-                setImageNote("The local vision model couldn't describe the selected area; the answer uses the page text.");
+                setImageNote(visionFailedMessage());
               }
             } catch {
-              setImageNote("The local vision model couldn't describe the selected area; the answer uses the page text.");
+              setImageNote(visionFailedMessage());
             }
           } else {
-            setImageNote("No local vision model is available; the answer uses the page text and won't claim to see the image.");
+            setImageNote(visionUnavailableMessage());
           }
         }
         requestDocument = { name: `Image region p. ${passage.page}`,

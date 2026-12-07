@@ -21,6 +21,8 @@ export interface DisplayRect {
   height: number;
 }
 
+import { visionPromptNote } from "./visionSuggestion";
+
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 
 /** Turns two points on the displayed image into an ordered, normalized rectangle. */
@@ -155,7 +157,7 @@ export function buildImageDocumentText({ pageNumber, region, pageText, surroundi
     ? "[What the selected image region shows]\nThe cropped image is attached to the question. It shows only the selected region, not the whole page; describe that region from the image."
     : description?.trim()
       ? `[What the selected image region shows]\n${description.trim()}`
-      : "[What the selected image region shows]\nThe selected image region could not be visually interpreted because no vision-capable model is available. Use the page text below, and do not claim to have seen the image.";
+      : visionPromptNote();
   const page = pageText?.trim() || "(No extractable text on this page.)";
   const sections = [
     `[Selected image region — page ${pageNumber}]`,

@@ -53,16 +53,26 @@ async function renderRegion(pdf: PDFDocumentProxy, target: ImageTarget, signal: 
   return out;
 }
 
+export async function captureImageTargetSelection(pdf: PDFDocumentProxy, target: ImageTarget): Promise<ImageSelection> {
+  const canvas = await renderRegion(pdf, target, new AbortController().signal);
+  const region: NormalizedRegion = { left: 0, top: 0, right: 1, bottom: 1 };
+  const selection = { dataUrl: cropCanvasToDataUrl(canvas, region), mime: "image/png" as const, pageNumber: target.pageNumber, region };
+  canvas.width = canvas.height = 0;
+  return selection;
+}
+
 /** A small menu next to a clicked image. */
-export function ImageMenu({ x, y, stageWidth, href, onView, onOpen }: {
+export function ImageMenu({ x, y, stageWidth, href, onView, onAsk, onDiscuss, onOpen }: {
   x: number;
   y: number;
   stageWidth: number;
   href: string | null;
   onView: () => void;
+  onAsk?: () => void;
+  onDiscuss?: () => void;
   onOpen: () => void;
 }) {
-  const width = href ? 300 : 150;
+  const width = href ? 470 : 330;
   const left = Math.min(Math.max(8, x - width / 2), Math.max(8, stageWidth - width - 8));
   return (
     <div className="selection-popover" role="toolbar" aria-label="Image" style={{ left, top: Math.max(8, y - 54) }}>
@@ -70,6 +80,16 @@ export function ImageMenu({ x, y, stageWidth, href, onView, onOpen }: {
         <button className="pop-btn" onClick={onView} title="View larger in studyGuide">
           <Icon name="expand" size={15} /> View larger
         </button>
+        {onAsk && (
+          <button className="pop-btn" onClick={onAsk} title="Ask AI about this image">
+            <Icon name="sparkle" size={15} /> Ask AI
+          </button>
+        )}
+        {onDiscuss && (
+          <button className="pop-btn" onClick={onDiscuss} title="Discuss this image">
+            <Icon name="note" size={15} /> Discuss
+          </button>
+        )}
         {href && (
           <button className="pop-btn" onClick={onOpen} title={href}>
             <Icon name="link" size={15} /> Open in browser
@@ -274,26 +294,28 @@ export function ImageViewer({ pdf, target, onClose, onAsk, onDiscuss, assistantO
     <div className={`image-viewer${selectMode ? " selecting" : ""}`} role="dialog" aria-modal="true" aria-label="Image"
       onMouseDown={(e) => e.target === e.currentTarget && !selectMode && !live && onClose()}>
       <div className="image-viewer-bar">
-        <span className="image-viewer-title">Page {target.pageNumber}{image ? ` · ${image.width} × ${image.height}` : ""}</span>
-        <button ref={selectButton} className="pop-btn" onClick={toggleSelectMode} disabled={!image} aria-pressed={selectMode}
-          title={selectMode ? "Cancel area selection" : "Select an area of the image"}>
-          <Icon name={selectMode ? "close" : "grid"} size={15} /> {selectMode ? "Cancel selection" : "Select area"}
-        </button>
-        <button className="pop-btn" onClick={() => setActual(!actual)} disabled={!image}>
-          <Icon name={actual ? "fitPage" : "plus"} size={15} /> {actual ? "Fit to window" : "Actual size"}
-        </button>
-        <button className="pop-btn" onClick={copyImageToClipboard} disabled={!image}>
-          <Icon name={copy === "done" ? "check" : copy === "failed" ? "close" : "copy"} size={15} />{" "}
-          {copy === "done" ? "Copied" : copy === "failed" ? "Copy failed" : "Copy image"}
-        </button>
-        {target.href && (
-          <a className="pop-btn" href={target.href} target="_blank" rel="noreferrer" title={target.href}>
-            <Icon name="link" size={15} /> Open in browser
-          </a>
-        )}
-        <button className="pop-btn icon-only" onClick={onClose} aria-label="Close" title="Close (Esc)">
+        <button className="pop-btn icon-only image-viewer-close" onClick={onClose} aria-label="Close" title="Close (Esc)">
           <Icon name="close" size={16} />
         </button>
+        <span className="image-viewer-meta">Page {target.pageNumber}{image ? ` · ${image.width} × ${image.height}` : ""}</span>
+        <div className="image-viewer-actions">
+          <button ref={selectButton} className="pop-btn" onClick={toggleSelectMode} disabled={!image} aria-pressed={selectMode}
+            title={selectMode ? "Cancel area selection" : "Select an area of the image"}>
+            <Icon name={selectMode ? "close" : "grid"} size={15} /> {selectMode ? "Cancel selection" : "Select area"}
+          </button>
+          <button className="pop-btn" onClick={() => setActual(!actual)} disabled={!image}>
+            <Icon name={actual ? "fitPage" : "plus"} size={15} /> {actual ? "Fit to window" : "Actual size"}
+          </button>
+          <button className="pop-btn" onClick={copyImageToClipboard} disabled={!image}>
+            <Icon name={copy === "done" ? "check" : copy === "failed" ? "close" : "copy"} size={15} />{" "}
+            {copy === "done" ? "Copied" : copy === "failed" ? "Copy failed" : "Copy image"}
+          </button>
+          {target.href && (
+            <a className="pop-btn" href={target.href} target="_blank" rel="noreferrer" title={target.href}>
+              <Icon name="link" size={15} /> Open in browser
+            </a>
+          )}
+        </div>
       </div>
       <div className={`image-viewer-stage ${actual ? "actual" : ""}`}
         onMouseDown={(e) => e.target === e.currentTarget && !selectMode && !live && onClose()}>

@@ -37,7 +37,7 @@ import { copyText } from "./clipboard";
 import { imageRegions, trackPageImages } from "./nightImages";
 import { recognizeScannedPages } from "./pageOcr";
 import { scanLanguagesFrom } from "./scanLanguage";
-import { ImageMenu, ImageViewer, type ImageTarget } from "./ImageViewer";
+import { ImageMenu, ImageViewer, captureImageTargetSelection, type ImageTarget } from "./ImageViewer";
 import { pageTextFromDocument, surroundingPageText, type ImageSelection } from "./imageSelection";
 import { appendVisualNote, imageDiscussionNote } from "./visualNotes";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
@@ -1166,6 +1166,19 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     }
     setImageAssistant({ text: "", page: selection.pageNumber, image: selection,
       pageText, surroundingText, pageTruncated, pageRecognized });
+  };
+
+  const askAboutImage = async (target: ImageTarget) => {
+    const current = docRef.current;
+    if (!current) return;
+    try {
+      const selection = await captureImageTargetSelection(current.pdf, target);
+      if (docRef.current !== current) return;
+      setImageMenu(null);
+      await openImageAssistant(selection);
+    } catch {
+      flash("Couldn't read that image. Try opening it larger first.");
+    }
   };
 
   useEffect(() => setContainer(containerRef.current), []);
