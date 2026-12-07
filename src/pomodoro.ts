@@ -19,7 +19,7 @@ export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
   shortBreakMinutes: 5,
   longBreakMinutes: 15,
   sessionsBeforeLongBreak: 4,
-  autoStartNext: false,
+  autoStartNext: true,
   soundId: "chime",
   volume: 0.6,
 };
@@ -87,3 +87,4 @@ export function savePomodoroSettings(update: Partial<PomodoroSettings>): Pomodor
   channel.close();
   return cached;
 }
+

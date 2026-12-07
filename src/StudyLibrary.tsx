@@ -4,6 +4,7 @@ import { Icon } from "./icons";
 import { getStudyWorkspace, normalizeCourseUrl, updateStudyWorkspace, type StudyCourse, type StudyDocument } from "./study";
 import type { FolderNode, FolderSelection } from "./folderImport";
 import { FolderReview } from "./CourseExplorer";
+import { useOutsideClose } from "./useOutsideClose";
 
 function fileIds(nodes: FolderNode[]): string[] {
   return nodes.flatMap(node => node.kind === "file" ? [node.id] : fileIds(node.children));
@@ -31,6 +32,8 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
   const [addingLinkTo, setAddingLinkTo] = useState("");
   const [addTarget, setAddTarget] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
+  const addMenu = useRef<HTMLDivElement>(null);
+  useOutsideClose(addMenu, !!addTarget, () => setAddTarget(""));
   const [linkName, setLinkName] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
   const [linkError, setLinkError] = useState("");
@@ -255,7 +258,7 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
                       <Icon name="link" size={13} /> Add link
                     </button>
                   )}
-                  <div className="study-add-wrap">
+                  <div className="study-add-wrap" ref={addTarget === course.id ? addMenu : undefined}>
                     <button className="study-add-document" onClick={() => setAddTarget(addTarget === course.id ? "" : course.id)}>
                       <Icon name="upload" size={13} /> Add file or folder
                     </button>
@@ -286,4 +289,5 @@ export function StudyLibrary({ currentDocument, canSaveCurrent, onOpenDocument, 
     </div>
   );
 }
+
 

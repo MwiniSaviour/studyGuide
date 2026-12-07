@@ -5,6 +5,7 @@ import { FolderReview } from "./CourseExplorer";
 import { folderFiles, type FolderSelection } from "./folderImport";
 import { Icon } from "./icons";
 import { formatBytes } from "./Dialogs";
+import { useOutsideClose } from "./useOutsideClose";
 import { updateSummary } from "./updates";
 import {
   courseProgress,
@@ -164,6 +165,10 @@ function CourseCard({
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
   const [addOpen, setAddOpen] = useState(false);
+  const importMenu = useRef<HTMLDivElement>(null);
+  const addFileMenu = useRef<HTMLDivElement>(null);
+  useOutsideClose(importMenu, importOpen, () => setImportOpen(false));
+  useOutsideClose(addFileMenu, addOpen, () => setAddOpen(false));
 
   const saveName = () => {
     const name = draftName.trim();
@@ -289,7 +294,7 @@ function CourseCard({
         <input ref={inputRef} type="file" multiple hidden accept={window.studyGuideDesktop
           ? "application/pdf,.pdf,.doc,.docx,.ppt,.pptx" : "application/pdf,.pdf,.pptx"}
           onChange={event => importFiles(event.currentTarget.files)} />
-        <div className="library-import-menu">
+        <div className="library-import-menu" ref={importMenu}>
           <button className="library-import-button" disabled={loading || importing} onClick={() => setImportOpen(value => !value)}>
             <Icon name="upload" size={15} />
             <span>{loading || importing ? "Opening…" : "Import"}</span>
@@ -360,7 +365,7 @@ function CourseCard({
               ))}
             </div>
           )}
-          <div className="library-add-files">
+          <div className="library-add-files" ref={addFileMenu}>
             <button type="button" className="library-add-recent" onClick={() => setAddOpen(value => !value)}>
               <Icon name="plus" size={14} />
               <span>Add file or folder</span>
@@ -779,3 +784,4 @@ export function Welcome({
     </div>
   );
 }
+

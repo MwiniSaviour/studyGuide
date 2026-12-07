@@ -9,9 +9,10 @@ interface Props {
   active: boolean;
   focusMode: boolean;
   onToggleFocusMode: () => void;
+  onOpenSettings: () => void;
 }
 
-export function PomodoroTimer({ active, focusMode, onToggleFocusMode }: Props) {
+export function PomodoroTimer({ active, focusMode, onToggleFocusMode, onOpenSettings }: Props) {
   const settings = usePomodoroSettings();
   const [phase, setPhase] = useState<Phase>("focus");
   const [session, setSession] = useState(1);
@@ -71,9 +72,17 @@ export function PomodoroTimer({ active, focusMode, onToggleFocusMode }: Props) {
   const minutes = Math.floor(remainingMs / 60_000);
   const seconds = Math.floor((remainingMs % 60_000) / 1000);
   const time = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  const breakCount = Math.max(1, sessionsBeforeLong - 1);
+  const breakNumber = phase === "short-break" ? Math.min(breakCount, Math.max(1, session - 1)) : breakCount;
+  const cycleLabel = phase === "focus"
+    ? `Session ${Math.min(session, sessionsBeforeLong)}/${sessionsBeforeLong}`
+    : `Break ${breakNumber}/${breakCount}`;
+  const cycleShort = phase === "focus"
+    ? `${Math.min(session, sessionsBeforeLong)}/${sessionsBeforeLong}`
+    : `${breakNumber}/${breakCount}`;
   const phaseLabel = phase === "focus" ? `Focus session ${session} of ${sessionsBeforeLong}`
-    : phase === "short-break" ? `Short break after session ${session}`
-      : "Long break";
+    : phase === "short-break" ? `Short break ${breakNumber} of ${breakCount}`
+      : `Long break ${breakCount} of ${breakCount}`;
 
   const startOrPause = () => {
     setAnnouncement("");
@@ -96,10 +105,14 @@ export function PomodoroTimer({ active, focusMode, onToggleFocusMode }: Props) {
 
   return (
     <div className="pomodoro" role="group" aria-label="Pomodoro timer" title={phaseLabel}>
-      <button type="button" className="pomodoro-readout" onClick={startOrPause}
-        aria-label={endAt === null ? "Start timer" : "Pause timer"} title={endAt === null ? "Start timer" : "Pause timer"}>
+      <button type="button" className="pomodoro-readout" onClick={onOpenSettings}
+        aria-label="Open Pomodoro settings" title="Open Pomodoro settings">
         <span className="pomodoro-time" role="timer" aria-label={`${minutes} minutes ${seconds} seconds remaining`}>
           {time}
+        </span>
+        <span className="pomodoro-cycle">
+          <span className="cycle-full">{cycleLabel}</span>
+          <span className="cycle-short">{cycleShort}</span>
         </span>
       </button>
       <button className="pomodoro-control" onClick={startOrPause}
