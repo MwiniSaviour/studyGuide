@@ -1,6 +1,7 @@
 /* ── Tokens ─────────────────────────────────────────────────────────── */
 :root {
   color-scheme: light;
+  --glass-blur: none;
   --font: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 
   --bg: #f5f4f1;
@@ -34,6 +35,7 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
+  --glass-blur: none;
   --bg: #171717;
   --stage: #0f0f10;
   --surface: #222224;
@@ -57,10 +59,11 @@
 
 [data-theme="porcelain"] {
   color-scheme: light;
-  --bg: #ffffff;
+  --glass-blur: blur(22px) saturate(150%);
+  --bg: rgba(246, 248, 251, 0.94);
   --stage: #f1f3f5;
-  --surface: #ffffff;
-  --surface-2: #f7f8fa;
+  --surface: rgba(255, 255, 255, 0.82);
+  --surface-2: rgba(247, 248, 250, 0.74);
   --hover: rgba(15, 18, 24, 0.045);
   --active: rgba(15, 18, 24, 0.085);
   --text: #0d1117;
@@ -80,10 +83,11 @@
 
 [data-theme="midnight"] {
   color-scheme: dark;
-  --bg: #090b0f;
+  --glass-blur: blur(24px) saturate(140%);
+  --bg: rgba(7, 9, 13, 0.94);
   --stage: #06080b;
-  --surface: #131821;
-  --surface-2: #0f141c;
+  --surface: rgba(18, 21, 27, 0.76);
+  --surface-2: rgba(12, 15, 20, 0.7);
   --hover: rgba(255, 255, 255, 0.06);
   --active: rgba(255, 255, 255, 0.11);
   --text: #f4f7fb;
@@ -99,6 +103,13 @@
   --shadow-md: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px -6px rgba(0, 0, 0, 0.65);
   --shadow-lg: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 24px 60px -12px rgba(0, 0, 0, 0.8);
   --page-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 12px 32px -8px rgba(0, 0, 0, 0.75);
+}
+
+[data-theme="porcelain"] :is(.topbar, .sidebar, .document-tabs, .reading-progress, .ai-panel, .ai-foot, .notes-panel),
+[data-theme="midnight"] :is(.topbar, .sidebar, .document-tabs, .reading-progress, .ai-panel, .ai-foot, .notes-panel) {
+  background: var(--surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
 }
 
 * {
@@ -420,23 +431,6 @@ kbd {
 .sidebar-tabs button.on {
   background: var(--active);
   color: var(--text);
-}
-.sidebar.tab-courses {
-  --bg: #191919;
-  --surface: #242424;
-  --surface-2: #202020;
-  --hover: rgba(255, 255, 255, 0.06);
-  --active: rgba(255, 255, 255, 0.1);
-  --text: #e8e7e4;
-  --text-2: #aaa8a3;
-  --text-3: #85827c;
-  --line: rgba(255, 255, 255, 0.09);
-  --line-strong: rgba(255, 255, 255, 0.15);
-  --accent: #f0664f;
-  --accent-soft: rgba(240, 102, 79, 0.16);
-  --accent-text: #ff8a75;
-  background: #191919;
-  color: #e8e7e4;
 }
 .sidebar.tab-courses .sidebar-scroll { padding: 0; }
 .sidebar.tab-courses .study-library { min-height: 100%; }
@@ -3397,4 +3391,5 @@ body:has(.signature-field-picker) .signature-suggestion { display: none; }
   gap: 8px;
   margin-top: 18px;
 }
+
 
