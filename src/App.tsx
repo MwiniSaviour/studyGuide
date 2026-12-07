@@ -1430,8 +1430,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   }, [tabs, tabKey, openBytes, openBlob, openSample, openUrl, beginOpen, flash, attachToCourse]);
   useEffect(() => {
     const sync = (event: StorageEvent) => {
-      if (event.key === "studyguide:theme" && (event.newValue === "light" || event.newValue === "dark")) {
-        document.documentElement.dataset.theme = event.newValue; setTheme(event.newValue);
+      if (event.key === "studyguide:theme" && ["light", "dark", "porcelain", "midnight"].includes(event.newValue ?? "")) {
+        document.documentElement.dataset.theme = event.newValue!; setTheme(event.newValue!);
       }
       if (event.key === "studyguide:night") setNight(event.newValue === "1");
       if (event.key === "studyguide:wheel-paging") setWheelPaging(event.newValue === "1");
@@ -1446,7 +1446,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     if (status.state === "ready" && status.version) setUpdateVersion(status.version);
   }), []);
 
-  const setThemeTo = (next: "light" | "dark") => {
+  const setThemeTo = (next: "light" | "dark" | "porcelain" | "midnight") => {
     document.documentElement.dataset.theme = next;
     writeSetting("studyguide:theme", next);
     setTheme(next);
@@ -2298,3 +2298,4 @@ function IconButton({ icon, label, onClick, active }: { icon: IconName; label: s
     </button>
   );
 }
+

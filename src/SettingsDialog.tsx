@@ -17,7 +17,7 @@ import { PomodoroSettingsSection } from "./PomodoroSettings";
 interface Props {
   initialSection?: "General" | "Ask AI" | "Pomodoro";
   theme: string;
-  onTheme: (theme: "light" | "dark") => void;
+  onTheme: (theme: "light" | "dark" | "porcelain" | "midnight") => void;
   night: boolean;
   onNight: (on: boolean) => void;
   wheelPaging: boolean;
@@ -220,8 +220,8 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
         </nav>
         {section === "General" && <><Section title="Appearance">
           <Row label="Theme">
-            <Choice label="Theme" value={theme === "dark" ? "dark" : "light"} onChange={onTheme}
-              options={[{ id: "light", name: "Light" }, { id: "dark", name: "Dark" }]} />
+            <Choice label="Theme" value={theme as "light" | "dark" | "porcelain" | "midnight"} onChange={onTheme}
+              options={[{ id: "light", name: "Light" }, { id: "porcelain", name: "Porcelain" }, { id: "dark", name: "Dark" }, { id: "midnight", name: "Midnight" }]} />
           </Row>
           <Row label="PDF dark mode" hint="Dims bright pages for night reading. Images keep their colors.">
             <Switch label="PDF dark mode" checked={night} onChange={onNight} />
@@ -393,3 +393,4 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
     </Modal>
   );
 }
+

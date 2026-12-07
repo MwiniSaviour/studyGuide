@@ -3,11 +3,9 @@
 A fast, clean PDF reader for Windows, macOS, and Linux. Read, highlight, annotate, sign, and ask AI about your
 documents. Free and open source, with no studyGuide account required.
 
-![studyGuide with the Ask AI panel open, answering a question about the document with page citations](docs/screenshots/ask-ai.png)
 
 | Highlights and notes | Search |
 | --- | --- |
-| ![Color highlights in a document, with their notes in the sidebar](docs/screenshots/highlights-and-notes.png) | ![Searching a document in the dark theme, with every match highlighted and a list of matching pages](docs/screenshots/search.png) |
 
 ## Download
 
@@ -88,7 +86,6 @@ URL opening, webpage conversion, and Word conversion require the desktop app. Fa
 - **Light and dark themes**, plus an independent **⋯ → PDF dark mode** setting that dims bright pages while keeping
   photos and figures in their original colors, including in thumbnails. Both settings survive restarts.
 
-[![The Back to page 1 hint above the reading controls after following a link to page 4](docs/screenshots/back-to-page.png)](docs/screenshots/pdf-link-history.png)
 
 ### Edit existing text and images
 
@@ -133,8 +130,6 @@ The editor works with unsigned, unencrypted PDFs.
   ordinary, non-password-protected PDF. Use **Save a copy** to share page annotations with other readers.
 
 <p>
-  <a href="docs/screenshots/pen-widths.png"><img src="docs/screenshots/pen-widths.png" width="485" alt="Thin, Medium, and Thick pen strokes on the same page"></a>
-  <a href="docs/screenshots/scan-languages.png"><img src="docs/screenshots/scan-languages.png" width="250" alt="English and Arabic selected in the scan language picker, with the download size shown"></a>
 </p>
 
 ### Add handwritten signatures
@@ -204,8 +199,6 @@ Ask AI is optional and desktop-only. See [Using Ask AI](#using-ask-ai) for setup
   creation/modification dates, generating application, producer, and PDF version.
 
 <p>
-  <a href="docs/screenshots/print-preview.png"><img src="docs/screenshots/print-preview.png" width="344" alt="The current PDF page in the Basic print preview"></a>
-  <a href="docs/screenshots/booklet-printing.png"><img src="docs/screenshots/booklet-printing.png" width="462" alt="Two PDF pages paired on a landscape sheet for booklet printing"></a>
 </p>
 
 ### Settings and updates
@@ -215,8 +208,6 @@ Use **Ask AI** to connect providers and **Storage** to manage saved annotations,
 **About studyGuide** shows the version, installed/portable edition, and installation location, with a shortcut to open that folder.
 
 <p>
-  <a href="docs/screenshots/openrouter-setup.png"><img src="docs/screenshots/openrouter-setup.png" width="395" alt="Ask AI settings with OpenRouter selected and a field for an API key"></a>
-  <a href="docs/screenshots/stored-data.png"><img src="docs/screenshots/stored-data.png" width="380" alt="Storage settings with separate controls for clearing saved annotations and Ask AI conversations"></a>
 </p>
 
 - **Automatic updates on or off:** the preference survives restarts. Turning it off stops background checks/downloads
@@ -361,7 +352,7 @@ terminal has `ELECTRON_RUN_AS_NODE=1` set, unset it first.
   sign-in and requests, Antigravity CLI, Gemini, OpenRouter and custom endpoint keys and requests, and Claude Code). Stored credentials stay in the main process.
 - `scripts/release.mjs` and `.github/workflows/release-build.yml`: the release pipeline (see
   [CONTRIBUTING.md](CONTRIBUTING.md#releasing)). `scripts/smoke-test.mjs` is the cross-platform smoke test CI runs.
-  `scripts/screenshots.mjs` retakes the Ask AI, highlights, and search screenshots at the top of this README (`npm run build`, then `node scripts/screenshots.mjs`).
+  
 
 ## Contributing
 
@@ -372,3 +363,5 @@ privately, see [SECURITY.md](SECURITY.md).
 
 [MIT](LICENSE). studyGuide includes third-party software under its own licenses; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+

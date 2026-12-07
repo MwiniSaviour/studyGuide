@@ -48,6 +48,8 @@ function isTrustedSender(event) {
 const TITLEBAR = {
   dark: { color: "#171717", symbolColor: "#edece9", height: 51 },
   light: { color: "#f5f4f1", symbolColor: "#1c1b19", height: 51 },
+  porcelain: { color: "#ffffff", symbolColor: "#0d1117", height: 51 },
+  midnight: { color: "#090b0f", symbolColor: "#f4f7fb", height: 51 },
 };
 
 const IS_MAC = process.platform === "darwin";
@@ -720,3 +722,4 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => { if (!IS_MAC) app.quit(); });
   app.on("activate", () => { if (app.isReady() && !win) createWindow(); });
 }
+
