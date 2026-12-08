@@ -4,7 +4,8 @@ import { keys } from "./platform";
 import { copyText } from "./clipboard";
 import type { PDFDocumentProxy } from "./pdf";
 import { NoteImages } from "./NotesPanel";
-import { clipboardImages, droppedImages, imagesFromFiles } from "./noteImages";
+import { clipboardImages, imagesFromFiles } from "./noteImages";
+import { imageFiles, registerImageDropTarget } from "./imageDropTarget";
 
 export interface SelectionInfo {
   text: string;
@@ -230,6 +231,9 @@ export function NoteBox({ anchor, stageWidth, quote, initial, images, onSave, on
     const added = await imagesFromFiles(files);
     if (added.length) onImages([...(images ?? []), ...added].slice(0, 4));
   };
+  const addImagesRef = useRef(addImages);
+  addImagesRef.current = addImages;
+  useEffect(() => registerImageDropTarget(ref.current, files => addImagesRef.current(files)), []);
   const save = () => {
     onSave(value.trim());
     onClose();
@@ -251,7 +255,7 @@ export function NoteBox({ anchor, stageWidth, quote, initial, images, onSave, on
           void addImages(files);
         }}
         onDrop={(e) => {
-          const files = droppedImages(e.dataTransfer);
+          const files = imageFiles(e.dataTransfer.files);
           if (!files.length) return;
           e.preventDefault();
           e.stopPropagation();

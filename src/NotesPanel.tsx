@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { MoreMenu } from "./MoreMenu";
 import type { Mark, MarkupState, StandaloneNote } from "./markup";
 import { discussionPreview, type SavedDiscussion } from "./discussionNotes";
 import { clipboardImages, droppedImages, imagesFromFiles } from "./noteImages";
+import { imageFiles, registerImageDropTarget } from "./imageDropTarget";
 
 interface Props {
   state: MarkupState;
@@ -61,7 +62,16 @@ function useImageInput(key: string, images: string[] | undefined, onNoteImages: 
     const added = await imagesFromFiles(files);
     if (added.length) onNoteImages(key, [...(images ?? []), ...added].slice(0, 4));
   };
+  const addRef = useRef(add);
+  addRef.current = add;
+  let unregister: (() => void) | null = null;
+  const dropTargetRef = useCallback((element: HTMLTextAreaElement | null) => {
+    unregister?.();
+    unregister = element ? registerImageDropTarget(element, files => addRef.current(files)) : null;
+  }, []);
+  useEffect(() => () => unregister?.(), []);
   return {
+    dropTargetRef,
     onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const files = clipboardImages(event.clipboardData);
       if (!files.length) return;
@@ -70,7 +80,7 @@ function useImageInput(key: string, images: string[] | undefined, onNoteImages: 
       void add(files);
     },
     onDrop: (event: React.DragEvent<HTMLTextAreaElement>) => {
-      const files = droppedImages(event.dataTransfer);
+      const files = imageFiles(event.dataTransfer.files);
       if (!files.length) return;
       event.preventDefault();
       event.stopPropagation();
@@ -97,9 +107,14 @@ export function NoteImages({ images, onChange }: { images: string[] | undefined;
 }
 
 /** A textarea that grows with its content, including content set from outside. */
-function GrowingTextarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+function GrowingTextarea({ dropTargetRef, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & {
+  dropTargetRef?: (element: HTMLTextAreaElement | null) => void;
+}) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => fit(ref.current), [props.value]);
+  useLayoutEffect(() => {
+    fit(ref.current);
+    dropTargetRef?.(ref.current);
+  }, [props.value, dropTargetRef]);
   return <textarea ref={ref} {...props} onInput={autoGrow} />;
 }
 

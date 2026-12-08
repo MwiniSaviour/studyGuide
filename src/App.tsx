@@ -38,6 +38,7 @@ import { imageRegions, trackPageImages } from "./nightImages";
 import { recognizeScannedPages } from "./pageOcr";
 import { scanLanguagesFrom } from "./scanLanguage";
 import { ImageMenu, ImageViewer, captureImageTargetSelection, type ImageTarget } from "./ImageViewer";
+import { focusedImageDropHandler, imageFiles } from "./imageDropTarget";
 import { pageTextFromDocument, surroundingPageText, type ImageSelection } from "./imageSelection";
 import { createSavedDiscussion, restoreRange, type SavedDiscussion, type SavedPassage } from "./discussionNotes";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
@@ -1738,6 +1739,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       const types = e.dataTransfer?.types ?? [];
       return !internal && (types.includes("Files") || types.includes("text/uri-list") || types.includes("text/plain"));
     };
+    const focusedImageDrop = (e: DragEvent) => !!focusedImageDropHandler()
+      && ((e.dataTransfer?.types.includes("Files") ?? false) || imageFiles(e.dataTransfer?.files).length > 0);
     const droppedUrl = (data: DataTransfer) => {
       const fromList = data.getData("text/uri-list").split(/\r?\n/).find((line) => line.trim() && !line.startsWith("#"));
       return parseWebUrl(fromList) ?? parseWebUrl(data.getData("text/plain"));
@@ -1745,6 +1748,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const start = () => (internal = true);
     const end = () => (internal = false);
     const enter = (e: DragEvent) => {
+      if (focusedImageDrop(e)) { e.preventDefault(); setDragging(false); return; }
       if (!hasFiles(e)) return;
       e.preventDefault();
       depth++;
@@ -1757,8 +1761,19 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         setDragging(false);
       }
     };
-    const over = (e: DragEvent) => hasFiles(e) && e.preventDefault();
+    const over = (e: DragEvent) => {
+      if (focusedImageDrop(e)) { e.preventDefault(); return; }
+      if (hasFiles(e)) e.preventDefault();
+    };
     const drop = (e: DragEvent) => {
+      const handler = focusedImageDropHandler();
+      if (handler && e.dataTransfer?.files.length) {
+        e.preventDefault();
+        depth = 0;
+        setDragging(false);
+        void handler(imageFiles(e.dataTransfer.files));
+        return;
+      }
       if (!hasFiles(e)) return;
       e.preventDefault();
       depth = 0;

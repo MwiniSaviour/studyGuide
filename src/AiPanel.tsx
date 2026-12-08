@@ -26,7 +26,8 @@ import type { StudyCourse } from "./study";
 import { documentText, MAX_DOC_CHARS, pagesFromDocumentText } from "./documentText";
 import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
 import { useOutsideClose } from "./useOutsideClose";
-import { clipboardImages, droppedImages, imagesFromFiles } from "./noteImages";
+import { clipboardImages, imagesFromFiles } from "./noteImages";
+import { imageFiles, registerImageDropTarget } from "./imageDropTarget";
 import { InteractiveStudyCard } from "./InteractiveStudyCard";
 import {
   cacheDocumentIndex,
@@ -2134,6 +2135,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const images = await imagesFromFiles(files);
     if (images.length) setImageData(images[0]);
   };
+  const attachPromptImagesRef = useRef(attachPromptImages);
+  attachPromptImagesRef.current = attachPromptImages;
+  useEffect(() => registerImageDropTarget(inputRef.current, files => attachPromptImagesRef.current(files)), []);
 
   const pickAttachment = (files: FileList | null, image: boolean) => {
 
@@ -2382,7 +2386,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               void attachPromptImages(files);
             }}
             onDrop={(e) => {
-              const files = droppedImages(e.dataTransfer);
+              const files = imageFiles(e.dataTransfer.files);
               if (!files.length) return;
               e.preventDefault();
               e.stopPropagation();

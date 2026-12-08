@@ -6,7 +6,8 @@ import { buildImageDocumentText, type ImageSelection } from "./imageSelection";
 import { serializeRange, type SavedPassage, type SavedTurn } from "./discussionNotes";
 import "./imageAssistant.css";
 import { visionFailedMessage, visionUnavailableMessage } from "./visionSuggestion";
-import { clipboardImages, droppedImages, imagesFromFiles } from "./noteImages";
+import { clipboardImages, imagesFromFiles } from "./noteImages";
+import { imageFiles, registerImageDropTarget } from "./imageDropTarget";
 
 export interface QuickPassage {
   text: string;
@@ -191,6 +192,9 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
     if (!images.length) return;
     setFollowUpImage({ dataUrl: images[0], mime: "image/png", pageNumber: passage.page, region: { left: 0, top: 0, right: 1, bottom: 1 } });
   };
+  const attachImagesRef = useRef(attachImages);
+  attachImagesRef.current = attachImages;
+  useEffect(() => registerImageDropTarget(questionRef.current, files => attachImagesRef.current(files)), []);
   const imageEvents = {
     onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const files = clipboardImages(event.clipboardData);
@@ -200,7 +204,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
       void attachImages(files);
     },
     onDrop: (event: React.DragEvent<HTMLTextAreaElement>) => {
-      const files = droppedImages(event.dataTransfer);
+      const files = imageFiles(event.dataTransfer.files);
       if (!files.length) return;
       event.preventDefault();
       event.stopPropagation();
