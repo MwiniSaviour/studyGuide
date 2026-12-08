@@ -497,14 +497,57 @@ export function chatHistory(messages: Message[]): AiMessage[] {
   const turns = messages.filter((m) => !m.error && (m.content || m.interaction)).slice(-MAX_HISTORY_TURNS);
   let newestContext = -1;
   for (let index = turns.length - 1; index >= 0; index -= 1) {
-    if (turns[index].context?.text) { newestContext = index; break; }
+    if (turns[index].context) { newestContext = index; break; }
   }
   return turns.map((m, index) => {
     const transcript = m.interaction ? cap(transcriptOf(m.interaction), MAX_TRANSCRIPT_CHARS) : "";
     const content = cap(m.content ? (transcript ? `${m.content}\n\n${transcript}` : m.content) : transcript, MAX_HISTORY_TURN_CHARS);
-    const context = index === newestContext && m.context?.text ? { text: cap(m.context.text, MAX_HIGHLIGHT_CHARS), page: m.context.page } : undefined;
+    const context = index === newestContext && m.context
+      ? { text: cap(contextText(m.context), MAX_HIGHLIGHT_CHARS), page: m.context.page } : undefined;
     return { role: m.role, content, ...(context ? { context } : {}) };
   });
+}
+
+/** The selected passage is sent verbatim; a page-only image falls back to that page's extracted text. */
+export function documentTextForTurn(fullText: string, turnContext: AiContext | null | undefined): string {
+  if (!turnContext) return fullText;
+  const selected = contextText(turnContext);
+  if (selected.trim()) return `[Page ${turnContext.page}]\n${clampHighlight(selected)}`;
+  const pageText = pagesFromDocumentText(fullText, [turnContext.page]);
+  return pageText.trim() ? pageText : fullText;
+}
+
+export type NoticeTransition = { type: AiEvent["type"] | "stop" | "unmount"; id?: string; message?: string };
+
+/** Web notices are transient: a notice never ends a request, and every terminal path clears it. */
+export function nextWebNotice(current: string, event: NoticeTransition, busyId: string | null): string {
+  if (event.type === "done" || event.type === "error" || event.type === "stop" || event.type === "unmount") return "";
+  if (event.type === "notice") return event.id === busyId ? event.message ?? "" : current;
+  return current;
+}
+
+/** Readiness depends on the configured connection, not on a saved model ID. */
+export function cloudProviderConnected(status: AiStatus | null, provider: string, askProvider: string, geminiMode: "agy" | "api"): boolean {
+  if (askProvider === "agy") return geminiMode === "agy" && !!status?.agy?.installed && !!status.agy.loggedIn;
+  if (provider === "gemini") return geminiMode === "api" && !!status?.gemini?.configured;
+  if (provider === "openrouter") return !!status?.openrouter?.configured;
+  if (provider === "custom") return !!status?.custom?.configured;
+  if (provider === "chatgpt") return !!status?.chatgpt.connected;
+  if (provider === "claude") return !!status?.claude.installed && status.claude.loggedIn;
+  return false;
+}
+
+export function cloudModelFor(askProvider: string, savedModel: string, available: readonly { id: string }[], agyAvailable: readonly { id: string }[]): string {
+  if (askProvider === "chatgpt") return available.length && !available.some(entry => entry.id === savedModel) ? available[0].id : savedModel;
+  if (askProvider === "agy") {
+    if (savedModel) return agyAvailable.some(entry => entry.id === savedModel) ? savedModel : "";
+    return agyAvailable.find(entry => entry.id)?.id ?? "";
+  }
+  return savedModel || available.find(entry => entry.id.trim())?.id || "";
+}
+
+export function offlineContextTokensForAsk(offline: OfflineRuntimeStatus | null, fallback = 4096): number {
+  return offline?.model?.contextTokens ?? fallback;
 }
 
 
@@ -772,7 +815,7 @@ interface Props {
 }
 
 
-export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, imageAttachment, onClearImageAttachment, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText, currentPage, onOpenHistoryDocument }: Props) {
+export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, imageAttachment, onClearImageAttachment, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText, currentPage }: Props) {
 
   const ai = window.studyGuideDesktop?.ai;
   const [status, setStatus] = useState<AiStatus | null>(null);
@@ -851,11 +894,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     : "";
   const keyRevision = useSyncExternalStore(subscribeAiPreferences, () => readSetting("studyguide:ai-key-revision"));
   const [models, setModels] = useState<{ id: string; name: string }[]>([]);
+  const [cloudFallbackModels, setCloudFallbackModels] = useState<{ id: string; name: string }[]>([]);
   const agyModels = useMemo(() => [{ id: "", name: "Default model" }, ...(status?.agy?.models ?? [])], [status?.agy?.models]);
   const modelKey = `studyguide:ai-model:${askProvider}`;
   const savedModel = useSyncExternalStore(subscribeAiPreferences, () => readSetting(modelKey) ?? "");
-  const cloudModel = askProvider === "chatgpt" && models.length && !models.some(m => m.id === savedModel) ? models[0].id
-    : askProvider === "agy" && savedModel && !agyModels.some(m => m.id === savedModel) ? "" : savedModel;
+  const cloudModel = cloudModelFor(askProvider, savedModel,
+    askProvider === "chatgpt" ? models : cloudFallbackModels, agyModels);
+
   const availableLocal = localStatuses.filter(entry => entry.ok).flatMap(entry => entry.models.map(entryModel => ({ ...entryModel, baseUrl: entry.baseUrl })));
   const localModel = localChoice && availableLocal.some(entry => entry.id === localChoice.id && entry.baseUrl === localChoice.baseUrl)
     ? localChoice : availableLocal[0] ?? null;
@@ -922,7 +967,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     // Save once an answer has finished (not on every streamed word).
     if (persist && !busy) void saveAiHistory(docId, storedMessages(messages), generation);
   }, [docId, messages, busy, generation, persist]);
-  const clearChatForModel = useCallback(() => {
+  const clearConversation = useCallback(() => {
     const next = nextConversationGeneration(generation);
     forgetClearedChats(next);
     setGeneration(next);
@@ -1064,15 +1109,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   // ChatGPT's model list depends on the signed-in account.
   const chatgptConnected = !!status?.chatgpt.connected;
   const connected = {
-    chatgpt: chatgptConnected,
-    claude: !!status?.claude.installed && status.claude.loggedIn,
-    agy: !!status?.agy?.installed && !!status.agy.loggedIn,
-    gemini: !!status?.gemini?.configured && !!model,
-    openrouter: !!status?.openrouter?.configured && !!model,
-    custom: !!status?.custom?.configured && !!model,
+    chatgpt: cloudProviderConnected(status, "chatgpt", "chatgpt", geminiMode),
+    claude: cloudProviderConnected(status, "claude", "claude", geminiMode),
+    agy: cloudProviderConnected(status, "gemini", "agy", "agy"),
+    gemini: cloudProviderConnected(status, "gemini", "gemini", geminiMode),
+    openrouter: cloudProviderConnected(status, "openrouter", "openrouter", geminiMode),
+    custom: cloudProviderConnected(status, "custom", "custom", geminiMode),
   };
   const offlineReady = runtimeChoice === "ollama" ? !!localModel : !!offline?.installed;
-  const ready = loaded && (mode === "offline" ? offlineReady : !!(connected as Record<string, boolean>)[askProvider]);
+  const ready = loaded && (mode === "offline" ? offlineReady : cloudProviderConnected(status, provider, askProvider, geminiMode));
   useEffect(() => {
     setSetupError(null);
     if (!ai || mode !== "online" || provider !== "chatgpt" || !chatgptConnected) return;
@@ -1088,6 +1133,20 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     });
     return () => { current = false; };
   }, [ai, mode, provider, chatgptConnected]);
+
+  // A configured provider is usable without a saved model: fall back to the first model it offers.
+  useEffect(() => {
+    if (!ai || mode !== "online") { setCloudFallbackModels([]); return; }
+    const load = provider === "gemini" && geminiMode === "api" && status?.gemini?.configured ? () => ai.geminiModels()
+      : provider === "openrouter" && status?.openrouter?.configured ? () => ai.openRouterModels()
+      : provider === "custom" && status?.custom?.configured ? () => ai.customModels() : null;
+    if (!load) { setCloudFallbackModels([]); return; }
+    let current = true;
+    void load().then(result => {
+      if (current) setCloudFallbackModels((result.models ?? []).map(({ id, name }) => ({ id, name })));
+    }).catch(() => { if (current) setCloudFallbackModels([]); });
+    return () => { current = false; };
+  }, [ai, mode, provider, geminiMode, keyRevision, status?.gemini?.configured, status?.openrouter?.configured, status?.custom?.configured]);
 
   const dispatchAsk = useCallback((request: Parameters<StudyGuideAi["ask"]>[0], failed?: () => void) => {
     const attempts = lastAskRef.current?.id === request.id ? lastAskRef.current.attempts : 0;
@@ -1281,7 +1340,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       setBusy(null);
     };
     return ai.onEvent(async (event) => {
-      if (event.type === "notice") { if (event.id === busyRef.current) setWebNotice(event.message ?? ""); return; }
+      setWebNotice(current => nextWebNotice(current, event.type === "notice" ? event : { type: event.type }, busyRef.current));
+      if (event.type === "notice") return;
       if (event.id !== busyRef.current) return;
       const exam = examRef.current?.id === event.id ? examRef.current : null;
       const study = !exam && studyRef.current?.id === event.id ? studyRef.current : null;
@@ -1343,6 +1403,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   useEffect(() => () => {
+    setWebNotice(current => nextWebNotice(current, { type: "unmount" }, busyRef.current));
     preparing.current = null;
     studyRef.current = null;
     lastAskRef.current = null;
@@ -1363,6 +1424,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   useEffect(() => { studyRef.current = null; lastAskRef.current = null; streamedText.current = ""; }, [docId]);
   const stop = () => {
     if (!busy) return;
+    setWebNotice(current => nextWebNotice(current, { type: "stop" }, busyRef.current));
     studyRef.current = null;
     lastAskRef.current = null;
     streamedText.current = "";
@@ -1460,15 +1522,19 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     onClearContext();
     try {
       const session = ocrSession(pdf);
-      const currentDocument = (askProvider === "gemini" || askProvider === "openrouter" || askProvider === "custom") && turnContext
-        ? { text: "", truncated: true, recognized: !!session && (session.embedded.has(turnContext.page) || !!session.pages.get(turnContext.page)?.length) }
-        : await documentText(pdf);
+      const extracted = await documentText(pdf);
       if (preparing.current !== id) return;
+      const currentDocument = turnContext
+        ? {
+            text: documentTextForTurn(extracted.text, turnContext),
+            truncated: extracted.truncated || !!turnContext.text?.trim(),
+            recognized: extracted.recognized || !!session && (session.embedded.has(turnContext.page) || !!session.pages.get(turnContext.page)?.length),
+          }
+        : extracted;
       const others = course?.documents.filter(item => item.id !== docId) ?? [];
       const singleDocument = !turnContext && others.length === 0;
       const wikiInput = {
-        docId, name: docName, pageCount: pdf.numPages,
-        text: turnContext?.text?.trim() ? `[Page ${turnContext.page}]\n${turnContext.text}` : currentDocument.text,
+        docId, name: docName, pageCount: pdf.numPages, text: currentDocument.text,
       };
       const chatIndex = singleDocument && currentDocument.text.trim() ? readyIndex(wikiInput) : null;
       const retrievedText = singleDocument && currentDocument.text.trim()
@@ -1539,7 +1605,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         image: imageData || undefined,
         baseUrl: mode === "offline" && runtimeChoice === "ollama" ? localModel?.baseUrl : undefined,
         bytes: mode === "offline" ? (runtimeChoice === "bundled" ? offline?.model?.sizeBytes : localModel?.bytes) : undefined,
-        contextTokens: mode === "offline" ? 4096 : undefined,
+        contextTokens: mode === "offline" ? offlineContextTokensForAsk(offline) : undefined,
         maxOutputTokens: outputBudgetForAsk().maxOutputTokens,
         document: { name: docName, ...document, ...(responseFormat ? { responseFormat } : {}) },
         webSearch: { mode: effectiveWebModeValue, query: prompt },
@@ -1626,13 +1692,11 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const chooseOllamaRuntime = () => {
     setRuntimeChoice("ollama");
     writeSetting("studyguide:offline-runtime", "ollama");
-    clearChatForModel();
   };
 
   const chooseBundledRuntime = () => {
     setRuntimeChoice("bundled");
     writeSetting("studyguide:offline-runtime", "bundled");
-    clearChatForModel();
   };
 
   const selectBundled = async (id: string) => {
@@ -1658,7 +1722,6 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   };
   const changeCloudModel = (name: string, value: string) => {
     saveAiPreference(name, value);
-    clearChatForModel();
   };
 
   const signIn = async () => {
@@ -2124,7 +2187,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       const result = await ai.hfPull(id);
       setHfNotice(result.ok ? `${id} is ready.` : result.error || "Couldn't download that model.");
       if (result.ok) {
-        if (ollama) { chooseOllamaRuntime(); clearChatForModel(); }
+        if (ollama) chooseOllamaRuntime();
         const refreshed = await ai.localStatus(endpoints);
         setLocalStatuses(refreshed);
       }
@@ -2153,7 +2216,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   };
 
   const showHistory = () => {
-    void listAiConversations().then(setHistory).catch(() => setHistory([]));
+    void listAiConversations()
+      .then(conversations => setHistory(conversations.filter(item => item.id === docId)))
+      .catch(() => setHistory([]));
     setHistoryOpen(true);
   };
 
@@ -2512,10 +2577,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       )}
       {confirmNew && createPortal(<NewConversationDialog onCancel={cancelNew} onConfirm={() => {
         setConfirmNew(false);
-        studyRef.current = null;
-        lastAskRef.current = null;
-        streamedText.current = "";
-        setMessages([]);
+        clearConversation();
         inputRef.current?.focus();
       }} />, document.body)}
       {modelDrawer && createPortal(<Modal title="Models" onClose={() => { setModelDrawer(false); setBrowseOpen(false); }}>
@@ -2592,10 +2654,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         <div className="history-list">
           {history.length === 0 ? <p className="fine">No saved conversations yet.</p> : history.map(item => (
             <div key={item.id} className="history-row">
-              <button className="link small" disabled={item.id === docId} onClick={() => {
-                onOpenHistoryDocument(item.id);
-                setHistoryOpen(false);
-              }}>{item.preview || "Untitled chat"}</button>
+              <span>{item.preview || "Untitled chat"}</span>
               <small>{new Date(item.updatedAt).toLocaleString()}</small>
             </div>
           ))}

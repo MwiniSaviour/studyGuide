@@ -113,6 +113,10 @@ check("chatRequest strips responseFormat and appends exam, score, web and image 
   assert.match(request.instructions, /app derives them from your questions/);
   assert.doesNotMatch(request.instructions, /"blueprint"\s*:/);
   assert.match(request.instructions, /correctIndex/);
+  assert.match(request.instructions, /truefalse items/i);
+  assert.match(request.instructions, /correctBoolean/);
+  assert.match(request.instructions, /real JSON boolean/i);
+  assert.match(request.instructions, /0 for True, 1 for False/);
   assert.match(request.instructions, /banned MCQ phrases/i);
   assert.match(request.instructions, /Bloom mix/);
   assert.match(request.instructions, /COEM/);
@@ -301,7 +305,13 @@ check("validates kinds, sections, option shapes, keys, pages and rubrics", () =>
   badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One", "Two", "Three", "Four", "Five", "Six", "Seven"] }]), expected, /2–6 options/, "too many options");
   badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One", "One", "Three", "Four"] }]), expected, /repeats an option/, "duplicate option");
   badPaper(paperFor([{ ...question("mcq", 1, 1), correctIndex: 9 }]), expected, /correctIndex/, "bad correctIndex");
-  badPaper(paperFor([{ ...question("truefalse", 1, 1), correctBoolean: "true" }]), expected, /boolean key/, "missing boolean");
+  badPaper(paperFor([{ ...question("truefalse", 1, 1), correctBoolean: undefined }]), expected, /boolean key/, "missing boolean");
+  for (const [extra, key] of [[{ correctBoolean: true }, true], [{ correctBoolean: "false" }, false],
+    [{ answer: "True" }, true], [{ correctIndex: 0 }, true], [{ correctIndex: "1" }, false]]) {
+    const parsed = okPaper(paperFor([question("truefalse", 1, 1, { correctBoolean: undefined, ...extra })]), expected, "truefalse key");
+    assert.equal(parsed.questions[0].correctBoolean, key);
+  }
+  badPaper(paperFor([question("truefalse", 1, 1, { correctBoolean: undefined, answer: undefined, correctIndex: undefined })]), expected, /boolean key/, "keyless truefalse");
   badPaper(paperFor([{ ...question("objective", 1, 1), answer: "   " }]), expected, /no answer/, "missing short answer");
   badPaper(paperFor([{ ...question("theory", 1, 10), criteria: [] }], { mode: "exam", examType: "standard" }), { mode: "exam", examType: "standard" }, /criteria list/, "missing criteria");
   badPaper(paperFor([{ ...question("drawing", 1, 20), rubricId: "coem" }], { mode: "exam", examType: "standard" }), { mode: "exam", examType: "standard" }, /drawing rubric/, "wrong drawing rubric");

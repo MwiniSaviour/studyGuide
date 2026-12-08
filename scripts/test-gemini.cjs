@@ -171,9 +171,38 @@ test("answers stream text while skipping thoughts, merge consecutive user turns,
   assert.equal(JSON.parse(sent[1].contents[0].parts[0].text).document.text, "[Page 2]\nKelp forests grow along the coast.");
   assert.match(sent[1].systemInstruction.parts[0].text, /recognition errors/);
   await gemini.ask({ ...large, messages: [{ ...question.messages[0], context: { text: "Excerpt", page: 2 } }] }, () => {}, signal);
-  assert.equal(JSON.parse(sent[2].contents[0].parts[0].text).document.text, "[Page 2]\nExcerpt");
+  const highlighted = JSON.parse(sent[2].contents[0].parts[0].text).document.text;
+  assert.ok(highlighted.startsWith("[Page 2]\nExcerpt"), "the selection is prepended");
+  assert.match(highlighted, /Apples grow in orchards/, "the rest of the document is kept");
+  assert.match(highlighted, /Kelp forests grow along the coast/);
   assert.match(sent[2].systemInstruction.parts[0].text, /recognition errors/);
-  assert.doesNotMatch(JSON.stringify(sent[2]), /Apples grow/);
+  assert.equal(JSON.parse(sent[2].contents[0].parts[1].text).selectedPassage.text, "Excerpt");
+
+  await gemini.ask({ ...large, messages: [{ ...question.messages[0], context: { text: "  ", page: 2 } }] }, () => {}, signal);
+  const plain = JSON.parse(sent[3].contents[0].parts[0].text).document.text;
+  assert.match(plain, /Kelp forests grow along the coast/, "an empty selection falls back to page text");
+  assert.doesNotMatch(plain, /\[Page 2\]\n\s/);
+});
+
+test("an attached image and the page context survive a selected passage", async t => {
+  const { gemini, net } = fixture(t);
+  await gemini.save(key);
+  let sent;
+  net.fetch = async (_url, options) => {
+    sent = JSON.parse(options.body);
+    return stream('data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}\n\n');
+  };
+  const image = "data:image/png;base64,QUJD";
+  await gemini.ask({ ...question, image,
+    document: { ...question.document, text: "[Page 1]\nApples grow in orchards.\n\n[Page 2]\nKelp forests grow along the coast." },
+    messages: [{ ...question.messages[0], context: { text: "Excerpt", page: 2 } }],
+  }, () => {}, new AbortController().signal);
+  const document = JSON.parse(sent.contents[0].parts[0].text).document;
+  assert.ok(document.text.startsWith("[Page 2]\nExcerpt"), "the selection is prepended");
+  assert.match(document.text, /Apples grow in orchards/, "the rest of the document is kept");
+  assert.equal(JSON.parse(sent.contents[0].parts[1].text).selectedPassage.text, "Excerpt");
+  assert.ok(sent.contents.at(-1).parts.some(part => part.inlineData?.data === "QUJD"), "the crop is attached");
+  assert.match(sent.systemInstruction.parts[0].text, /selected region/);
 });
 
 test("generation config honors the requested budget and bounds thinking only on thinking models", async t => {

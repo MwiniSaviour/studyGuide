@@ -10,15 +10,20 @@ const HIGHLIGHT_CHARS = 12_000;
  */
 function cloudDocument(document, messages, maxChars = CLOUD_PASSAGE_CHARS) {
   const passage = messages.at(-1)?.context;
-  if (passage) {
-    const text = String(passage.text ?? "").slice(0, HIGHLIGHT_CHARS);
-    return { ...document, text: `[Page ${passage.page}]\n${text}`, truncated: true, passageIncluded: true };
+  const selected = String(passage?.text ?? "");
+  const original = String(document.text ?? "");
+  const limit = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : CLOUD_PASSAGE_CHARS;
+  if (passage && selected.trim()) {
+    const block = `[Page ${passage.page}]\n${selected.slice(0, HIGHLIGHT_CHARS)}`;
+    const room = Math.max(0, limit - block.length - 2);
+    const kept = original.slice(0, room);
+    return { ...document, text: `${block}\n\n${kept}`, truncated: document.truncated || kept.length < original.length };
   }
   const question = String(messages.at(-1)?.content ?? "");
-  const passages = selectPassages(document.text, question, maxChars);
+  const passages = selectPassages(original, question, limit);
   if (!passages.length) {
-    if (String(document.text ?? "").length <= maxChars) return document;
-    return { ...document, text: String(document.text).slice(0, maxChars), truncated: true };
+    if (original.length <= limit) return document;
+    return { ...document, text: original.slice(0, limit), truncated: true };
   }
   return {
     ...document,

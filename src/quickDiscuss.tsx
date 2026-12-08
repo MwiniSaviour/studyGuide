@@ -239,6 +239,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
   useEffect(() => {
     if (!ai) return;
     return ai.onEvent(event => {
+      if (event.type !== "delta" && event.type !== "done" && event.type !== "error") return;
       if (event.id !== busyRef.current) return;
       setMessages(list => {
         const next = list.slice();
@@ -250,7 +251,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
         if (event.type === "error") next[next.length - 1] = { ...last, error: event.message || "Couldn't answer." };
         return next;
       });
-      if (event.type !== "delta") {
+      if (event.type === "done" || event.type === "error") {
         busyRef.current = null;
         setBusy(false);
       }

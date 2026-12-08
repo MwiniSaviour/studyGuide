@@ -109,16 +109,16 @@ try {
 
   await page.getByRole("button", { name: /Sample document/ }).click();
   await page.locator(".textLayer span:not(.markedContent)").first().waitFor({ timeout: 30_000 });
-  assert.match(await page.locator(".textLayer").first().innerText(), /A short tour of studyGuide/);
+  assert.match(await page.locator(".textLayer").first().innerText(), /A calm place to read and study/);
   console.log("ok  sample rendered with a text layer");
 
   // The list of matching pages quotes each page's first match. The words it marks are the ones searched for,
   // also when the match sits many lines down the page. (Text with ligatures is checked at the end.)
   await page.getByRole("button", { name: /^Search/ }).click();
-  await page.getByLabel("Find in document").fill("highlight");
+  await page.getByLabel("Find in document").fill("studyGuide");
   const quoted = page.locator(".search-result-list mark");
-  await quoted.nth(2).waitFor();
-  assert.deepEqual((await quoted.allTextContents()).map((text) => text.toLowerCase()), ["highlight", "highlight", "highlight"]);
+  await quoted.nth(3).waitFor();
+  assert.deepEqual((await quoted.allTextContents()).map((text) => text.toLowerCase()), ["studyguide", "studyguide", "studyguide", "studyguide"]);
   await page.getByLabel("Find in document").press("Escape");
   console.log("ok  search results mark the words that were searched for");
 
@@ -528,7 +528,7 @@ try {
   console.log("ok  Draw creates the three shapes and supports undo and redo");
 
   // Select a sentence and highlight it in one click.
-  await dragAcross(page.locator('.page[data-page-number="1"] .textLayer').getByText(/A short tour of studyGuide/));
+  await dragAcross(page.locator('.page[data-page-number="1"] .textLayer').getByText(/A calm place to read and study/));
   await page.mouse.up();
   await page.locator(".selection-popover").waitFor();
 
@@ -543,7 +543,7 @@ try {
     await page.locator('.selection-popover button[title="Copied"]').waitFor({ timeout: 5_000 });
     const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
     await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), clipboardBefore);
-    assert.ok(/A short tour of studyGuide/.test(copied), "Copy didn't reach the clipboard");
+    assert.ok(/A calm place to read and study/.test(copied), "Copy didn't reach the clipboard");
     console.log("ok  selection copied to the clipboard");
   } else {
     console.log("--  clipboard check skipped: the window isn't focused");

@@ -152,6 +152,23 @@ function normalize(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+function trueFalseFromBoolean(value: unknown): boolean | null {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const text = value.trim().toLowerCase();
+    if (text === "true") return true;
+    if (text === "false") return false;
+  }
+  return null;
+}
+
+function trueFalseFromIndex(value: unknown): boolean | null {
+  const index = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+  if (index === 0) return true;
+  if (index === 1) return false;
+  return null;
+}
+
 function extractObject(raw: unknown): Record<string, unknown> | null {
   if (isRecord(raw)) return raw;
   if (typeof raw !== "string") return null;
@@ -317,8 +334,23 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
     question.options = cleaned;
     question.correctIndex = zeroBased;
   } else if (kind === "truefalse") {
-    if (typeof raw.correctBoolean !== "boolean") return fail(`${label} has no boolean key.`);
-    question.correctBoolean = raw.correctBoolean;
+    const keys: boolean[] = [];
+    if (raw.correctBoolean !== undefined) {
+      const value = trueFalseFromBoolean(raw.correctBoolean);
+      if (value === null) return fail(`${label} has an invalid boolean key.`);
+      keys.push(value);
+    }
+    if (raw.answer !== undefined) {
+      const value = trueFalseFromBoolean(raw.answer);
+      if (value !== null) keys.push(value);
+    }
+    if (raw.correctIndex !== undefined) {
+      const value = trueFalseFromIndex(raw.correctIndex);
+      if (value !== null) keys.push(value);
+    }
+    if (keys.length === 0) return fail(`${label} has no boolean key.`);
+    if (keys.some(value => value !== keys[0])) return fail(`${label} has conflicting boolean keys.`);
+    question.correctBoolean = keys[0];
   } else if (kind === "objective") {
     const answer = asText(raw.answer, LIMITS.answer);
     if (answer === null) return fail(`${label} has no answer.`);

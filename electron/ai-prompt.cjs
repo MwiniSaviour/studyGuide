@@ -16,7 +16,8 @@ const DEFAULT_OUTPUT_TOKENS = 4096;
 const STRUCTURED_OUTPUT_TOKENS = 8192;
 const MIN_OUTPUT_TOKENS = 1024;
 const MAX_OUTPUT_TOKENS = 16384;
-const OUTPUT_LIMIT_MESSAGE = "The response was cut off by the model's output limit. Try a shorter answer or increase the response length setting.";
+const OUTPUT_LIMIT_MESSAGE = "The response was cut off by the model's output limit. Shorten the question or selection and ask again.";
+const OUTPUT_LIMIT_SETTING_MESSAGE = "The response was cut off by the model's output limit. Shorten the question or selection, or increase the response length setting.";
 
 const IMAGE_INSTRUCTION = [
   "An image may be attached to the latest user question.",
@@ -193,6 +194,7 @@ function examInstructionsFor(format, patterns = EXAM_PROMPT_PATTERNS) {
     "Set each numeric page field to the real 1-based page number, shown by the app as (p. N), and set source to a short phrase copied from that page. Do not invent pages or phrases.",
     `Return exactly ${amount} question${amount === 1 ? "" : "s"} in this shape: {"mode":"${mode}","examType":"${examType}","title":"...","instructions":"...","questions":[{"kind":"mcq","section":"objective","prompt":"...","page":3,"source":"...","marks":1,"options":["...","...","...","..."],"correctIndex":0,"explanation":"...","bloom":"understand"}],"totalMarks":${amount}}. Omit the blueprint and section counts; the app derives them from your questions.`,
     `Use only these question kinds: ${kinds.join(", ")}. Set section to objective for mcq/truefalse/objective, theory for theory/essay and practical for drawing.`,
+    'For truefalse items use {"kind":"truefalse","section":"objective","prompt":"...","page":3,"source":"...","marks":1,"correctBoolean":true,"explanation":"..."}. Set correctBoolean to a real JSON boolean (true or false). If you use correctIndex instead, 0 for True, 1 for False against the implied ["True","False"] options. Never infer the key from the prompt or explanation.',
     `${blueprint?.label ?? key}: ${blueprint?.description ?? ""} Aim for ${counts.objective} objective, ${counts.theory} theory and ${counts.practical} practical item${amount === 1 ? "" : "s"}; mark every question and make totalMarks the sum of its marks.`,
     `MCQ rules: ${mcq?.optionCount?.min ?? 3}–${mcq?.optionCount?.max ?? 5} options, exactly one correctIndex, no duplicate or overlapping options. Distractors: ${Array.isArray(mcq?.distractors) ? mcq.distractors.join("; ") : "common misconceptions and near misses"}.`,
     `Banned MCQ phrases: ${Array.isArray(mcq?.bannedPhrases) ? mcq.bannedPhrases.join("; ") : "all/none of the above"}. Keep stems positive, vary the correct option position and use exam-style phrasing such as ${Array.isArray(stems) ? stems.slice(0, 3).map(stem => `"${stem}"`).join(", ") : "university or entrance stems"}.`,
@@ -257,10 +259,11 @@ function logFinish(name, reason) {
   console.info(`[studyGuide] ${name} finishReason=${reason}`);
 }
 
-function outputLimitError(name, error) {
+function outputLimitError(name, error, options) {
   if (!error || !/output limit/i.test(String(error.message))) return error;
   logFinish(name, "length");
-  return new Error(OUTPUT_LIMIT_MESSAGE);
+  const settingCanTakeEffect = typeof options === "boolean" ? options : options?.settingCanTakeEffect === true;
+  return new Error(settingCanTakeEffect ? OUTPUT_LIMIT_SETTING_MESSAGE : OUTPUT_LIMIT_MESSAGE);
 }
 
 function chatRequest(model, document, messages, image, maxOutputTokens) {
@@ -286,4 +289,4 @@ function claudePrompt(document, messages) {
 
 module.exports = { chatRequest, chatImageParts, claudePrompt, isResponseFormat, validResponseFormat, examInstructionsFor,
   outputTokensFor, clampOutputTokens, validOutputTokens, outputLimitError, logFinish, OUTPUT_LIMIT_MESSAGE,
-  DEFAULT_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS };
+  OUTPUT_LIMIT_SETTING_MESSAGE, DEFAULT_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS };

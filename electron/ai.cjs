@@ -581,11 +581,13 @@ const IMAGE_PROVIDERS = new Set(["gemini", "openrouter", "custom"]);
 const IMAGE_UNSUPPORTED = "The selected provider cannot inspect images. Choose Gemini, OpenRouter, or a custom endpoint, or use a local vision model.";
 
 const canAskWithImage = (provider) => IMAGE_PROVIDERS.has(provider);
+const MODEL_REQUIRED = new Set(["gemini", "openrouter", "custom", "local"]);
 
 function validRequest(req) {
   return req && typeof req.id === "string" && req.id.length < 100 && ["chatgpt", "claude", "agy", "gemini", "openrouter", "custom", "local", "bundled"].includes(req.provider)
     && typeof req.model === "string" && req.model.length <= (req.provider === "agy" || req.provider === "gemini" || req.provider === "openrouter" || req.provider === "custom" || req.provider === "local" || req.provider === "bundled" ? 256 : 99)
-    && (req.provider !== "local" || (typeof req.baseUrl === "string" && isLoopback(req.baseUrl) && req.model.trim().length > 0))
+    && (!MODEL_REQUIRED.has(req.provider) || req.model.trim().length > 0)
+    && (req.provider !== "local" || (typeof req.baseUrl === "string" && isLoopback(req.baseUrl)))
     && (req.bytes === undefined || (Number.isFinite(req.bytes) && req.bytes >= 0))
     && (req.maxOutputTokens === undefined || validOutputTokens(req.maxOutputTokens))
     && (req.contextTokens === undefined || (Number.isSafeInteger(req.contextTokens) && req.contextTokens >= 1024 && req.contextTokens <= 1_000_000))
@@ -1034,7 +1036,6 @@ function register(handle, send, { confirmLocal } = {}) {
       if (controller.signal.aborted) return;
       console.info(`[studyGuide] ai ask id=${req.id} provider=${req.provider} model=${req.model}`
         + ` inputChars=${JSON.stringify({ document, messages }).length} maxOutputTokens=${req.maxOutputTokens ?? "default"}`);
-      notice("Preparing context / loading model…");
       return guarded({ model: req.model, document, messages, image: req.image, webSearch: native,
         maxOutputTokens: req.maxOutputTokens, contextTokens: req.contextTokens }, emit, controller.signal);
     })()

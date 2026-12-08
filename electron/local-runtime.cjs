@@ -1,7 +1,10 @@
 
-const { chatRequest, outputTokensFor, outputLimitError, logFinish } = require("./ai-prompt.cjs");
+const { chatRequest, outputTokensFor, outputLimitError, logFinish, MIN_OUTPUT_TOKENS } = require("./ai-prompt.cjs");
 const { readAnswer } = require("./chat-completions.cjs");
 
+const TOKEN_CHARS = 3;
+const OUTPUT_SAFETY_TOKENS = 128;
+const MIN_DOC_CHARS = 256;
 const KINDS = new Set(["ollama", "llama-server"]);
 const Q4_K_M_BPW = 4.89;
 const OVERHEAD = 500_000_000;
@@ -82,11 +85,14 @@ function localBudget({ model, bytes = 0, contextTokens = 4096, availableBytes })
 }
 
 function pageBlocks(text) {
-  const matches = [...String(text || "").matchAll(/\[Page (\d+)\]\n/g)];
+  const source = String(text || "");
+  const matches = [...source.matchAll(/\[Page (\d+)\]\n/g)];
   return matches.map((match, index) => {
-    const start = match.index + match[0].length;
-    const end = index + 1 < matches.length ? matches[index + 1].index : String(text).length;
-    return { page: Number(match[1]), text: String(text).slice(start, end).trim() };
+    const end = index + 1 < matches.length ? matches[index + 1].index : source.length;
+    const chunk = index === 0 && match.index > 0
+      ? source.slice(0, match.index) + source.slice(match.index + match[0].length, end)
+      : source.slice(match.index + match[0].length, end);
+    return { page: Number(match[1]), text: chunk.trim() };
   });
 }
 
@@ -113,18 +119,58 @@ function selectPassages(text, question, maxChars) {
   return chosen;
 }
 
-function buildRequest(model, document, messages, maxChars, maxOutputTokens) {
+function estimateTokens(messages) {
+  return Math.ceil(JSON.stringify(messages).length / TOKEN_CHARS);
+}
+
+function localDocument(document, messages, maxChars) {
   const last = messages[messages.length - 1];
-  const marker = last?.context ? `[Page ${last.context.page}]\n` : "";
-  const passageChars = Math.max(0, maxChars - marker.length - 2);
-  const selection = last?.context
-    ? [{ page: last.context.page, text: String(last.context.text).slice(0, passageChars) }]
-    : selectPassages(document.text, last?.content, maxChars);
-  const body = selection.map(p => `[Page ${p.page}]\n${p.text}`).join("\n\n");
-  const source = { ...document, text: body + "\n\n", truncated: selection.length === 0,
-    ...(last?.context ? { passageIncluded: true } : {}) };
+  const original = String(document?.text ?? "");
+  const selected = String(last?.context?.text ?? "");
+  let full = original;
+  let passageIncluded = false;
+  if (last?.context && selected.trim()) {
+    const excerpt = selected.slice(0, Math.max(0, maxChars - 32));
+    const marker = `[Page ${last.context.page}]\n`;
+    const at = original.indexOf(marker);
+    full = at >= 0 ? original.slice(0, at + marker.length) + excerpt + "\n" + original.slice(at + marker.length)
+      : `${marker}${excerpt}\n\n${original}`;
+    passageIncluded = true;
+  }
+  const capped = full.slice(0, maxChars);
+  return { ...document, text: capped, truncated: !!document?.truncated || capped.length < full.length,
+    ...(passageIncluded ? { passageIncluded: true } : {}) };
+}
+
+function chatMessages(model, source, messages, maxOutputTokens) {
+  const { instructions, input } = chatRequest(model, source, messages, undefined, maxOutputTokens);
+  return [{ role: "system", content: instructions }, ...input];
+}
+
+function buildRequest(model, document, messages, maxChars, maxOutputTokens) {
+  const source = localDocument(document, messages, maxChars);
   const { instructions, input, max_tokens } = chatRequest(model, source, messages, undefined, maxOutputTokens);
   return { model, stream: true, max_tokens, messages: [{ role: "system", content: instructions }, ...input] };
+}
+
+function planLocalRequest(model, document, messages, contextTokens, maxOutputTokens) {
+  const window = Number.isSafeInteger(contextTokens) && contextTokens >= 1024 ? contextTokens : 4096;
+  const limit = outputTokensFor(document, maxOutputTokens);
+  let docChars = Math.max(MIN_DOC_CHARS, window * TOKEN_CHARS);
+  let kept = Array.isArray(messages) ? messages.slice() : [];
+  const build = () => {
+    const source = localDocument(document, kept, docChars);
+    return chatMessages(model, source, kept, maxOutputTokens);
+  };
+  let planned = build();
+  let room = window - estimateTokens(planned) - OUTPUT_SAFETY_TOKENS;
+  while (room < MIN_OUTPUT_TOKENS && (kept.length > 1 || docChars > MIN_DOC_CHARS)) {
+    if (kept.length > 1) kept = kept.slice(1);
+    else docChars = Math.max(MIN_DOC_CHARS, Math.floor(docChars / 2));
+    planned = build();
+    room = window - estimateTokens(planned) - OUTPUT_SAFETY_TOKENS;
+  }
+  return { messages: planned, max_tokens: Math.max(MIN_OUTPUT_TOKENS, Math.min(limit, room)) };
 }
 
 function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
@@ -174,11 +220,10 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       if (!isLoopback(baseUrl)) throw new Error("Local answers can only go to a loopback address.");
       if (typeof model !== "string" || !model.trim()) throw new Error("Choose a local model first.");
       await makeRoom(baseUrl, model);
-      // Keep at least a third of the context for the answer, so a long document can't crowd out output.
-      const budget = Math.max(256, Math.min(outputTokensFor(document, maxOutputTokens), Math.floor(contextTokens / 3)));
-      // Keep headroom for the system instructions and message overhead as well as tokens.
-      const maxChars = Math.max(512, contextTokens - budget) * 3;
-      const body = JSON.stringify(buildRequest(model, document, messages, maxChars, budget));
+      const planned = planLocalRequest(model, document, messages, contextTokens, maxOutputTokens);
+      const endpoint = allowed.find(entry => entry.baseUrl === new URL(baseUrl).origin);
+      const body = JSON.stringify({ model, stream: true, max_tokens: planned.max_tokens, messages: planned.messages,
+        ...(endpoint?.kind !== "llama-server" ? { options: { num_ctx: contextTokens } } : {}) });
       const url = baseUrl.replace(/\/+$/, "") + "/v1/chat/completions";
       const response = await fetchImpl(url, {
         method: "POST",
@@ -243,4 +288,5 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
   };
 }
 
-module.exports = { isLoopback, parseOllamaTags, parseLlamaModels, parseLocalEndpoints, friendlyProbeError, localBudget, selectPassages, buildRequest, createLocalRuntime };
+module.exports = { isLoopback, parseOllamaTags, parseLlamaModels, parseLocalEndpoints, friendlyProbeError, localBudget,
+  pageBlocks, selectPassages, estimateTokens, localDocument, buildRequest, planLocalRequest, createLocalRuntime };

@@ -161,6 +161,15 @@ describe("saving a restored text discussion", () => {
     await act(async () => { for (const fn of [...listeners]) fn({ id: askedId!, type, ...extra }); });
   };
   const saveButton = () => container.querySelector<HTMLButtonElement>(".quick-save")!;
+  const stopButton = () => container.querySelector<HTMLButtonElement>(".quick-send.stop");
+
+  it("auto-asks a new discussion without restoring turns", async () => {
+    await mount();
+    expect(askedId).toBeDefined();
+    expect(asks).toHaveLength(1);
+    expect(asks[0].messages?.[0].content).toContain(QUICK_INITIAL_PROMPT);
+    expect(stopButton()).not.toBeNull();
+  });
 
   it("passes every turn and the passage to onSaveDiscussion", async () => {
     await mount();
@@ -215,8 +224,31 @@ describe("saving a restored text discussion", () => {
       { role: "assistant", content: "Earlier answer" },
     ] });
     expect(asks).toHaveLength(0);
+    expect(askedId).toBeUndefined();
     expect(container.textContent).toContain("Earlier answer");
     expect(saveButton().disabled).toBe(false);
+  });
+
+  it("ignores notice events so a streamed answer completes and Save enables", async () => {
+    await mount();
+    await emit("notice", { message: "Preparing context / loading model…" });
+    expect(stopButton()).not.toBeNull();
+    await emit("delta", { text: "It is the basic building block." });
+    await emit("done");
+    expect(container.textContent).toContain("It is the basic building block.");
+    expect(saveButton().disabled).toBe(false);
+    expect(stopButton()).toBeNull();
+    expect(container.querySelector<HTMLButtonElement>(".quick-send:not(.stop)")).not.toBeNull();
+  });
+
+  it("clears busy on error and keeps Save disabled for the failed answer", async () => {
+    await mount();
+    await emit("notice", { message: "Preparing context / loading model…" });
+    await emit("delta", { text: "Partial answer" });
+    await emit("error", { message: "The model stopped working." });
+    expect(stopButton()).toBeNull();
+    expect(container.textContent).toContain("The model stopped working.");
+    expect(saveButton().disabled).toBe(true);
   });
 
   it("keeps one synthetic prompt when history already contains the initial question", () => {

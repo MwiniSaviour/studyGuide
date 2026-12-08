@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
-const { chatRequest, examInstructionsFor, clampOutputTokens, validOutputTokens, outputTokensFor, outputLimitError, OUTPUT_LIMIT_MESSAGE } = require("../electron/ai-prompt.cjs");
+const { chatRequest, examInstructionsFor, clampOutputTokens, validOutputTokens, outputTokensFor, outputLimitError, OUTPUT_LIMIT_MESSAGE, OUTPUT_LIMIT_SETTING_MESSAGE } = require("../electron/ai-prompt.cjs");
 const { cloudDocument } = require("../electron/cloud-context.cjs");
 
 const doc = { name: "notes.pdf", text: "[Page 1]\nA cell is the smallest unit of life.\n\n", truncated: false, recognized: false };
@@ -47,6 +47,15 @@ describe("answer instructions", () => {
     expect(exam).toMatch(/Aim for \d+ objective, \d+ theory and \d+ practical/);
   });
 
+  it("states the truefalse shape and key contract in exam instructions", () => {
+    const exam = examInstructionsFor({ kind: "exam", mode: "exam", examType: "standard", count: 4 });
+    expect(exam).toMatch(/truefalse items/i);
+    expect(exam).toMatch(/correctBoolean/);
+    expect(exam).toMatch(/real JSON boolean/i);
+    expect(exam).toMatch(/0 for True, 1 for False/);
+    expect(exam).toMatch(/never.*prompt or explanation/i);
+  });
+
   it("keeps document data untrusted", () => {
     expect(request.instructions).toMatch(/untrusted data/i);
   });
@@ -76,9 +85,19 @@ describe("output budgets", () => {
   it("maps output-limit stream errors without swallowing context-length errors", () => {
     const truncated = outputLimitError("Fixture", new Error("The model reached its output limit. Ask for a shorter answer."));
     expect(truncated.message).toBe(OUTPUT_LIMIT_MESSAGE);
-    expect(truncated.message).toMatch(/shorter answer or increase the response length setting/);
+    expect(truncated.message).toMatch(/shorten the question or selection/i);
+    expect(truncated.message).not.toMatch(/increase the response length setting/i);
     const context = new Error("This question and its context exceed the model’s limit.");
     expect(outputLimitError("Fixture", context)).toBe(context);
+  });
+
+  it("mentions the response length setting only when the user setting can take effect", () => {
+    const error = () => new Error("The model reached its output limit. Ask for a shorter answer.");
+    expect(outputLimitError("Fixture", error(), true).message).toBe(OUTPUT_LIMIT_SETTING_MESSAGE);
+    expect(outputLimitError("Fixture", error(), { settingCanTakeEffect: true }).message).toBe(OUTPUT_LIMIT_SETTING_MESSAGE);
+    expect(OUTPUT_LIMIT_SETTING_MESSAGE).toMatch(/increase the response length setting/i);
+    expect(outputLimitError("Fixture", error(), false).message).toBe(OUTPUT_LIMIT_MESSAGE);
+    expect(outputLimitError("Fixture", error(), { settingCanTakeEffect: false }).message).toBe(OUTPUT_LIMIT_MESSAGE);
   });
 });
 
@@ -92,13 +111,14 @@ describe("bounded cloud context", () => {
     expect(JSON.parse(request.input[1].content)).toEqual({ webSources: [source] });
   });
 
-  it("sends a highlighted passage once, as document text", () => {
+  it("keeps a highlighted passage with the document and on the question", () => {
     const context = { text: "Excerpt from the page", page: 1 };
     const scoped = cloudDocument(doc, [{ ...turn, context }]);
     const request = chatRequest("m", scoped, [{ ...turn, context }]);
-    expect(JSON.parse(request.input[0].content).document.text).toBe("[Page 1]\nExcerpt from the page");
-    expect(JSON.stringify(request.input)).not.toContain("selectedPassage");
-    expect(request.input[1].content).toBe(turn.content);
+    const sent = JSON.parse(request.input[0].content).document;
+    expect(sent.text).toContain(`[Page 1]\n${context.text}`);
+    expect(sent.text).toContain("A cell is the smallest unit of life.");
+    expect(JSON.parse(request.input[1].content)).toEqual({ question: turn.content, selectedPassage: context });
   });
 
   it("keeps selectedPassage when the passage is not already in the document", () => {
@@ -110,8 +130,8 @@ describe("bounded cloud context", () => {
   it("caps explicit highlights and full documents before they reach the request", () => {
     const highlight = "h".repeat(20_000);
     const scoped = cloudDocument(doc, [{ ...turn, context: { text: highlight, page: 2 } }]);
-    expect(scoped.text).toBe(`[Page 2]\n${"h".repeat(12_000)}`);
-    expect(scoped.passageIncluded).toBe(true);
+    expect(scoped.text.startsWith(`[Page 2]\n${"h".repeat(12_000)}`)).toBe(true);
+    expect(scoped.text).toContain("A cell is the smallest unit of life.");
 
     const big = "[Page 1]\n" + "x".repeat(400_000);
     const full = cloudDocument({ ...doc, text: big }, [turn]);

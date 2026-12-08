@@ -96,9 +96,14 @@ test("answers stream page-marked content, selection questions omit other pages, 
   assert.equal(JSON.parse(sent[1].messages[1].content).document.text, "[Page 2]\nKelp forests grow along the coast.");
   assert.match(sent[1].messages[0].content, /recognition errors/);
   await router.ask({ ...large, messages: [{ ...question.messages[0], context: { text: "Excerpt", page: 2 } }] }, () => {}, signal);
-  assert.equal(JSON.parse(sent[2].messages[1].content).document.text, "[Page 2]\nExcerpt");
+  const highlighted = JSON.parse(sent[2].messages[1].content).document.text;
+  assert.ok(highlighted.startsWith("[Page 2]\nExcerpt"), "the selection is prepended");
+  assert.match(highlighted, /Apples grow in orchards/, "the rest of the document is kept");
   assert.match(sent[2].messages[0].content, /recognition errors/);
-  assert.doesNotMatch(JSON.stringify(sent[2]), /Apples grow/);
+  assert.equal(JSON.parse(sent[2].messages[2].content).selectedPassage.text, "Excerpt");
+
+  await router.ask({ ...large, messages: [{ ...question.messages[0], context: { text: " ", page: 2 } }] }, () => {}, signal);
+  assert.match(JSON.parse(sent[3].messages[1].content).document.text, /Kelp forests grow along the coast/);
 });
 
 test("request bodies carry the default, requested and structured output budgets", async t => {
@@ -132,8 +137,10 @@ test("truncation is distinct from a context-length error and cloud context stays
     text: "[Page 1]\n" + "x".repeat(400_000) } }, () => {}, signal);
   assert.ok(JSON.parse(sent[0].messages[1].content).document.text.length < 400_000);
   await router.ask({ ...question, messages: [{ ...question.messages[0], context: { text: "y".repeat(20_000), page: 2 } }] }, () => {}, signal);
-  assert.equal(JSON.parse(sent[1].messages[1].content).document.text, `[Page 2]\n${"y".repeat(12_000)}`);
-  assert.doesNotMatch(JSON.stringify(sent[1]), /selectedPassage/);
+  const withSelection = JSON.parse(sent[1].messages[1].content).document.text;
+  assert.ok(withSelection.startsWith(`[Page 2]\n${"y".repeat(12_000)}`), "the selection is prepended");
+  assert.match(withSelection, /\[Page 1\] A sample/, "the page context stays");
+  assert.equal(JSON.parse(sent[1].messages[2].content).selectedPassage.text, "y".repeat(20_000));
 
   net.fetch = async () => stream('data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"length"}]}\n\n');
   await assert.rejects(router.ask(question, () => {}, signal), (error) => error.message === OUTPUT_LIMIT_MESSAGE);

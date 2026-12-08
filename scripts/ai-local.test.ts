@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 
@@ -38,6 +39,36 @@ describe("local provider requests", () => {
     expect(ai.validRequest(request({ maxOutputTokens: 10 }))).toBe(false);
     expect(ai.validRequest(request({ maxOutputTokens: 99_999 }))).toBe(false);
     expect(ai.validRequest(request({ maxOutputTokens: "2500" }))).toBe(false);
+  });
+});
+
+describe("cloud provider model validation", () => {
+  const cloud = (provider: string, model: string) => request({ provider, model, baseUrl: undefined });
+
+  it("requires a non-empty model for gemini, openrouter and custom", () => {
+    for (const provider of ["gemini", "openrouter", "custom"]) {
+      expect(ai.validRequest(cloud(provider, ""))).toBe(false);
+      expect(ai.validRequest(cloud(provider, "   "))).toBe(false);
+      expect(ai.validRequest(cloud(provider, "fixture/model"))).toBe(true);
+    }
+  });
+
+  it("still allows the providers whose model is optional", () => {
+    for (const provider of ["chatgpt", "agy", "claude", "bundled"]) {
+      expect(ai.validRequest(cloud(provider, ""))).toBe(true);
+    }
+  });
+});
+
+describe("ask notices", () => {
+  const source = readFileSync(new URL("../electron/ai.cjs", import.meta.url), "utf8");
+
+  it("does not send a preparing notice for every ask", () => {
+    expect(source).not.toContain("Preparing context");
+  });
+
+  it("keeps notices for genuine transient events", () => {
+    expect(source).toContain("Native web search is only available with Gemini");
   });
 });
 
@@ -101,7 +132,7 @@ describe("local context budgets", () => {
       messages: [{ role: "user", content: "Generate an exam" }], ...overrides,
     }, () => {}, new AbortController().signal);
 
-  it("reserves a third of an 8192-token exam context for output", async () => {
+  it("sizes an exam answer from the real prompt and keeps every page", async () => {
     const fetch = vi.fn(async () => reply());
     const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
     await ask(runtime, {
@@ -109,23 +140,141 @@ describe("local context budgets", () => {
       document: { ...document, responseFormat: { kind: "exam", mode: "exam", examType: "standard", count: 6 } },
     });
     const body = JSON.parse(fetch.mock.calls[0][1].body);
-    const expectedBudget = Math.min(4096, Math.floor(8192 / 3));
-    expect(body.max_tokens).toBe(expectedBudget);
+    expect(body.max_tokens).toBeGreaterThan(Math.floor(8192 / 3));
+    expect(body.max_tokens).toBeLessThanOrEqual(4096);
+    expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(8192 - 100);
     const text = JSON.parse(body.messages[1].content).document.text;
-    expect(text.length).toBeLessThanOrEqual((8192 - expectedBudget) * 3 + 4);
+    expect(text).toContain("[Page 1]");
+    expect(text).toContain("[Page 2]");
   });
 
-  it("caps an explicit selected passage to the same input budget", async () => {
+  it("shrinks an oversized selection instead of cutting the answer first", async () => {
     const fetch = vi.fn(async () => reply());
     const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
     await ask(runtime, {
-      contextTokens: 4096,
+      contextTokens: 4096, maxOutputTokens: 4096,
       messages: [{ role: "user", content: "Explain this", context: { page: 1, text: "x".repeat(50_000) } }],
     });
     const body = JSON.parse(fetch.mock.calls[0][1].body);
     const text = JSON.parse(body.messages[1].content).document.text;
-    const budget = Math.min(4096, Math.floor(4096 / 3));
-    expect(text.length).toBeLessThanOrEqual((4096 - budget) * 3 + 4);
+    expect(text.length).toBeLessThan(50_000);
+    expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
+    expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(4096);
+  });
+});
+
+describe("local passage and page text", () => {
+  const reply = () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
+      controller.close();
+    },
+  }));
+  const document = {
+    name: "pages.pdf", truncated: false, recognized: false,
+    text: "[Page 1]\nAlpha matter.\n\n[Page 2]\nBeta matter.\n\n",
+  };
+  const runtimeWith = (fetch: ReturnType<typeof vi.fn>) => local.createLocalRuntime({
+    fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }],
+  });
+  const ask = (runtime: ReturnType<typeof local.createLocalRuntime>, messages: Record<string, unknown>[]) =>
+    runtime.ask({ baseUrl: "http://127.0.0.1:11434", model: "qwen3:1.7b", document, messages },
+      () => {}, new AbortController().signal);
+
+  it("prepends a selected passage to the page text instead of replacing the document", async () => {
+    const fetch = vi.fn(async () => reply());
+    await ask(runtimeWith(fetch), [
+      { role: "user", content: "Alpha?", context: { page: 1, text: "Highlighted alpha." } },
+    ]);
+    const text = JSON.parse(JSON.parse(fetch.mock.calls[0][1].body).messages[1].content).document.text;
+    expect(text.indexOf("Highlighted alpha.")).toBeLessThan(text.indexOf("Alpha matter."));
+    expect(text).toContain("[Page 2]\nBeta matter.");
+  });
+
+  it("falls back to page text for an empty selection", async () => {
+    const fetch = vi.fn(async () => reply());
+    await ask(runtimeWith(fetch), [
+      { role: "user", content: "Beta?", context: { page: 1, text: "   " } },
+    ]);
+    const text = JSON.parse(JSON.parse(fetch.mock.calls[0][1].body).messages[1].content).document.text;
+    expect(text).toContain("Beta matter.");
+    expect(text).not.toMatch(/^\[Page 1\]\n\s*$/m);
+  });
+
+  it("only marks the passage as included when it has text", async () => {
+    const selected = (text: string) => ({ role: "user", content: "Alpha?", context: { page: 1, text } });
+    expect(local.localDocument(document, [selected("Highlighted alpha.")], 10_000).passageIncluded).toBe(true);
+    expect(local.localDocument(document, [selected("  ")], 10_000).passageIncluded).toBeUndefined();
+
+    const included = vi.fn(async () => reply());
+    await ask(runtimeWith(included), [selected("Highlighted alpha.")]);
+    const empty = vi.fn(async () => reply());
+    await ask(runtimeWith(empty), [selected("  ")]);
+    expect(JSON.parse(included.mock.calls[0][1].body).messages[2].content).toBe("Alpha?");
+    expect(JSON.parse(empty.mock.calls[0][1].body).messages[2].content).toContain("selectedPassage");
+  });
+
+  it("retains text that appears before the first page marker", () => {
+    expect(local.pageBlocks("Front matter\n[Page 1]\nBody text\n\n[Page 2]\nMore text"))
+      .toEqual([{ page: 1, text: "Front matter\nBody text" }, { page: 2, text: "More text" }]);
+  });
+});
+
+describe("local context planning", () => {
+  const reply = () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
+      controller.close();
+    },
+  }));
+  const document = {
+    name: "notes.pdf", truncated: false, recognized: false,
+    text: "[Page 1]\nPhotosynthesis converts sunlight into chemical energy.\n\n",
+  };
+  const ask = (fetch: ReturnType<typeof vi.fn>, overrides: Record<string, unknown> = {}) => {
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    return runtime.ask({ baseUrl: "http://127.0.0.1:11434", model: "qwen3:1.7b", document,
+      messages: [{ role: "user", content: "Explain photosynthesis" }], ...overrides },
+    () => {}, new AbortController().signal);
+  };
+
+  it("keeps the requested output budget when the prompt fits and matches the runtime context", async () => {
+    const fetch = vi.fn(async () => reply());
+    await ask(fetch, { contextTokens: 8192, maxOutputTokens: 4096 });
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.max_tokens).toBe(4096);
+    expect(body.options.num_ctx).toBe(8192);
+  });
+
+  it("shrinks old history before cutting the output budget", async () => {
+    const fetch = vi.fn(async () => reply());
+    const history = Array.from({ length: 12 }, (_, index) => ({
+      role: index % 2 ? "assistant" : "user", content: `Background ${index} ` .repeat(400),
+    }));
+    await ask(fetch, { contextTokens: 2048, maxOutputTokens: 1024,
+      messages: [...history, { role: "user", content: "Now answer" }] });
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.messages.length).toBeLessThan(history.length + 2);
+    expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
+  });
+
+  it("bounds prompt plus output inside the context instead of truncating the answer first", async () => {
+    const fetch = vi.fn(async () => reply());
+    const long = { ...document, text: "[Page 1]\n" + "Photosynthesis converts sunlight. ".repeat(10_000) };
+    await ask(fetch, { contextTokens: 4096, maxOutputTokens: 4096, document: long });
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
+    expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(4096);
+    expect(JSON.parse(body.messages[1].content).document.text.length).toBeLessThan(long.text.length);
+  });
+
+  it("does not send a context option to a non-Ollama runtime", async () => {
+    const fetch = vi.fn(async () => reply());
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "llama-server", baseUrl: "http://127.0.0.1:8080" }] });
+    await runtime.ask({ baseUrl: "http://127.0.0.1:8080", model: "qwen3-1.7b-q4", document,
+      messages: [{ role: "user", content: "Explain photosynthesis" }], contextTokens: 8192 },
+    () => {}, new AbortController().signal);
+    expect(JSON.parse(fetch.mock.calls[0][1].body).options).toBeUndefined();
   });
 });
 

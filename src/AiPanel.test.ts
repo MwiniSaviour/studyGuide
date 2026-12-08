@@ -4,13 +4,29 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./lib/ocr", () => ({ ocrSession: (pdf: { session?: unknown }) => pdf.session }));
+vi.mock("./recent", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./recent")>();
+  return {
+    ...actual,
+    getAiHistory: vi.fn(async () => ({ messages: [], generation: 1 })),
+    saveAiHistory: vi.fn(async () => {}),
+    getVisualNotes: vi.fn(async () => ({ notes: [], generation: 1 })),
+    saveVisualNotes: vi.fn(async () => {}),
+    onStoredDataCleared: vi.fn(() => () => {}),
+    listAiConversations: vi.fn(async () => []),
+  };
+});
 
 import {
+  AiPanel,
   chatHistory,
   clampHighlight,
+  cloudModelFor,
+  cloudProviderConnected,
   critiqueAskOptions,
   critiquePrompt,
   documentText,
+  documentTextForTurn,
   examResponseFormat,
   finishExamResponse,
   handoffContextFor,
@@ -22,7 +38,9 @@ import {
   MAX_HISTORY_TURNS,
   MicChip,
   nextConversationGeneration,
+  nextWebNotice,
   OFFLINE_EXAM_CONTEXT_TOKENS,
+  offlineContextTokensForAsk,
   outputBudgetForAsk,
   reviewNotesFrom,
   retryStaleModelOnce,
@@ -36,6 +54,7 @@ import {
   type ExamRequest,
 } from "./AiPanel";
 import type { ExamPaper, ExamQuestion } from "./examSchema";
+import { listAiConversations, saveAiHistory } from "./recent";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -633,9 +652,216 @@ describe("voice controls", () => {
     const envelope = rmsEnvelope(new Float32Array([0, 0, 0.8, 0.8, 0, 0]), 3);
     expect(envelope).toHaveLength(3);
     expect(envelope[0]).toBe(0);
-    expect(envelope[1]).toBeGreaterThan(0);
-    expect(speakingLevelAt(envelope, 0)).toBe(envelope[0]);
+    expect(speakingLevelAt(envelope, 0)).toBe(0);
     expect(speakingLevelAt(envelope, 1)).toBe(envelope[2]);
     expect(speakingLevelAt([], 0.5)).toBe(0);
+  });
+});
+
+describe("Ask AI panel renderer", () => {
+  type StubEvent = { id: string; type: string; text?: string; message?: string; code?: string };
+  type StubAsk = { id: string; provider?: string; model?: string; document?: { text?: string } };
+  let root: Root;
+  let container: HTMLElement;
+  let listeners: Set<(event: StubEvent) => void>;
+  let asks: StubAsk[];
+  const pdf = makePdf([
+    [{ str: "unique first page text", hasEOL: true }],
+    [{ str: "unique second page text", hasEOL: true }],
+  ]);
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("studyguide:ai-mode", "online");
+    localStorage.setItem("studyguide:ai-provider", "gemini");
+    localStorage.setItem("studyguide:ai-gemini-mode", "api");
+    localStorage.setItem("studyguide:ai-key-revision", "1");
+    if (!globalThis.crypto.randomUUID) {
+      Object.defineProperty(globalThis.crypto, "randomUUID", { value: () => `id-${asks.length + 1}`, configurable: true });
+    }
+    Object.defineProperty(globalThis, "speechSynthesis", { value: { cancel: () => {} }, configurable: true });
+    listeners = new Set();
+    asks = [];
+    vi.mocked(listAiConversations).mockResolvedValue([]);
+    (window as unknown as { studyGuideDesktop: unknown }).studyGuideDesktop = { ai: {
+      onEvent: (fn: (event: StubEvent) => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
+      status: async () => ({
+        gemini: { configured: true }, openrouter: { configured: true },
+        custom: { configured: true, baseUrl: "https://example.test/v1" },
+        chatgpt: { connected: false }, claude: { installed: false, loggedIn: false },
+        webSearch: { configured: false },
+      }),
+      geminiModels: async () => ({ ok: true, models: [{ id: "gemini-2.5-flash", name: "Flash" }] }),
+      openRouterModels: async () => ({ ok: true, models: [{ id: "openrouter/flash", name: "Flash" }] }),
+      customModels: async () => ({ ok: true, models: [{ id: "custom-model", name: "Custom" }] }),
+      chatgptModels: async () => ({ ok: true, models: [] }),
+      ask: async (request: StubAsk) => { asks.push(request); },
+      cancel: async () => {},
+    } };
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    delete (window as unknown as { studyGuideDesktop?: unknown }).studyGuideDesktop;
+    localStorage.clear();
+    vi.mocked(saveAiHistory).mockClear();
+  });
+
+  const mount = async (options: { context?: { text: string; page: number } | null; persist?: boolean; image?: string } = {}) => {
+    await act(async () => {
+      root.render(createElement(AiPanel, {
+        pdf, docId: "panel-doc", docName: "Notes", persist: options.persist ?? false,
+        context: options.context ?? null, onClearContext: () => {},
+        ...(options.image ? { imageAttachment: { dataUrl: "data:image/png;base64,AAA", page: 1, nonce: options.image }, onClearImageAttachment: () => {} } : {}),
+        onGoToPage: () => {}, onSettings: () => {}, onClose: () => {},
+        course: null, studyPersist: false, onRecognizeText: () => {}, currentPage: 1, onOpenHistoryDocument: () => {},
+      }));
+    });
+    await act(async () => { await Promise.resolve(); });
+  };
+  const typeQuestion = async (question: string) => {
+    const textarea = container.querySelector("textarea")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => { setter.call(textarea, question); textarea.dispatchEvent(new Event("input", { bubbles: true })); });
+  };
+  const clickSend = async () => {
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click(); });
+    await act(async () => { await Promise.resolve(); });
+  };
+  const typeAndSend = async (question: string) => { await typeQuestion(question); await clickSend(); };
+  const emit = async (type: string, extra: Partial<StubEvent> = {}) => {
+    await act(async () => { for (const fn of [...listeners]) fn({ id: asks.at(-1)?.id ?? "id-1", type, ...extra }); });
+  };
+  const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+
+  it("clears a web notice when the answer finishes or is stopped", async () => {
+    await mount();
+    await typeAndSend("What is this?");
+    await emit("notice", { message: "Preparing web results" });
+    expect(container.textContent).toContain("Preparing web results");
+    await emit("done");
+    expect(container.textContent).not.toContain("Preparing web results");
+
+    await typeAndSend("Another question");
+    await emit("notice", { message: "Searching again" });
+    expect(container.textContent).toContain("Searching again");
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click(); });
+    expect(container.textContent).not.toContain("Searching again");
+  });
+
+  it("keeps the conversation when the model changes", async () => {
+    await mount({ persist: true });
+    vi.mocked(saveAiHistory).mockClear();
+    await typeAndSend("First question");
+    await emit("delta", { text: "Earlier answer" });
+    await emit("done");
+    expect(container.textContent).toContain("Earlier answer");
+
+    await act(async () => {
+      const providerSelect = container.querySelector<HTMLSelectElement>('select[aria-label="AI provider"]')!;
+      providerSelect.value = "openrouter";
+      providerSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(asks[0].provider).toBe("gemini");
+    expect(container.textContent).toContain("Earlier answer");
+    expect(vi.mocked(saveAiHistory).mock.calls.every(([, messages]) => messages.length > 0)).toBe(true);
+  });
+
+  it("keeps the attached image when the model changes", async () => {
+    await mount({ image: "first" });
+    expect(container.querySelector("textarea")?.placeholder).toBe("Ask about the attached image…");
+    await act(async () => {
+      const providerSelect = container.querySelector<HTMLSelectElement>('select[aria-label="AI provider"]')!;
+      providerSelect.value = "openrouter";
+      providerSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.querySelector("textarea")?.placeholder).toBe("Ask about the attached image…");
+  });
+
+  it("sends the exact selected passage instead of an empty document", async () => {
+    await mount({ context: { text: "The exact selected passage", page: 2 } });
+    await typeAndSend("Explain this");
+    expect(asks[0].document?.text).toContain("[Page 2]\nThe exact selected passage");
+    expect(asks[0].document?.text).not.toBe("");
+  });
+
+  it("sends page text for a page-only image context", async () => {
+    await mount({ context: { text: "", page: 2 }, image: "first" });
+    await typeAndSend("Describe this image");
+    expect(asks[0].document?.text).toContain("unique second page text");
+    expect(asks[0].document?.text).not.toContain("unique first page text");
+  });
+
+  it("shows only the current document's saved conversation in chat history", async () => {
+    vi.mocked(listAiConversations).mockResolvedValue([
+      { id: "panel-doc", updatedAt: 2_000, preview: "Current document question" },
+      { id: "other-doc", updatedAt: 3_000, preview: "Other document question" },
+    ]);
+    await mount({ persist: true });
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Chat history"]')!.click(); });
+    await act(async () => { await Promise.resolve(); });
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Chat history"]')!;
+    expect(dialog.textContent).toContain("Current document question");
+    expect(dialog.textContent).not.toContain("Other document question");
+    expect(dialog.querySelectorAll(".history-row button")).toHaveLength(0);
+  });
+
+  it("is ready with a configured Gemini key and no saved model", async () => {
+    localStorage.removeItem("studyguide:ai-model:gemini");
+    await mount();
+    await typeQuestion("Hello");
+    expect(sendButton().disabled).toBe(false);
+    await clickSend();
+    expect(asks[0].model).toBe("gemini-2.5-flash");
+  });
+});
+
+describe("renderer helper transitions", () => {
+  const status = {
+    gemini: { configured: true }, openrouter: { configured: true }, custom: { configured: true },
+    chatgpt: { connected: false }, claude: { installed: false, loggedIn: false },
+  } as unknown as Parameters<typeof cloudProviderConnected>[0];
+
+  it("treats a notice as transient and clears it on every terminal transition", () => {
+    expect(nextWebNotice("", { id: "a", type: "notice", message: "Searching" }, "a")).toBe("Searching");
+    expect(nextWebNotice("Searching", { id: "b", type: "notice", message: "Other" }, "a")).toBe("Searching");
+    for (const type of ["done", "error", "stop", "unmount"] as const) {
+      expect(nextWebNotice("Searching", { type }, "a")).toBe("");
+    }
+  });
+
+  it("reads cloud readiness from configuration and Gemini mode, not a saved model", () => {
+    expect(cloudProviderConnected(status, "gemini", "gemini", "api")).toBe(true);
+    expect(cloudProviderConnected(status, "gemini", "gemini", "agy")).toBe(false);
+    expect(cloudProviderConnected(status, "openrouter", "openrouter", "api")).toBe(true);
+    expect(cloudProviderConnected(status, "custom", "custom", "api")).toBe(true);
+    expect(cloudProviderConnected(null, "gemini", "gemini", "api")).toBe(false);
+  });
+
+  it("falls back to the first available model only when nothing usable is saved", () => {
+    const available = [{ id: "gemini-2.5-flash" }, { id: "gemini-2.5-pro" }];
+    expect(cloudModelFor("gemini", "", available, [])).toBe("gemini-2.5-flash");
+    expect(cloudModelFor("gemini", "gemini-2.5-pro", available, [])).toBe("gemini-2.5-pro");
+    expect(cloudModelFor("agy", "", [], [{ id: "claude-sonnet" }])).toBe("claude-sonnet");
+  });
+
+  it("uses the offline model's real context window", () => {
+    expect(offlineContextTokensForAsk(null)).toBe(4096);
+    expect(offlineContextTokensForAsk({ model: { contextTokens: 8192 } } as never)).toBe(8192);
+  });
+
+  it("keeps a page-only image context in history and only keeps the newest context", () => {
+    const typeMessage = (text: string, page: number, content: string) => ({ role: "user" as const, content, context: { text, page } });
+    const history = chatHistory([
+      typeMessage("old", 1, "old question"),
+      typeMessage("", 2, "image question"),
+    ]);
+    expect(history[0].context).toBeUndefined();
+    expect(history[1].context).toEqual({ text: "", page: 2 });
+    expect(documentTextForTurn("[Page 1]\nfirst\n\n[Page 2]\nsecond", { text: "", page: 2 })).toContain("[Page 2]\nsecond");
   });
 });

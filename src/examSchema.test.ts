@@ -130,7 +130,7 @@ describe("parseExamPaper", () => {
       [paper([{ ...question("mcq", 1, 1), options: ["One", "Two", "Three", "Four", "Five", "Six", "Seven"] }]), expectedQuiz, /2–6 options/],
       [paper([{ ...question("mcq", 1, 1), options: ["One", "One", "Three", "Four"] }]), expectedQuiz, /repeats an option/],
       [paper([{ ...question("mcq", 1, 1), correctIndex: 9 }]), expectedQuiz, /correctIndex/],
-      [paper([{ ...question("truefalse", 1, 1), correctBoolean: "true" }]), expectedQuiz, /boolean key/],
+      [paper([{ ...question("truefalse", 1, 1), correctBoolean: undefined }]), expectedQuiz, /boolean key/],
       [paper([{ ...question("objective", 1, 1), answer: "" }]), expectedQuiz, /no answer/],
       [paper([{ ...question("theory", 1, 10), criteria: [] }], { mode: "exam", examType: "standard" }), expectedStandard, /criteria list/],
       [paper([{ ...question("drawing", 1, 20), rubricId: "coem" }], { mode: "exam", examType: "standard" }), expectedStandard, /drawing rubric/],
@@ -139,6 +139,42 @@ describe("parseExamPaper", () => {
     for (const [raw, expected, pattern] of invalid) {
       expect(parseExamPaper(raw, expected)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
     }
+  });
+
+  it("accepts explicit true/false keys in boolean, string, answer and correctIndex forms", () => {
+    const forms: [Record<string, unknown>, boolean][] = [
+      [{ correctBoolean: true }, true],
+      [{ correctBoolean: false }, false],
+      [{ correctBoolean: "true" }, true],
+      [{ correctBoolean: " False " }, false],
+      [{ answer: "TRUE" }, true],
+      [{ answer: "false" }, false],
+      [{ correctIndex: 0 }, true],
+      [{ correctIndex: 1 }, false],
+      [{ correctIndex: "1" }, false],
+    ];
+    for (const [extra, expected] of forms) {
+      const parsed = parseValid(paper([question("truefalse", 1, 1, { correctBoolean: undefined, ...extra })]), expectedQuiz);
+      expect(parsed.questions[0].correctBoolean).toBe(expected);
+    }
+  });
+
+  it("never infers a true/false key from prose or accepts a key that is not provable", () => {
+    const keyless = [
+      { correctBoolean: undefined },
+      { correctBoolean: "yes" },
+      { correctBoolean: 1 },
+      { answer: "This statement is true because cells are small." },
+      { correctIndex: 2 },
+      { correctIndex: -1 },
+      { correctBoolean: undefined, prompt: "True or false: cells are small?", explanation: "This is true because cells are small." },
+    ];
+    for (const extra of keyless) {
+      expect(parseExamPaper(paper([question("truefalse", 1, 1, { correctBoolean: undefined, ...extra })]), expectedQuiz))
+        .toMatchObject({ ok: false, error: expect.stringMatching(/boolean key/) });
+    }
+    expect(parseExamPaper(paper([question("truefalse", 1, 1, { correctBoolean: true, answer: "false" })]), expectedQuiz))
+      .toMatchObject({ ok: false, error: expect.stringMatching(/conflicting boolean keys/) });
   });
 
   it("tolerates realistic model output and records review notes instead of failing", () => {

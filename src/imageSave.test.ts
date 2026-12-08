@@ -67,10 +67,13 @@ const emit = async (type: string, extra: Partial<AiEvent> = {}) => {
   await act(async () => { for (const fn of [...listeners]) fn({ id: askedId!, type, ...extra }); });
 };
 const saveButton = () => container.querySelector<HTMLButtonElement>(".quick-save")!;
+const stopButton = () => container.querySelector<HTMLButtonElement>(".quick-send.stop");
 
 describe("saving an image discussion", () => {
   it("enables Save only for a real assistant answer and passes that answer to the callback", async () => {
     await mount();
+    expect(askedId).toBeDefined();
+    expect(stopButton()).not.toBeNull();
     expect(saveButton()).toBeTruthy();
     expect(saveButton().disabled).toBe(true);
     await emit("delta", { text: ANSWER });
@@ -86,8 +89,20 @@ describe("saving an image discussion", () => {
     await mount();
     await emit("delta", { text: "Partial answer" });
     await emit("error", { message: "The model stopped working." });
+    expect(stopButton()).toBeNull();
     expect(saveButton().disabled).toBe(true);
     expect(savedAnswerFromTurns([{ role: "assistant", content: "Partial answer", error: "The model stopped working." }])).toBe("");
+  });
+
+  it("keeps the image stream alive through notice events and clears busy on done", async () => {
+    await mount();
+    await emit("notice", { message: "Preparing context / loading model…" });
+    expect(stopButton()).not.toBeNull();
+    await emit("delta", { text: ANSWER });
+    await emit("done");
+    expect(saveButton().disabled).toBe(false);
+    expect(stopButton()).toBeNull();
+    expect(container.querySelector<HTMLButtonElement>(".quick-send:not(.stop)")).not.toBeNull();
   });
 
   it("appends the image note after existing notes instead of overwriting them", () => {
