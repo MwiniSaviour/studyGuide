@@ -16,6 +16,7 @@ import {
   filterTestAttempts,
   parseTestPages,
   scoreObjective,
+  suggestedTestDurationSeconds,
   StudyTools,
   testLabels,
   type TestGenerationRequest,
@@ -123,6 +124,13 @@ describe("Test mode labels", () => {
       end: "End examination",
       cancel: "Cancel examination",
     });
+  });
+});
+
+describe("test timer", () => {
+  it("suggests duration from question types", () => {
+    expect(suggestedTestDurationSeconds([])).toBe(300);
+    expect(suggestedTestDurationSeconds([mcq, essay, { ...essay, id: "drawing", kind: "drawing" }])).toBe(45 + 360 + 300);
   });
 });
 
@@ -330,6 +338,18 @@ describe("Test surface", () => {
     });
     await click(button("Make a new quiz"));
     expect(onGenerateTest.mock.calls[0][0].pages).toEqual([2, 3]);
+  });
+
+  it("replaces the mode toggle with an adjustable timer while the test runs", async () => {
+    await mounting({ tab: "quiz", id: 1 });
+    await click(button("Start quiz"));
+    expect(container.querySelector(".study-tool-title .study-mode-toggle")).toBeFalsy();
+    expect(container.querySelector(".study-test-timer")).toBeTruthy();
+    expect(container.querySelector('input[aria-label="Timer minutes"]')).toBeTruthy();
+    const pause = container.querySelector('[aria-label="Pause timer"]') as HTMLButtonElement;
+    expect(pause).toBeTruthy();
+    await click(pause);
+    expect(container.querySelector('[aria-label="Resume timer"]')).toBeTruthy();
   });
 
   it("offers Explain and hands the paper transcript off to Ask AI", async () => {

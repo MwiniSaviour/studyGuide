@@ -2435,6 +2435,12 @@
 .study-mode-toggle button { padding: 5px 9px; border-radius: 6px; color: var(--text-2); font-size: 11.5px; }
 .study-mode-toggle button.active { background: var(--active); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .study-tool-title .study-mode-toggle { margin-left: auto; }
+.study-test-timer { display: flex; align-items: center; gap: 5px; margin-left: auto; padding: 2px 4px 2px 7px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); }
+.study-timer-time { min-width: 46px; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 620; }
+.study-timer-minutes { display: inline-flex; align-items: center; gap: 3px; color: var(--text-3); font-size: 10px; }
+.study-timer-minutes input { width: 38px; height: 22px; padding: 0 2px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 11px; text-align: center; }
+.study-timer-control { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--text-2); }
+.study-timer-control:hover { background: var(--hover); color: var(--text); }
 .study-test-setup { display: grid; grid-template-columns: 1fr 1.4fr auto; align-items: end; gap: 8px; }
 .study-test-setup .study-quiz-limit { margin: 0; flex-direction: column; align-items: stretch; gap: 4px; }
 .study-test-setup .study-quiz-limit input { width: 100%; }

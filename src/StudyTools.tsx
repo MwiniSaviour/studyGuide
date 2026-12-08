@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { documentText } from "./documentText";
 import type { PDFDocumentProxy } from "./pdf";
 import { Icon } from "./icons";
+import { playAlert, primeAudio } from "./sounds";
 import { Modal } from "./Dialogs";
 import { createPortal } from "react-dom";
 import {
@@ -129,6 +130,22 @@ export function parseTestPages(input: string, pageCount: number): number[] | nul
     for (let page = Math.max(1, start); page <= Math.min(pageCount, end); page++) pages.add(page);
   }
   return pages.size ? [...pages].sort((a, b) => a - b) : null;
+}
+
+export function suggestedTestDurationSeconds(questions: (StudyQuestion | ExamQuestion)[]): number {
+  if (!questions.length) return 300;
+  return questions.reduce((seconds, question) => {
+    if (!isExamQuestion(question)) return seconds + 45;
+    switch (question.kind) {
+      case "truefalse": return seconds + 30;
+      case "mcq": return seconds + 45;
+      case "objective": return seconds + 60;
+      case "theory": return seconds + 180;
+      case "essay": return seconds + 360;
+      case "drawing": return seconds + 300;
+      default: return seconds + 60;
+    }
+  }, 0);
 }
 
 export function filterTestAttempts(attempts: TestAttempt[], mode: TestMode, examType: ExamType = "standard"): TestAttempt[] {
@@ -278,6 +295,10 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [summaryIndex, setSummaryIndex] = useState(0);
   const [quizLimit, setQuizLimit] = useState(8);
   const [pageSelection, setPageSelection] = useState("");
+  const [timerRemainingMs, setTimerRemainingMs] = useState(0);
+  const [timerEndAt, setTimerEndAt] = useState<number | null>(null);
+  const [timerSuggestedMs, setTimerSuggestedMs] = useState(300_000);
+  const [timerMinutes, setTimerMinutesState] = useState(5);
   const [reviewAttempt, setReviewAttempt] = useState<TestAttempt | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [explainIndex, setExplainIndex] = useState<number | null>(null);
@@ -291,13 +312,18 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const reviewAnswers = reviewAttempt?.answers ?? [];
   const testDurationMs = useRef(0);
   const testLastTick = useRef(Date.now());
+  const timerPausedRef = useRef(false);
+  timerPausedRef.current = timerEndAt === null;
   const cardDurationMs = useRef(0);
   const cardLastTick = useRef(Date.now());
   const legacyRebuilt = useRef(false);
 
   useEffect(() => {
     if (!runningTest || tab !== "quiz") return;
-    const tick = () => addActiveTime(testDurationMs, testLastTick);
+    const tick = () => {
+      if (timerPausedRef.current) testLastTick.current = Date.now();
+      else addActiveTime(testDurationMs, testLastTick);
+    };
     const onFocus = () => { testLastTick.current = Date.now(); };
     const interval = window.setInterval(tick, 1_000);
     window.addEventListener("blur", tick);
@@ -311,6 +337,23 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       tick();
     };
   }, [runningTest, tab]);
+
+  useEffect(() => {
+    if (!runningTest || tab !== "quiz" || timerEndAt === null) return;
+    const tick = () => {
+      const remaining = timerEndAt - Date.now();
+      if (remaining > 0) {
+        setTimerRemainingMs(remaining);
+        return;
+      }
+      setTimerRemainingMs(0);
+      setTimerEndAt(null);
+      void playAlert("chime", 0.6);
+    };
+    tick();
+    const interval = window.setInterval(tick, 1_000);
+    return () => window.clearInterval(interval);
+  }, [runningTest, tab, timerEndAt]);
 
   useEffect(() => {
     if (tab !== "flashcards" || !reviewQueue[0]) return;
@@ -396,6 +439,32 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setRunningQuestions([]);
     setRunningPaperId(undefined);
     setConfirmCancel(false);
+    setTimerEndAt(null);
+    setTimerRemainingMs(0);
+  };
+
+  const toggleTimer = () => {
+    primeAudio();
+    if (timerEndAt !== null) {
+      setTimerRemainingMs(Math.max(0, timerEndAt - Date.now()));
+      setTimerEndAt(null);
+      return;
+    }
+    if (timerRemainingMs > 0) setTimerEndAt(Date.now() + timerRemainingMs);
+  };
+
+  const setTimerMinutes = (value: number) => {
+    const minutes = Math.min(180, Math.max(1, Math.trunc(Number(value)) || 1));
+    const ms = minutes * 60_000;
+    setTimerMinutesState(minutes);
+    setTimerRemainingMs(ms);
+    setTimerEndAt(Date.now() + ms);
+  };
+
+  const resetTimer = () => {
+    setTimerMinutesState(Math.max(1, Math.ceil(timerSuggestedMs / 60_000)));
+    setTimerRemainingMs(timerSuggestedMs);
+    setTimerEndAt(Date.now() + timerSuggestedMs);
   };
 
   const save = async (update: (current: DocumentStudy) => DocumentStudy) => {
@@ -440,7 +509,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     }
     const count = clampQuestionCount(request.mode, request.examType, request.count);
     setGenerating(true);
-    setError("");
     try {
       const paper = await onGenerateTest({ mode: request.mode, examType: request.examType, count, pages: request.pages ?? selectedPages });
       if (!paper) {
@@ -448,10 +516,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
         return;
       }
       await save(current => ({ ...current, paper, quizLimit: count }));
+      setError("");
       setMode(request.mode);
       setExamType(request.examType);
       setQuizLimit(count);
       resetTestState();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message.trim() : typeof error === "string" ? error.trim() : "";
+      setError(detail ? `Couldn't generate a paper: ${detail}` : "Couldn't generate a paper. Try again.");
     } finally {
       setGenerating(false);
     }
@@ -537,6 +609,11 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setImageAnswer(null);
     testDurationMs.current = 0;
     testLastTick.current = Date.now();
+    const suggested = suggestedTestDurationSeconds(nextQuestions) * 1000;
+    setTimerSuggestedMs(suggested);
+    setTimerMinutesState(Math.max(1, Math.ceil(suggested / 60_000)));
+    setTimerRemainingMs(suggested);
+    setTimerEndAt(Date.now() + suggested);
     setRunningTest(true);
   };
 
@@ -859,12 +936,34 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
           <div className="study-tool-title">
             <span className="study-tool-icon"><Icon name="check" size={16} /></span>
             <div><h2>Test</h2></div>
-            <div className="study-mode-toggle" role="group" aria-label="Test mode">
-              <button aria-pressed={mode === "quiz"} className={mode === "quiz" ? "active" : ""}
-                onClick={() => { resetTestState(); setMode("quiz"); }}>Practice quiz</button>
-              <button aria-pressed={mode === "exam"} className={mode === "exam" ? "active" : ""}
-                onClick={() => { resetTestState(); setMode("exam"); }}>Practice examination</button>
-            </div>
+            {runningTest && !reviewing ? (
+              <div className="study-test-timer" role="group" aria-label="Test timer">
+                <span className="study-timer-time" role="timer"
+                  aria-label={`${Math.floor(timerRemainingMs / 60_000)} minutes ${Math.floor((timerRemainingMs % 60_000) / 1000)} seconds remaining`}>
+                  {String(Math.floor(timerRemainingMs / 60_000)).padStart(2, "0")}:{String(Math.floor((timerRemainingMs % 60_000) / 1000)).padStart(2, "0")}
+                </span>
+                <label className="study-timer-minutes">
+                  min
+                  <input type="number" min={1} max={180} value={timerMinutes} aria-label="Timer minutes"
+                    onChange={event => setTimerMinutes(Number(event.target.value))} />
+                </label>
+                <button className="study-timer-control" onClick={toggleTimer}
+                  aria-label={timerEndAt === null ? "Resume timer" : "Pause timer"}
+                  title={timerEndAt === null ? "Resume timer" : "Pause timer"}>
+                  <Icon name={timerEndAt === null ? "play" : "pause"} size={14} />
+                </button>
+                <button className="study-timer-control" onClick={resetTimer} aria-label="Reset timer" title="Reset timer">
+                  <Icon name="rotate" size={14} />
+                </button>
+              </div>
+            ) : (
+              <div className="study-mode-toggle" role="group" aria-label="Test mode">
+                <button aria-pressed={mode === "quiz"} className={mode === "quiz" ? "active" : ""}
+                  onClick={() => { resetTestState(); setMode("quiz"); }}>Practice quiz</button>
+                <button aria-pressed={mode === "exam"} className={mode === "exam" ? "active" : ""}
+                  onClick={() => { resetTestState(); setMode("exam"); }}>Practice examination</button>
+              </div>
+            )}
             {runningTest && !reviewing && (
               <>
                 <button className="link small study-end-button" aria-label={labels.end} disabled={scoring}
@@ -1109,7 +1208,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       {error && <div className="study-tool-error" role="alert">
         <p>{error}</p>
         {error.startsWith("No searchable text") && <button className="link small" onClick={onRecognizeText}>Recognize text</button>}
-        {error.startsWith("Couldn't generate") && <button className="link small" onClick={() => void generateTest()}>Retry</button>}
+        {error.startsWith("Couldn't generate") && <button className="link small" disabled={busy || generating} onClick={() => void generateTest()}>Retry</button>}
       </div>}
     </div>
   );
