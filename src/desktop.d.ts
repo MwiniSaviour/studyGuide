@@ -171,7 +171,7 @@ interface StudyGuideAi {
   localRoute(request: { baseUrl: string; model: string; question: string; documents: { id: string; name: string }[] }): Promise<{ ok: boolean; names?: string[]; error?: string }>;
   hfScan(query: string, maxBytes?: number): Promise<{ ok: boolean; models?: { id: string; downloads: number; size: number; ollamaCompatible: boolean }[]; error?: string }>;
   hfPull(id: string): Promise<{ ok: boolean; error?: string }>;
-  ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local" | "bundled"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number;
+  ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local" | "bundled"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number; maxOutputTokens?: number;
     /** Data URL of the selected image region (data:image/...;base64). Only Gemini, OpenRouter and custom endpoints can inspect it. */
     image?: string; document: { name: string; text: string; truncated: boolean; recognized: boolean;
       /** Study activity requested by the renderer; removed from the reference text by the prompt builder. */

@@ -1,15 +1,20 @@
 export const minSpeechMs = 250;
-export const silenceMs = 700;
+export const silenceMs = 1400;
 export const maxTurnMs = 30_000;
 export const preSpeechMs = 300;
 export const absoluteFloor = 0.006;
 export const floorMultiplier = 3.5;
+export const hangMultiplier = 2;
 
 const slowUp = 0.002;
 
 export interface VadFrame {
   rms: number;
   at: number;
+}
+
+export interface VadOptions {
+  silenceMs?: number;
 }
 
 export type VadState = "silence" | "speech";
@@ -25,8 +30,15 @@ export interface Vad {
   reset(): void;
 }
 
-export function createVad(): Vad {
+const speechThreshold = (level: number) => Math.max(level * floorMultiplier, absoluteFloor);
+const hangThreshold = (level: number) => Math.max(level * hangMultiplier, absoluteFloor);
+
+export function createVad(options: VadOptions = {}): Vad {
+  const configured = options.silenceMs;
+  const endpointMs =
+    typeof configured === "number" && Number.isFinite(configured) && configured > 0 ? configured : silenceMs;
   let floor = absoluteFloor;
+  let hangFloor = absoluteFloor;
   let speechMs = 0;
   let quietMs = 0;
   let started = false;
@@ -35,6 +47,7 @@ export function createVad(): Vad {
 
   const reset = () => {
     floor = absoluteFloor;
+    hangFloor = absoluteFloor;
     speechMs = 0;
     quietMs = 0;
     started = false;
@@ -51,14 +64,14 @@ export function createVad(): Vad {
 
       if (rms < floor) floor = rms;
       else floor += (rms - floor) * slowUp;
-      const threshold = Math.max(floor * floorMultiplier, absoluteFloor);
 
       if (!started) {
-        if (rms >= threshold) {
+        if (rms >= speechThreshold(floor)) {
           speechMs += elapsed;
           if (speechMs >= minSpeechMs) {
             started = true;
             startedAt = at;
+            hangFloor = floor;
             quietMs = 0;
             return { state: "speech", reason: "start" };
           }
@@ -69,9 +82,12 @@ export function createVad(): Vad {
         return dropped ? { state: "silence", reason: "short" } : { state: "silence" };
       }
 
-      if (rms >= threshold) {
-        speechMs += elapsed;
+      // The hang floor only follows the noise down during a turn; a slow-up would otherwise
+      // chase trailing syllables and cut them off while the speaker is still talking.
+      hangFloor = Math.min(hangFloor, floor);
+      if (rms >= hangThreshold(hangFloor)) {
         quietMs = 0;
+        speechMs += elapsed;
       } else {
         quietMs += elapsed;
       }
@@ -80,7 +96,7 @@ export function createVad(): Vad {
         reset();
         return { state: "silence", reason: "max-turn" };
       }
-      if (quietMs >= silenceMs) {
+      if (quietMs >= endpointMs) {
         reset();
         return { state: "silence", reason: "end" };
       }

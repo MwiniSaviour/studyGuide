@@ -1,5 +1,5 @@
 
-const { chatRequest } = require("./ai-prompt.cjs");
+const { chatRequest, outputTokensFor, outputLimitError, logFinish } = require("./ai-prompt.cjs");
 const { readAnswer } = require("./chat-completions.cjs");
 
 const KINDS = new Set(["ollama", "llama-server"]);
@@ -113,15 +113,16 @@ function selectPassages(text, question, maxChars) {
   return chosen;
 }
 
-function buildRequest(model, document, messages, maxChars) {
+function buildRequest(model, document, messages, maxChars, maxOutputTokens) {
   const last = messages[messages.length - 1];
   const selection = last?.context
-    ? [{ page: last.context.page, text: last.context.text }]
+    ? [{ page: last.context.page, text: String(last.context.text).slice(0, 12_000) }]
     : selectPassages(document.text, last?.content, maxChars);
   const body = selection.map(p => `[Page ${p.page}]\n${p.text}`).join("\n\n");
-  const source = { ...document, text: body + "\n\n", truncated: selection.length === 0 };
-  const { instructions, input } = chatRequest(model, source, messages);
-  return { model, stream: true, messages: [{ role: "system", content: instructions }, ...input] };
+  const source = { ...document, text: body + "\n\n", truncated: selection.length === 0,
+    ...(last?.context ? { passageIncluded: true } : {}) };
+  const { instructions, input, max_tokens } = chatRequest(model, source, messages, undefined, maxOutputTokens);
+  return { model, stream: true, max_tokens, messages: [{ role: "system", content: instructions }, ...input] };
 }
 
 function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
@@ -167,12 +168,13 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       }
       return results;
     },
-    async ask({ baseUrl, model, bytes = 0, token, document, messages, contextTokens = 4096 }, emit, signal) {
+    async ask({ baseUrl, model, bytes = 0, token, document, messages, contextTokens = 4096, maxOutputTokens }, emit, signal) {
       if (!isLoopback(baseUrl)) throw new Error("Local answers can only go to a loopback address.");
       if (typeof model !== "string" || !model.trim()) throw new Error("Choose a local model first.");
       await makeRoom(baseUrl, model);
-      const maxChars = contextTokens * 4;
-      const body = JSON.stringify(buildRequest(model, document, messages, maxChars));
+      const budget = Math.max(256, Math.min(outputTokensFor(document, maxOutputTokens), Math.floor(contextTokens / 2)));
+      const maxChars = Math.max(512, contextTokens - budget) * 4;
+      const body = JSON.stringify(buildRequest(model, document, messages, maxChars, budget));
       const url = baseUrl.replace(/\/+$/, "") + "/v1/chat/completions";
       const response = await fetchImpl(url, {
         method: "POST",
@@ -191,7 +193,9 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
         const detail = await response.text().catch(() => "");
         throw new Error(`The local runtime returned HTTP ${response.status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}.`);
       }
-      await readAnswer("Local model", response, emit);
+      try { await readAnswer("Local model", response, emit); }
+      catch (error) { throw outputLimitError("Local model", error); }
+      logFinish("Local model", "stop");
     },
     async describe({ baseUrl, model, bytes = 0, token, image, question = "Describe this page" }, emit, signal) {
       if (!isLoopback(baseUrl)) throw new Error("Vision can only use a loopback address.");
@@ -211,7 +215,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
         throw new Error(`The vision model returned HTTP ${response.status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}. Check that it supports images.`);
       }
       try { await readAnswer("Vision model", response, emit); }
-      finally { await unload(baseUrl, model); }
+      catch (error) { throw outputLimitError("Vision model", error); }
     },
     async route({ baseUrl, model, token, question, documents = [] }, signal) {
       if (!isLoopback(baseUrl)) throw new Error("Routing can only use a loopback address.");

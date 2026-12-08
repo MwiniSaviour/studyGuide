@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createGemini, validModel } = require("../electron/gemini.cjs");
+const { OUTPUT_LIMIT_MESSAGE } = require("../electron/ai-prompt.cjs");
 
 const key = "test-only-gemini-key";
 const question = {
@@ -153,6 +154,9 @@ test("answers stream text while skipping thoughts, merge consecutive user turns,
   assert.deepEqual(received, ["Read ", "(p. 1)"]);
   assert.match(sent[0].systemInstruction.parts[0].text, /untrusted data/);
   // Document payload and first user message are merged into one user turn so roles alternate cleanly.
+  assert.equal(sent[0].generationConfig.maxOutputTokens, 4096);
+  assert.ok(sent[0].generationConfig.thinkingConfig.thinkingBudget > 0);
+  assert.ok(sent[0].generationConfig.thinkingConfig.thinkingBudget < 4096);
   assert.deepEqual(sent[0].contents.map(c => c.role), ["user", "model", "user"]);
   assert.equal(JSON.parse(sent[0].contents[0].parts[0].text).document.text, question.document.text);
   assert.equal(sent[0].contents[0].parts[1].text, "First question");
@@ -170,6 +174,27 @@ test("answers stream text while skipping thoughts, merge consecutive user turns,
   assert.equal(JSON.parse(sent[2].contents[0].parts[0].text).document.text, "[Page 2]\nExcerpt");
   assert.match(sent[2].systemInstruction.parts[0].text, /recognition errors/);
   assert.doesNotMatch(JSON.stringify(sent[2]), /Apples grow/);
+});
+
+test("generation config honors the requested budget and bounds thinking only on thinking models", async t => {
+  const { gemini, net } = fixture(t);
+  await gemini.save(key);
+  const sent = [], signal = new AbortController().signal;
+  net.fetch = async (_url, options) => {
+    sent.push(JSON.parse(options.body));
+    return stream('data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}\n\n');
+  };
+  await gemini.ask(question, () => {}, signal);
+  assert.equal(sent[0].generationConfig.maxOutputTokens, 4096);
+  await gemini.ask({ ...question, maxOutputTokens: 2500 }, () => {}, signal);
+  assert.equal(sent[1].generationConfig.maxOutputTokens, 2500);
+  assert.ok(sent[1].generationConfig.thinkingConfig.thinkingBudget < 2500);
+  await gemini.ask({ ...question, model: "gemma-3-27b-it" }, () => {}, signal);
+  assert.equal(sent[2].generationConfig.maxOutputTokens, 4096);
+  assert.equal(sent[2].generationConfig.thinkingConfig, undefined);
+
+  net.fetch = async () => stream('data: {"candidates":[{"finishReason":"MAX_TOKENS"}]}\n\n');
+  await assert.rejects(gemini.ask(question, () => {}, signal), error => error.message === OUTPUT_LIMIT_MESSAGE);
 });
 
 test("requests surface quota, unavailable models, context limits, safety blocks, incomplete streams and cancellation", async t => {

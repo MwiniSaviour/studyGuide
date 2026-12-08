@@ -92,6 +92,13 @@ describe("SentenceSplitter", () => {
   it("drops an unterminated think block", () => {
     expect(run(["<think>never finished..."])).toEqual([]);
   });
+
+  it("cleans currency, math and symbols in streamed sentences", () => {
+    expect(run(["Costs $5 & more #2. Next."])).toEqual([
+      "Costs 5 dollars and more number 2.",
+      "Next.",
+    ]);
+  });
 });
 
 describe("speakableText", () => {
@@ -109,5 +116,13 @@ describe("speakableText", () => {
     ]) {
       expect(speakableText(text)).toBe(text.replace(/ 😊$/, ""));
     }
+  });
+
+  it("speaks currency, math and symbols without a raw dollar sign", () => {
+    expect(speakableText("Only $5")).toBe("Only 5 dollars");
+    expect(speakableText("$x^2$")).toBe("x squared");
+    expect(speakableText("\\(\\frac{1}{2}\\)")).toBe("1 over 2");
+    expect(speakableText("a & b #1")).toBe("a and b number 1");
+    expect(speakableText("no dollar $ here")).toBe("no dollar here");
   });
 });

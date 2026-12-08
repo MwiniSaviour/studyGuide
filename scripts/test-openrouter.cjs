@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createOpenRouter } = require("../electron/openrouter.cjs");
+const { OUTPUT_LIMIT_MESSAGE } = require("../electron/ai-prompt.cjs");
 
 const key = "test-only-example-key";
 const question = { model: "fixture/reader", document: { name: "Example.pdf", text: "[Page 1] A sample", truncated: false },
@@ -98,6 +99,46 @@ test("answers stream page-marked content, selection questions omit other pages, 
   assert.equal(JSON.parse(sent[2].messages[1].content).document.text, "[Page 2]\nExcerpt");
   assert.match(sent[2].messages[0].content, /recognition errors/);
   assert.doesNotMatch(JSON.stringify(sent[2]), /Apples grow/);
+});
+
+test("request bodies carry the default, requested and structured output budgets", async t => {
+  const { router, net } = fixture(t);
+  await router.save(key);
+  const sent = [];
+  net.fetch = async (_url, options) => {
+    sent.push(JSON.parse(options.body));
+    return stream('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n', "data: [DONE]\n\n");
+  };
+  const signal = new AbortController().signal;
+  await router.ask(question, () => {}, signal);
+  assert.equal(sent[0].max_tokens, 4096);
+  await router.ask({ ...question, maxOutputTokens: 2500 }, () => {}, signal);
+  assert.equal(sent[1].max_tokens, 2500);
+  const scored = { ...question, document: { ...question.document,
+    responseFormat: { kind: "score", questionId: "q1", rubricId: "coem" } } };
+  await router.ask(scored, () => {}, signal);
+  assert.ok(sent[2].max_tokens > 4096);
+});
+
+test("truncation is distinct from a context-length error and cloud context stays bounded", async t => {
+  const { router, net } = fixture(t);
+  await router.save(key);
+  const sent = [], signal = new AbortController().signal;
+  net.fetch = async (_url, options) => {
+    sent.push(JSON.parse(options.body));
+    return stream('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n', "data: [DONE]\n\n");
+  };
+  await router.ask({ ...question, document: { ...question.document, truncated: true,
+    text: "[Page 1]\n" + "x".repeat(400_000) } }, () => {}, signal);
+  assert.ok(JSON.parse(sent[0].messages[1].content).document.text.length < 400_000);
+  await router.ask({ ...question, messages: [{ ...question.messages[0], context: { text: "y".repeat(20_000), page: 2 } }] }, () => {}, signal);
+  assert.equal(JSON.parse(sent[1].messages[1].content).document.text, `[Page 2]\n${"y".repeat(12_000)}`);
+  assert.doesNotMatch(JSON.stringify(sent[1]), /selectedPassage/);
+
+  net.fetch = async () => stream('data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"length"}]}\n\n');
+  await assert.rejects(router.ask(question, () => {}, signal), (error) => error.message === OUTPUT_LIMIT_MESSAGE);
+  net.fetch = async () => Response.json({ error: { message: "maximum context length exceeded" } }, { status: 400 });
+  await assert.rejects(router.ask(question, () => {}, signal), /context exceed/);
 });
 
 test("requests surface billing, unavailable models, context limits, incomplete streams and cancellation", async t => {

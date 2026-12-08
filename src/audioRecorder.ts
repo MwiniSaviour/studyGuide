@@ -9,6 +9,7 @@ export interface RecordingOptions {
   deviceId?: string;
   onLevel?: (level: number) => void;
   onSilence?: () => void;
+  silenceMs?: number;
 }
 
 export const VAD_MIN_SPEECH_MS = minSpeechMs;
@@ -49,7 +50,7 @@ function wavBlob(chunks: Float32Array[], sampleRate: number) {
 }
 
 /** Records mono PCM, keeps 300 ms before speech starts and drops fragments under 250 ms. */
-export async function startVoiceRecording({ deviceId, onLevel, onSilence }: RecordingOptions): Promise<VoiceRecording> {
+export async function startVoiceRecording({ deviceId, onLevel, onSilence, silenceMs: endpoint }: RecordingOptions): Promise<VoiceRecording> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("Microphone access isn't available here.");
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
@@ -65,7 +66,7 @@ export async function startVoiceRecording({ deviceId, onLevel, onSilence }: Reco
   const processor = context.createScriptProcessor(4096, 1, 1);
   const silence = context.createGain();
   silence.gain.value = 0;
-  const vad = createVad();
+  const vad = createVad({ silenceMs: endpoint });
   const preBuffer: Float32Array[] = [];
   const speech: Float32Array[] = [];
   let capturing = false;

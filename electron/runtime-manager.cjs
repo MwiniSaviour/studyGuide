@@ -6,7 +6,7 @@ const { spawn: defaultSpawn, spawnSync } = require("node:child_process");
 const { MISSING_RUNTIME_ERROR, friendlySpawnError } = require("./runtime-download.cjs");
 
 const DEFAULT_TIMEOUT = 120_000;
-const DEFAULT_IDLE = 10 * 60_000;
+const DEFAULT_IDLE = 30 * 60_000;
 
 function killProcessTree(current, platform = process.platform, spawnSyncImpl = spawnSync) {
   if (!current || current.exitCode != null) return false;
@@ -185,4 +185,4 @@ function createRuntimeManager({
   };
 }
 
-module.exports = { binaryPath, buildArgs, freePort, killProcessTree, createRuntimeManager };
+module.exports = { binaryPath, buildArgs, freePort, killProcessTree, createRuntimeManager, DEFAULT_IDLE };

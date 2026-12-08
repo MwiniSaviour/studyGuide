@@ -1,5 +1,5 @@
 const fs = require("node:fs");
-const { chatRequest } = require("./ai-prompt.cjs");
+const { chatRequest, outputLimitError, logFinish } = require("./ai-prompt.cjs");
 const { cloudDocument } = require("./cloud-context.cjs");
 const { providerError: sharedError, readAnswer, secureStorageAvailable, serial } = require("./chat-completions.cjs");
 
@@ -67,15 +67,17 @@ function createOpenRouter({ net, safeStorage, file, writeAtomic }) {
         .map(m => ({ id: m.id, name: typeof m.name === "string" ? m.name.slice(0, 160) : m.id,
           contextLength: Number.isSafeInteger(m.context_length) && m.context_length > 0 ? m.context_length : null }));
     },
-    ask: async ({ model, document, messages, image }, emit, signal) => {
+    ask: async ({ model, document, messages, image, maxOutputTokens }, emit, signal) => {
       if (!validModel(model)) throw new Error("Choose an OpenRouter model in Settings.");
-      const { instructions, input } = chatRequest(model, cloudDocument(document, messages), messages, image);
+      const { instructions, input, max_tokens } = chatRequest(model, cloudDocument(document, messages), messages, image, maxOutputTokens);
       // Small-context endpoints can otherwise silently drop the middle of the document.
-      const body = JSON.stringify({ model, messages: [{ role: "system", content: instructions }, ...input], stream: true,
+      const body = JSON.stringify({ model, messages: [{ role: "system", content: instructions }, ...input], stream: true, max_tokens,
         plugins: [{ id: "context-compression", enabled: false }] });
       const timer = AbortSignal.timeout(5 * 60_000);
       const response = await request("/chat/completions", await credential(), { method: "POST", body, signal: AbortSignal.any([signal, timer]) });
-      await readAnswer(NAME, response, emit);
+      try { await readAnswer(NAME, response, emit); }
+      catch (error) { throw outputLimitError(NAME, error); }
+      logFinish(NAME, "stop");
     },
   };
 }

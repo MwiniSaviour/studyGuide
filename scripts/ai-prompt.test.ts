@@ -1,8 +1,13 @@
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
-const { chatRequest, examInstructionsFor } = require("../electron/ai-prompt.cjs");
+const { chatRequest, examInstructionsFor, clampOutputTokens, validOutputTokens, outputTokensFor, outputLimitError, OUTPUT_LIMIT_MESSAGE } = require("../electron/ai-prompt.cjs");
+const { cloudDocument } = require("../electron/cloud-context.cjs");
+
+const doc = { name: "notes.pdf", text: "[Page 1]\nA cell is the smallest unit of life.\n\n", truncated: false, recognized: false };
+const turn = { role: "user", content: "What is a cell?" };
 
 describe("answer instructions", () => {
   const request = chatRequest("qwen2.5:1.5b", { name: "notes.pdf", text: "[Page 1]\nA cell is the smallest unit of life.\n\n", truncated: false, recognized: false },
@@ -36,5 +41,85 @@ describe("answer instructions", () => {
 
   it("keeps document data untrusted", () => {
     expect(request.instructions).toMatch(/untrusted data/i);
+  });
+});
+
+describe("output budgets", () => {
+  it("defaults chat requests to 4096 tokens and gives exam and score formats more room", () => {
+    expect(chatRequest("m", doc, [turn]).max_tokens).toBe(4096);
+    const exam = { ...doc, responseFormat: { kind: "exam", mode: "quiz", examType: "basic", count: 5 } };
+    const score = { ...doc, responseFormat: { kind: "score", questionId: "q1", rubricId: "coem" } };
+    expect(chatRequest("m", exam, [turn]).max_tokens).toBeGreaterThan(4096);
+    expect(chatRequest("m", score, [turn]).max_tokens).toBeGreaterThan(4096);
+  });
+
+  it("honors and clamps the requested output budget", () => {
+    expect(clampOutputTokens(2500)).toBe(2500);
+    expect(clampOutputTokens(10)).toBe(1024);
+    expect(clampOutputTokens(99_999)).toBe(16384);
+    expect(clampOutputTokens("2500")).toBeNull();
+    expect(validOutputTokens(2500)).toBe(true);
+    expect(validOutputTokens(10)).toBe(false);
+    expect(validOutputTokens(99_999)).toBe(false);
+    expect(outputTokensFor(doc, 2500)).toBe(2500);
+    expect(chatRequest("m", doc, [turn], undefined, 2500).max_tokens).toBe(2500);
+  });
+
+  it("maps output-limit stream errors without swallowing context-length errors", () => {
+    const truncated = outputLimitError("Fixture", new Error("The model reached its output limit. Ask for a shorter answer."));
+    expect(truncated.message).toBe(OUTPUT_LIMIT_MESSAGE);
+    expect(truncated.message).toMatch(/shorter answer or increase the response length setting/);
+    const context = new Error("This question and its context exceed the model’s limit.");
+    expect(outputLimitError("Fixture", context)).toBe(context);
+  });
+});
+
+describe("bounded cloud context", () => {
+  it("includes web sources once, as data rather than instructions", () => {
+    const source = { title: "A source", url: "https://example.com/article", snippet: "Supporting detail" };
+    const request = chatRequest("m", { ...doc, webSources: [source] }, [turn]);
+    expect(JSON.stringify(request).split(source.url)).toHaveLength(2);
+    expect(request.instructions).toMatch(/Web Sources are supporting context/);
+    expect(request.instructions).not.toContain(source.url);
+    expect(JSON.parse(request.input[1].content)).toEqual({ webSources: [source] });
+  });
+
+  it("sends a highlighted passage once, as document text", () => {
+    const context = { text: "Excerpt from the page", page: 1 };
+    const scoped = cloudDocument(doc, [{ ...turn, context }]);
+    const request = chatRequest("m", scoped, [{ ...turn, context }]);
+    expect(JSON.parse(request.input[0].content).document.text).toBe("[Page 1]\nExcerpt from the page");
+    expect(JSON.stringify(request.input)).not.toContain("selectedPassage");
+    expect(request.input[1].content).toBe(turn.content);
+  });
+
+  it("keeps selectedPassage when the passage is not already in the document", () => {
+    const context = { text: "An outside excerpt", page: 7 };
+    const request = chatRequest("m", doc, [{ ...turn, context }]);
+    expect(JSON.parse(request.input[1].content)).toEqual({ question: turn.content, selectedPassage: context });
+  });
+
+  it("caps explicit highlights and full documents before they reach the request", () => {
+    const highlight = "h".repeat(20_000);
+    const scoped = cloudDocument(doc, [{ ...turn, context: { text: highlight, page: 2 } }]);
+    expect(scoped.text).toBe(`[Page 2]\n${"h".repeat(12_000)}`);
+    expect(scoped.passageIncluded).toBe(true);
+
+    const big = "[Page 1]\n" + "x".repeat(400_000);
+    const full = cloudDocument({ ...doc, text: big }, [turn]);
+    expect(full.text.length).toBeLessThan(big.length / 2);
+    expect(full.text).toContain("[Page 1]");
+    expect(full.truncated).toBe(true);
+  });
+});
+
+describe("settings field", () => {
+  it("binds Response length to studyguide:ai-max-output with a 1024-16384 range", () => {
+    const source = readFileSync(new URL("../src/SettingsDialog.tsx", import.meta.url), "utf8");
+    expect(source).toContain('"studyguide:ai-max-output"');
+    expect(source).toContain("DEFAULT_MAX_OUTPUT = 4096");
+    expect(source).toContain("MIN_MAX_OUTPUT = 1024");
+    expect(source).toContain("MAX_MAX_OUTPUT = 16384");
+    expect(source).toContain('aria-label="Response length"');
   });
 });

@@ -1,11 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import { copyText } from "./clipboard";
 import type { PDFDocumentProxy } from "./pdf";
 import { getAiHistory, getRecent, saveAiHistory } from "./recent";
 import { ocrSession } from "./lib/ocr";
-import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedLocalModel, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, savedWebSearchMode, saveAiPreference, saveLocalModel, saveMode, saveVisionEnabled, saveWebSearchMode, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
+import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedLocalModel, savedMaxOutputTokens, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, savedWebSearchMode, saveAiPreference, saveLocalModel, saveMode, saveVisionEnabled, saveWebSearchMode, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
 import { effectiveWebMode, nextWebSearchMode, webSearchUnavailable } from "./webSearch";
 import { getVisualNotes, listAiConversations, onStoredDataCleared, saveVisualNotes } from "./recent";
 import { capNotes, mergeStoredVisualNotes, pageOrder, renderPageImage, visibleNotes, type VisualNote } from "./visualNotes";
@@ -331,6 +331,93 @@ function CopyResponse({ text }: { text: string }) {
   );
 }
 
+export const SPEECH_HOLD_MS = 250;
+const SPEECH_ENVELOPE_BUCKETS = 40;
+const SPEECH_BUFFER_CACHE_LIMIT = 4;
+
+export function rmsEnvelope(samples: ArrayLike<number>, buckets = SPEECH_ENVELOPE_BUCKETS): number[] {
+  if (!samples.length || buckets <= 0) return [];
+  const size = Math.max(1, Math.floor(samples.length / buckets));
+  const envelope: number[] = [];
+  for (let bucket = 0; bucket < buckets; bucket += 1) {
+    const start = bucket * size;
+    const end = Math.min(samples.length, start + size);
+    let energy = 0;
+    for (let index = start; index < end; index += 1) energy += samples[index] * samples[index];
+    envelope.push(Math.min(1, Math.sqrt(energy / Math.max(1, end - start)) * 8));
+  }
+  return envelope;
+}
+
+export function speakingLevelAt(envelope: number[], progress: number): number {
+  if (!envelope.length) return 0;
+  const value = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
+  return envelope[Math.min(envelope.length - 1, Math.floor(value * envelope.length))] ?? 0;
+}
+
+export function stopSpeechPlayback(
+  pending: { current: (() => void) | null },
+  audio: { current: HTMLAudioElement | null },
+  setStatus: (status: string) => void,
+  setLevel: (level: number) => void,
+) {
+  const resolve = pending.current;
+  pending.current = null;
+  resolve?.();
+  const element = audio.current;
+  if (element) {
+    element.pause();
+    audio.current = null;
+  }
+  setStatus("");
+  setLevel(0);
+}
+
+export function MicChip({ listening, disabled, holdMs = SPEECH_HOLD_MS, onToggle, onPressStart, onPressEnd }: {
+  listening: boolean;
+  disabled?: boolean;
+  holdMs?: number;
+  onToggle: () => void;
+  onPressStart: () => void;
+  onPressEnd: () => void;
+}) {
+  const timer = useRef<number | null>(null);
+  const holding = useRef(false);
+  const suppressClick = useRef(false);
+  const clearTimer = () => {
+    if (timer.current === null) return;
+    window.clearTimeout(timer.current);
+    timer.current = null;
+  };
+  const beginHold = () => { holding.current = true; suppressClick.current = true; onPressStart(); };
+  const endHold = () => {
+    clearTimer();
+    if (!holding.current) return;
+    holding.current = false;
+    onPressEnd();
+  };
+  useEffect(() => () => clearTimer(), []);
+  return <button type="button" className={`composer-chip ${listening ? "listening" : ""}`}
+    aria-label="Voice input" title="Hold to record, or click to start and stop"
+    disabled={disabled}
+    onPointerDown={(event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (disabled || event.button !== 0) return;
+      clearTimer();
+      holding.current = false;
+      suppressClick.current = false;
+      timer.current = window.setTimeout(beginHold, holdMs);
+    }}
+    onPointerUp={endHold}
+    onPointerLeave={endHold}
+    onPointerCancel={endHold}
+    onClick={() => {
+      if (suppressClick.current) { suppressClick.current = false; return; }
+      onToggle();
+    }}>
+    <Icon name="mic" size={15} />
+  </button>;
+}
+
 // Failed and empty answers aren't kept; a study card is worth keeping even when its label is short.
 const storedMessages = (messages: Message[]) =>
   messages.filter((m) => !m.error && (m.content || m.interaction))
@@ -346,13 +433,36 @@ function transcriptOf(interaction: StudyInteraction): string {
   return studyInteractionTranscript(interaction);
 }
 
+export const MAX_HISTORY_TURNS = 12;
+export const MAX_HISTORY_TURN_CHARS = 2_000;
+export const MAX_TRANSCRIPT_CHARS = 2_000;
+export const MAX_HIGHLIGHT_CHARS = 12_000;
+
+function cap(text: string, limit: number): string {
+  return text.length > limit ? text.slice(0, limit) : text;
+}
+
+export function clampHighlight(text: string): string {
+  return cap(text, MAX_HIGHLIGHT_CHARS);
+}
+
+export function outputBudgetForAsk(): { maxOutputTokens: number } {
+  return { maxOutputTokens: savedMaxOutputTokens() };
+}
+
 // The model sees the generated questions, answers and recorded results as plain text appended to the assistant turn.
 // User turns, including the repair turn, stay exactly as the user wrote them.
-function chatHistory(messages: Message[]): AiMessage[] {
-  return messages.filter((m) => !m.error && (m.content || m.interaction)).map((m) => {
-    const transcript = m.interaction ? transcriptOf(m.interaction) : "";
-    const content = m.content ? (transcript ? `${m.content}\n\n${transcript}` : m.content) : transcript;
-    return { role: m.role, content, ...(m.context ? { context: m.context } : {}) };
+export function chatHistory(messages: Message[]): AiMessage[] {
+  const turns = messages.filter((m) => !m.error && (m.content || m.interaction)).slice(-MAX_HISTORY_TURNS);
+  let newestContext = -1;
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    if (turns[index].context?.text) { newestContext = index; break; }
+  }
+  return turns.map((m, index) => {
+    const transcript = m.interaction ? cap(transcriptOf(m.interaction), MAX_TRANSCRIPT_CHARS) : "";
+    const content = cap(m.content ? (transcript ? `${m.content}\n\n${transcript}` : m.content) : transcript, MAX_HISTORY_TURN_CHARS);
+    const context = index === newestContext && m.context?.text ? { text: cap(m.context.text, MAX_HIGHLIGHT_CHARS), page: m.context.page } : undefined;
+    return { role: m.role, content, ...(context ? { context } : {}) };
   });
 }
 
@@ -665,12 +775,16 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const voiceInterimRef = useRef("");
   const speechQueue = useRef<Promise<void>>(Promise.resolve());
   const speechToken = useRef(0);
+  const speechResolve = useRef<(() => void) | null>(null);
+  const speechFrame = useRef<number | null>(null);
+  const speechBuffers = useRef(new Map<string, AudioBuffer>());
   const speechWarmed = useRef(false);
   const voiceStream = useRef<{ id: string; splitter: SentenceSplitter } | null>(null);
   const voiceStreamStarted = useRef(false);
   const voiceHandled = useRef(false);
   const [voiceStatus, setVoiceStatus] = useState("");
   const [voiceLevel, setVoiceLevel] = useState(0);
+  const [speechLevel, setSpeechLevel] = useState(0);
   const [voiceSetup, setVoiceSetup] = useState(false);
   const [voiceDownload, setVoiceDownload] = useState<{ kind: "asr" | "tts"; at: number; total: number } | null>(null);
   const [voiceChat, setVoiceChat] = useState(() => readSetting(VOICE_CHAT_KEY) === "1");
@@ -1235,7 +1349,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const prior = options?.prior ?? messagesRef.current;
     const turn: Message = options?.turn ?? { role: "user", content: question.trim(), ...(context ? { context } : {}) };
     const prompt = turn.content;
-    const turnContext = turn.context ?? context;
+    const rawContext = turn.context ?? context;
+    const turnContext = rawContext?.text ? { ...rawContext, text: clampHighlight(rawContext.text) } : rawContext;
     const history = chatHistory([...prior, turn]);
     const intent = detectStudyIntent(prompt);
     const responseFormat = intent ? { kind: intent, count: studyQuestionCountFor(prompt) } : undefined;
@@ -1328,12 +1443,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }
       if (preparing.current !== id) return;
       preparing.current = null;
-      const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
+      const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> & { maxOutputTokens?: number } = {
         provider: askProvider, model,
         image: imageData || undefined,
         baseUrl: mode === "offline" && runtimeChoice === "ollama" ? localModel?.baseUrl : undefined,
         bytes: mode === "offline" ? (runtimeChoice === "bundled" ? offline?.model?.sizeBytes : localModel?.bytes) : undefined,
         contextTokens: mode === "offline" ? 4096 : undefined,
+        maxOutputTokens: outputBudgetForAsk().maxOutputTokens,
         document: { name: docName, ...document, ...(responseFormat ? { responseFormat } : {}) },
         webSearch: { mode: effectiveWebModeValue, query: prompt },
       };
@@ -1516,10 +1632,44 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     } catch { speechWarmed.current = false; }
   };
 
+  const stopSpeechFrame = () => {
+    if (speechFrame.current === null) return;
+    cancelAnimationFrame(speechFrame.current);
+    speechFrame.current = null;
+  };
+
+  const startSpeechEnvelope = async (key: string, base64: string, audio: HTMLAudioElement, token: number) => {
+    let buffer = speechBuffers.current.get(key);
+    if (!buffer && window.AudioContext) {
+      try {
+        const context = new AudioContext();
+        const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+        buffer = await context.decodeAudioData(bytes.buffer as ArrayBuffer);
+        void context.close().catch(() => {});
+        if (speechBuffers.current.size >= SPEECH_BUFFER_CACHE_LIMIT) {
+          const oldest = speechBuffers.current.keys().next().value;
+          if (oldest) speechBuffers.current.delete(oldest);
+        }
+        speechBuffers.current.set(key, buffer);
+      } catch { buffer = undefined; }
+    }
+    if (token !== speechToken.current) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { setSpeechLevel(0.55); return; }
+    const envelope = buffer ? rmsEnvelope(buffer.getChannelData(0)) : [];
+    const tick = () => {
+      if (token !== speechToken.current) return;
+      const progress = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.currentTime / audio.duration : 0;
+      setSpeechLevel(speakingLevelAt(envelope, progress));
+      speechFrame.current = requestAnimationFrame(tick);
+    };
+    tick();
+  };
+
   const playSpeech = async (text: string, token: number) => {
     const clean = speakable(text);
     if (!clean || token !== speechToken.current) return;
     setVoiceStatus("Speaking…");
+    setSpeechLevel(0);
     try {
       const lowMemory = ((navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8) < 8;
       const result = lowMemory ? undefined : await ai?.speakText?.(clean);
@@ -1527,22 +1677,36 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (result?.ok && result.audio) {
         const audio = new Audio(`data:${result.mime ?? "audio/wav"};base64,${result.audio}`);
         voiceAudio.current = audio;
+        void startSpeechEnvelope(clean, result.audio, audio, token);
         await new Promise<void>(resolve => {
-          audio.onended = () => resolve();
-          audio.onerror = () => resolve();
-          void audio.play().catch(() => resolve());
+          const finish = () => {
+            if (speechResolve.current === finish) speechResolve.current = null;
+            resolve();
+          };
+          speechResolve.current = finish;
+          audio.onended = finish;
+          audio.onerror = finish;
+          void audio.play().catch(() => finish());
         });
         if (voiceAudio.current === audio) voiceAudio.current = null;
       } else {
+        setSpeechLevel(0.5);
         await new Promise<void>(resolve => {
+          const finish = () => {
+            if (speechResolve.current === finish) speechResolve.current = null;
+            resolve();
+          };
+          speechResolve.current = finish;
           const utterance = new SpeechSynthesisUtterance(clean);
-          utterance.onend = () => resolve();
-          utterance.onerror = () => resolve();
+          utterance.onend = finish;
+          utterance.onerror = finish;
           speechSynthesis.speak(utterance);
         });
       }
     } finally {
-      if (token === speechToken.current) setVoiceStatus("");
+      stopSpeechFrame();
+      speechResolve.current = null;
+      if (token === speechToken.current) { setVoiceStatus(""); setSpeechLevel(0); }
     }
   };
 
@@ -1587,13 +1751,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
 
   const stopVoice = async () => {
     speechToken.current += 1;
+    stopSpeechFrame();
+    stopSpeechPlayback(speechResolve, voiceAudio, setVoiceStatus, setSpeechLevel);
     speechQueue.current = Promise.resolve();
     voiceStream.current = null;
     voiceStreamStarted.current = false;
     voiceHandled.current = true;
     releaseVoice();
-    voiceAudio.current?.pause();
-    voiceAudio.current = null;
     speechSynthesis.cancel();
     try { await ai?.speechStop?.(); } catch { /* The provider may already be stopped. */ }
   };
@@ -2128,9 +2292,18 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
                   {Array.from({ length: 7 }, (_, index) => <span key={index} style={{ animationDelay: `${index * 0.08}s` }} />)}
                 </div>
               )}
+              {voiceStatus === "Speaking…" && (
+                <div className="voice-wave speaking" aria-hidden="true" style={{ "--voice-level": speechLevel } as CSSProperties}>
+                  {Array.from({ length: 5 }, (_, index) => <span key={index} style={{ "--bar": index } as CSSProperties} />)}
+                </div>
+              )}
               <span className={`voice-status${voiceInterim ? " interim" : ""}`} role="status" aria-live="polite">
                 {voiceInterim || voiceStatus || (listening ? "Listening…" : voiceChat ? "Voice chat" : "Voice input")}
               </span>
+              {voiceStatus === "Speaking…" && (
+                <button type="button" className="voice-stop interrupt" onClick={() => void stopVoice()}
+                  title="Stop speaking" aria-label="Interrupt speech">Interrupt</button>
+              )}
               {voiceDownload ? (
                 <span className="voice-progress">
                   {voiceDownload.total ? `${Math.min(100, Math.round(voiceDownload.at / voiceDownload.total * 100))}%` : "Starting…"}
@@ -2186,9 +2359,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               onClick={() => saveWebSearchMode(nextWebSearchMode(webMode))}>
               Web {webMode}
             </button>
-            <button type="button" className={`composer-chip ${listening ? "listening" : ""}`} aria-label="Voice input" title="Voice input" onClick={() => void startVoice()}>
-              <Icon name="mic" size={15} />
-            </button>
+            <MicChip listening={listening} onToggle={() => void startVoice()}
+              onPressStart={() => void startVoice()} onPressEnd={() => void finishVoice()} />
             {busy ? (
               <button type="button" className="composer-chip send" onClick={stop} title="Stop" aria-label="Stop">
                 <Icon name="stop" size={15} />

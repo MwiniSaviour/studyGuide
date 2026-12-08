@@ -835,6 +835,15 @@
   0%, 100% { height: 5px; opacity: 0.55; }
   50% { height: 16px; opacity: 1; }
 }
+.voice-wave.speaking span {
+  animation: none;
+  height: calc(4px + var(--voice-level, 0) * 13px);
+  opacity: calc(0.45 + var(--voice-level, 0) * 0.55);
+  transition: height 90ms linear, opacity 90ms linear;
+}
+.voice-wave.speaking span:nth-child(even) {
+  height: calc(4px + var(--voice-level, 0) * 10px);
+}
 .voice-status {
   flex: none;
   color: var(--text);
@@ -877,8 +886,12 @@
   color: var(--text-2);
   font-size: 11px;
 }
-.voice-device + .voice-stop {
+.voice-device + .voice-stop,
+.voice-stop.interrupt {
   margin-left: 0;
+}
+.voice-stop.interrupt {
+  color: var(--accent-text);
 }
 .voice-stop:hover {
   background: var(--hover);
@@ -904,6 +917,11 @@
   .voice-wave span {
     height: 10px;
     animation: none;
+  }
+  .voice-wave.speaking span {
+    height: 11px;
+    opacity: 0.8;
+    transition: none;
   }
 }
 .quick-discuss {

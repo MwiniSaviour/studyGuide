@@ -7,6 +7,8 @@ const ai = require("../electron/ai.cjs");
 const speech = require("../electron/speech.cjs");
 const catalog = require("../electron/model-catalog.cjs");
 const downloader = require("../electron/runtime-download.cjs");
+const local = require("../electron/local-runtime.cjs");
+const runtimeManager = require("../electron/runtime-manager.cjs");
 
 const request = (overrides: Record<string, unknown> = {}) => ({
   id: "answer-1",
@@ -29,6 +31,47 @@ describe("local provider requests", () => {
 
   it("rejects a local request without a loopback endpoint", () => {
     expect(ai.validRequest(request({ baseUrl: "https://example.com" }))).toBe(false);
+  });
+
+  it("accepts a bounded response length and rejects values outside the setting range", () => {
+    expect(ai.validRequest(request({ maxOutputTokens: 2500 }))).toBe(true);
+    expect(ai.validRequest(request({ maxOutputTokens: 10 }))).toBe(false);
+    expect(ai.validRequest(request({ maxOutputTokens: 99_999 }))).toBe(false);
+    expect(ai.validRequest(request({ maxOutputTokens: "2500" }))).toBe(false);
+  });
+});
+
+describe("local output budget", () => {
+  const reply = () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
+      controller.close();
+    },
+  }));
+
+  it("sends the default and requested max_tokens in the local request body", async () => {
+    const fetch = vi.fn(async () => reply());
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    const base = { baseUrl: "http://127.0.0.1:11434", model: "qwen3:1.7b",
+      document: { name: "n.pdf", text: "[Page 1]\ntext", truncated: false, recognized: false },
+      messages: [{ role: "user", content: "question" }] };
+    const signal = new AbortController().signal;
+    await runtime.ask(base, () => {}, signal);
+    expect(JSON.parse(fetch.mock.calls[0][1].body).max_tokens).toBeGreaterThan(0);
+    await runtime.ask({ ...base, maxOutputTokens: 2500 }, () => {}, signal);
+    expect(JSON.parse(fetch.mock.calls[1][1].body).max_tokens).toBeLessThanOrEqual(2500);
+  });
+
+  it("keeps the active model resident after a vision answer", async () => {
+    const fetch = vi.fn(async () => reply());
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    await runtime.describe({ baseUrl: "http://127.0.0.1:11434", model: "vlm", image: "data:image/jpeg;base64,QUJD" },
+      () => {}, new AbortController().signal);
+    expect(fetch.mock.calls.some(call => String(call[0]).endsWith("/api/generate"))).toBe(false);
+  });
+
+  it("keeps the bundled runtime idle for longer than a single answer", () => {
+    expect(runtimeManager.DEFAULT_IDLE).toBeGreaterThanOrEqual(30 * 60_000);
   });
 });
 

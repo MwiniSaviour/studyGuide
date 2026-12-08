@@ -1,5 +1,7 @@
 // Minimal bridge between the studyGuide page and the desktop shell.
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const MIN_OUTPUT_TOKENS = 1024;
+const MAX_OUTPUT_TOKENS = 16384;
 
 contextBridge.exposeInMainWorld("studyGuideDesktop", {
   getPrinters: () => ipcRenderer.invoke("studyguide:printers"),
@@ -108,9 +110,13 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     localRoute: (request) => ipcRenderer.invoke("studyguide:local-route", request),
     hfScan: (query, maxBytes) => ipcRenderer.invoke("studyguide:hf-scan", query, maxBytes),
     hfPull: (id) => ipcRenderer.invoke("studyguide:hf-pull", id),
-    ask: (request) => ipcRenderer.invoke("studyguide:ai-ask", request),
+    ask: (request) => ipcRenderer.invoke("studyguide:ai-ask", {
+      ...request,
+      ...(Number.isSafeInteger(request?.maxOutputTokens)
+        ? { maxOutputTokens: Math.min(MAX_OUTPUT_TOKENS, Math.max(MIN_OUTPUT_TOKENS, request.maxOutputTokens)) } : {}),
+    }),
     cancel: (id) => ipcRenderer.invoke("studyguide:ai-cancel", id),
-    /** Called with { id, type: "delta" | "done" | "error", text?, message?, code?, link? } for every answer. */
+    /** Called with { id, type: "delta" | "done" | "error" | "notice", text?, message?, code?, link? } for every answer. */
     onEvent(callback) {
       const listener = (_e, event) => callback(event);
       ipcRenderer.on("studyguide:ai-event", listener);

@@ -13,7 +13,8 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { chatRequest, claudePrompt, validResponseFormat } = require("./ai-prompt.cjs");
+const { chatRequest, claudePrompt, validResponseFormat, validOutputTokens, OUTPUT_LIMIT_MESSAGE, logFinish } = require("./ai-prompt.cjs");
+const { cloudDocument } = require("./cloud-context.cjs");
 const { createOpenRouter } = require("./openrouter.cjs");
 const { createGemini } = require("./gemini.cjs");
 const { createAgy } = require("./agy.cjs");
@@ -367,8 +368,9 @@ async function chatgptModels() {
     .filter((m) => typeof m.id === "string");
 }
 
-async function askChatGPT({ model, document, messages }, emit, signal) {
-  const body = JSON.stringify(chatRequest(model, document, messages));
+async function askChatGPT({ model, document, messages, maxOutputTokens }, emit, signal) {
+  const { max_tokens, ...responses } = chatRequest(model, cloudDocument(document, messages), messages, undefined, maxOutputTokens);
+  const body = JSON.stringify({ ...responses, max_output_tokens: max_tokens });
   const send = (token) => net.fetch(`${API}/responses`, {
     method: "POST", signal, body,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "text/event-stream" },
@@ -398,11 +400,12 @@ async function askChatGPT({ model, document, messages }, emit, signal) {
       let event;
       try { event = JSON.parse(data); } catch { continue; }
       if (event.type === "response.output_text.delta" && typeof event.delta === "string") emit(event.delta);
-      else if (event.type === "response.completed") completed = true;
+      else if (event.type === "response.completed") { completed = true; logFinish("ChatGPT", event.response?.status ?? "completed"); }
       else if (event.type === "response.failed" || event.type === "error") {
         throw usageError(event.response?.error?.code ?? event.error?.code ?? event.code ?? "", 0);
       } else if (event.type === "response.incomplete") {
-        throw new Error("The answer was cut short. Try a shorter question or a smaller selection.");
+        throw new Error(event.response?.incomplete_details?.reason === "max_output_tokens"
+          ? OUTPUT_LIMIT_MESSAGE : "The answer was cut short. Try a shorter question or a smaller selection.");
       }
     }
   }
@@ -584,6 +587,7 @@ function validRequest(req) {
     && typeof req.model === "string" && req.model.length <= (req.provider === "agy" || req.provider === "gemini" || req.provider === "openrouter" || req.provider === "custom" || req.provider === "local" || req.provider === "bundled" ? 256 : 99)
     && (req.provider !== "local" || (typeof req.baseUrl === "string" && isLoopback(req.baseUrl) && req.model.trim().length > 0))
     && (req.bytes === undefined || (Number.isFinite(req.bytes) && req.bytes >= 0))
+    && (req.maxOutputTokens === undefined || validOutputTokens(req.maxOutputTokens))
     && (req.image === undefined || (typeof req.image === "string" && req.image.length < MAX_IMAGE_CHARS && IMAGE_DATA_URL.test(req.image)))
     && (req.webSearch === undefined || (req.webSearch && ["off", "endpoint", "native"].includes(req.webSearch.mode)
       && (req.webSearch.query === undefined || (typeof req.webSearch.query === "string" && req.webSearch.query.length <= 500))))
@@ -991,12 +995,14 @@ function register(handle, send, { confirmLocal } = {}) {
     active.set(req.id, controller);
     const emit = (text) => send("studyguide:ai-event", { id: req.id, type: "delta", text });
     const selected = { chatgpt: askChatGPT, claude: askClaude, agy: agy.ask, gemini: gemini.ask, openrouter: openRouter.ask, custom: customEndpoint.ask,
-      local: (input, emit, signal) => local.ask({ baseUrl: req.baseUrl, model: input.model, bytes: req.bytes, document: input.document, messages: input.messages, contextTokens: req.contextTokens }, emit, signal),
+      local: (input, emit, signal) => local.ask({ baseUrl: req.baseUrl, model: input.model, bytes: req.bytes, document: input.document,
+        messages: input.messages, contextTokens: req.contextTokens, maxOutputTokens: input.maxOutputTokens }, emit, signal),
       bundled: async (input, emit, signal) => {
         const runtime = await ensureOfflineRuntime(input.model);
         const model = runtime.source === "ollama" ? runtime.model : (input.model || runtime.model);
         return local.ask({ baseUrl: runtime.baseUrl, token: runtime.token, model,
-          bytes: runtime.bytes, document: input.document, messages: input.messages, contextTokens: runtime.contextTokens }, emit, signal);
+          bytes: runtime.bytes, document: input.document, messages: input.messages, contextTokens: runtime.contextTokens,
+          maxOutputTokens: input.maxOutputTokens }, emit, signal);
       } }[req.provider];
     const guarded = (input, emit, signal) => input.image && !canAskWithImage(req.provider)
       ? Promise.reject(new Error(IMAGE_UNSUPPORTED))
@@ -1025,7 +1031,11 @@ function register(handle, send, { confirmLocal } = {}) {
         else notice("Native web search is only available with Gemini. Choose another Web mode or switch providers.");
       }
       if (controller.signal.aborted) return;
-      return guarded({ model: req.model, document, messages, image: req.image, webSearch: native }, emit, controller.signal);
+      console.info(`[studyGuide] ai ask id=${req.id} provider=${req.provider} model=${req.model}`
+        + ` inputChars=${JSON.stringify({ document, messages }).length} maxOutputTokens=${req.maxOutputTokens ?? "default"}`);
+      notice("Preparing context / loading model…");
+      return guarded({ model: req.model, document, messages, image: req.image, webSearch: native,
+        maxOutputTokens: req.maxOutputTokens }, emit, controller.signal);
     })()
       .then(() => send("studyguide:ai-event", { id: req.id, type: "done" }))
       .catch((e) => send("studyguide:ai-event", controller.signal.aborted ? { id: req.id, type: "done" }

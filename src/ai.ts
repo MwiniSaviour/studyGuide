@@ -57,6 +57,19 @@ export function saveMode(mode: AiMode) {
   saveAiPreference("studyguide:ai-mode", mode);
 }
 
+export const MAX_OUTPUT_KEY = "studyguide:ai-max-output";
+export const DEFAULT_MAX_OUTPUT = 4096;
+export const MIN_MAX_OUTPUT = 1024;
+export const MAX_MAX_OUTPUT = 16_384;
+
+export function savedMaxOutputTokens(): number {
+  const saved = readSetting(MAX_OUTPUT_KEY);
+  if (!saved?.trim()) return DEFAULT_MAX_OUTPUT;
+  const value = Number(saved);
+  if (!Number.isFinite(value)) return DEFAULT_MAX_OUTPUT;
+  return Math.min(MAX_MAX_OUTPUT, Math.max(MIN_MAX_OUTPUT, Math.round(value)));
+}
+
 export function savedWebSearchMode(): WebSearchMode {
   const saved = readSetting("studyguide:web-search-mode");
   return saved === "endpoint" || saved === "native" ? saved : "off";

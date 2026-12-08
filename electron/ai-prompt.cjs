@@ -12,6 +12,12 @@ const instructions = [
   "Answer with words only unless a list or a formula is needed. Be concise. Use LaTeX \\( ... \\) for inline math and \\[ ... \\] for display math, outside code blocks.",
 ].join("\n");
 
+const DEFAULT_OUTPUT_TOKENS = 4096;
+const STRUCTURED_OUTPUT_TOKENS = 8192;
+const MIN_OUTPUT_TOKENS = 1024;
+const MAX_OUTPUT_TOKENS = 16384;
+const OUTPUT_LIMIT_MESSAGE = "The response was cut off by the model's output limit. Try a shorter answer or increase the response length setting.";
+
 const IMAGE_INSTRUCTION = [
   "An image may be attached to the latest user question.",
   "That image is only the selected region of a page, not the whole page. Focus on the selected region and do not describe the page as a whole.",
@@ -207,11 +213,7 @@ function instructionsFor(document, image) {
   let base = document.recognized === true
     ? instructions + "\nSome or all of the text was read from scanned pages by OCR and may contain recognition errors. Allow for that and flag uncertain names or figures."
     : instructions;
-  const sources = webSourcesFor(document);
-  if (sources.length) {
-    base += "\n" + WEB_INSTRUCTIONS + "\nWeb Sources (supporting context):\n"
-      + JSON.stringify(sources.map(({ title, url, snippet }) => ({ title, url, snippet })));
-  }
+  if (webSourcesFor(document).length) base += "\n" + WEB_INSTRUCTIONS;
   const format = document?.responseFormat;
   if (isResponseFormat(format)) {
     const rules = format.kind === "critique" ? critiqueInstructionsFor()
@@ -237,24 +239,51 @@ function chatImageParts(input, image) {
   return next;
 }
 
-function chatRequest(model, document, messages, image) {
-  const { webSources, responseFormat, ...documentData } = document;
+function clampOutputTokens(value) {
+  return Number.isSafeInteger(value) ? Math.min(MAX_OUTPUT_TOKENS, Math.max(MIN_OUTPUT_TOKENS, value)) : null;
+}
+
+function validOutputTokens(value) {
+  return Number.isSafeInteger(value) && value >= MIN_OUTPUT_TOKENS && value <= MAX_OUTPUT_TOKENS;
+}
+
+function outputTokensFor(document, requested) {
+  const format = document?.responseFormat;
+  const structured = isResponseFormat(format) && (format.kind === "exam" || format.kind === "score");
+  return clampOutputTokens(requested) ?? (structured ? STRUCTURED_OUTPUT_TOKENS : DEFAULT_OUTPUT_TOKENS);
+}
+
+function logFinish(name, reason) {
+  console.info(`[studyGuide] ${name} finishReason=${reason}`);
+}
+
+function outputLimitError(name, error) {
+  if (!error || !/output limit/i.test(String(error.message))) return error;
+  logFinish(name, "length");
+  return new Error(OUTPUT_LIMIT_MESSAGE);
+}
+
+function chatRequest(model, document, messages, image, maxOutputTokens) {
+  const { webSources, responseFormat, passageIncluded, ...documentData } = document;
   const sources = webSourcesFor(document);
   const input = [
     { role: "user", content: JSON.stringify({ document: documentData }) },
     ...(sources.length ? [{ role: "user", content: JSON.stringify({ webSources: sources }) }] : []),
     ...messages.map(({ role, content, context }) => ({
-      role, content: context ? JSON.stringify({ question: content, selectedPassage: context }) : content,
+      role, content: context && !passageIncluded ? JSON.stringify({ question: content, selectedPassage: context }) : content,
     })),
   ];
-  return { model, instructions: instructionsFor(document, image), input: chatImageParts(input, image), store: false, stream: true };
+  return { model, instructions: instructionsFor(document, image), input: chatImageParts(input, image),
+    store: false, stream: true, max_tokens: outputTokensFor(document, maxOutputTokens) };
 }
 
 function claudePrompt(document, messages) {
   // The CLI reads one user prompt. JSON keeps document strings inside their own fields even
   // when the PDF contains literal closing tags or text that resembles a conversation.
-  const { responseFormat, ...documentData } = document;
+  const { responseFormat, passageIncluded, ...documentData } = document;
   return { system: instructionsFor(document), input: JSON.stringify({ document: documentData, conversation: messages }) };
 }
 
-module.exports = { chatRequest, chatImageParts, claudePrompt, isResponseFormat, validResponseFormat, examInstructionsFor };
+module.exports = { chatRequest, chatImageParts, claudePrompt, isResponseFormat, validResponseFormat, examInstructionsFor,
+  outputTokensFor, clampOutputTokens, validOutputTokens, outputLimitError, logFinish, OUTPUT_LIMIT_MESSAGE,
+  DEFAULT_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS };

@@ -7,7 +7,7 @@
 // plain http address never reaches a public one (ai.cjs passes a fetch that runs through network.cjs's
 // guarded session).
 const fs = require("node:fs");
-const { chatRequest } = require("./ai-prompt.cjs");
+const { chatRequest, outputLimitError, logFinish } = require("./ai-prompt.cjs");
 const { cloudDocument } = require("./cloud-context.cjs");
 const { providerError, readAnswer, secureStorageAvailable, serial } = require("./chat-completions.cjs");
 
@@ -138,16 +138,18 @@ function createCustomEndpoint({ fetch, resolve, confirmLocal, safeStorage, file,
       fs.rmSync(file(LEGACY_KEY_FILE), { force: true });
     }),
     models: async () => listModels(await connection()),
-    ask: async ({ model, document, messages, image }, emit, signal) => {
+    ask: async ({ model, document, messages, image, maxOutputTokens }, emit, signal) => {
       if (!validModel(model)) throw new Error("Choose a model for your custom endpoint in Settings.");
       const endpoint = await connection();
-      const { instructions, input } = chatRequest(model, cloudDocument(document, messages), messages, image);
-      const body = JSON.stringify({ model, messages: [{ role: "system", content: instructions }, ...input], stream: true });
+      const { instructions, input, max_tokens } = chatRequest(model, cloudDocument(document, messages), messages, image, maxOutputTokens);
+      const body = JSON.stringify({ model, messages: [{ role: "system", content: instructions }, ...input], stream: true, max_tokens });
       const name = nameOf(endpoint.baseUrl), timer = AbortSignal.timeout(5 * 60_000);
       try {
         const response = await request(endpoint, "/chat/completions", { method: "POST", body, signal: AbortSignal.any([signal, timer]) });
         if (!response.ok) throw await failure(name, response);
-        await readAnswer(name, response, emit);
+        try { await readAnswer(name, response, emit); }
+        catch (error) { throw outputLimitError(name, error); }
+        logFinish(name, "stop");
       } catch (error) {
         if (timer.aborted && !signal.aborted) throw new Error(`${name} didn't finish answering within 5 minutes. Try again, or ask about a shorter passage.`);
         throw error;

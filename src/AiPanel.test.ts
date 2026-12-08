@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("./lib/ocr", () => ({ ocrSession: (pdf: { session?: unknown }) => pdf.session }));
 
 import {
+  chatHistory,
+  clampHighlight,
   critiqueAskOptions,
   critiquePrompt,
   documentText,
@@ -16,10 +18,18 @@ import {
   hfPullBlockReason,
   imageScoringSupportedFor,
   LocalSetup,
+  MAX_HISTORY_TURN_CHARS,
+  MAX_HISTORY_TURNS,
+  MicChip,
   nextConversationGeneration,
+  outputBudgetForAsk,
   reviewNotesFrom,
   retryStaleModelOnce,
+  rmsEnvelope,
   scoreResponseFormat,
+  speakingLevelAt,
+  SPEECH_HOLD_MS,
+  stopSpeechPlayback,
   studyQuestionCountFor,
   type ExamRequest,
 } from "./AiPanel";
@@ -476,5 +486,131 @@ describe("offline runtime setup messaging", () => {
     await renderSetup({ offline: offlineStatus({ modelState: "error", runtimeError: "The offline server stopped unexpectedly." }) });
     expect(text()).toContain("The offline server stopped unexpectedly.");
     expect(alerts()).toContain("The offline server stopped unexpectedly.");
+  });
+});
+
+describe("bounded provider context", () => {
+  type HistoryMessage = Parameters<typeof chatHistory>[0][number];
+
+  it("keeps only the newest 12 turns and caps every turn", () => {
+    const messages = Array.from({ length: 18 }, (_, index) => ({
+      role: index % 2 ? "assistant" : "user" as const,
+      content: "x".repeat(5000),
+      ...(index === 1 ? { context: { text: "an old highlight", page: 1 } } : {}),
+    })) as HistoryMessage[];
+    const history = chatHistory(messages);
+    expect(history).toHaveLength(MAX_HISTORY_TURNS);
+    expect(history.every(turn => turn.content.length <= MAX_HISTORY_TURN_CHARS)).toBe(true);
+    expect(history.some(turn => turn.context)).toBe(false);
+  });
+
+  it("keeps only the newest highlight and caps it at 12,000 characters", () => {
+    const messages = [
+      { role: "user", content: "old question", context: { text: "old highlight", page: 1 } },
+      { role: "assistant", content: "answer" },
+      { role: "user", content: "new question", context: { text: "y".repeat(20_000), page: 4 } },
+    ] as HistoryMessage[];
+    const history = chatHistory(messages);
+    expect(history[0].context).toBeUndefined();
+    expect(history[2].context).toEqual({ text: "y".repeat(12_000), page: 4 });
+    expect(clampHighlight("z".repeat(20_000))).toHaveLength(12_000);
+  });
+
+  it("clamps a study transcript before appending it", () => {
+    const interaction = {
+      kind: "test", title: "Long test", empty: false as const,
+      questions: Array.from({ length: 40 }, (_, index) => ({
+        id: `q-${index}`, prompt: "p".repeat(300), answer: "a", page: 1, source: "s",
+      })),
+    };
+    const history = chatHistory([{ role: "assistant", content: "", interaction } as unknown as HistoryMessage]);
+    expect(history[0].content.length).toBeLessThanOrEqual(MAX_HISTORY_TURN_CHARS);
+  });
+
+  it("passes the saved response-length setting to the ask request", () => {
+    localStorage.clear();
+    expect(outputBudgetForAsk()).toEqual({ maxOutputTokens: 4096 });
+    localStorage.setItem("studyguide:ai-max-output", "8000");
+    expect(outputBudgetForAsk()).toEqual({ maxOutputTokens: 8000 });
+    localStorage.setItem("studyguide:ai-max-output", "99999");
+    expect(outputBudgetForAsk()).toEqual({ maxOutputTokens: 16_384 });
+    localStorage.clear();
+  });
+});
+
+describe("voice controls", () => {
+  it("starts recording after a held press and ends it on release", async () => {
+    vi.useFakeTimers();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const onToggle = vi.fn(), onPressStart = vi.fn(), onPressEnd = vi.fn();
+    try {
+      await act(async () => {
+        root.render(createElement(MicChip, { listening: false, onToggle, onPressStart, onPressEnd }));
+      });
+      const chip = container.querySelector("button")!;
+      await act(async () => { chip.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
+      await act(async () => { vi.advanceTimersByTime(SPEECH_HOLD_MS + 10); });
+      await act(async () => { chip.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 })); });
+      expect(onPressStart).toHaveBeenCalledTimes(1);
+      expect(onPressEnd).toHaveBeenCalledTimes(1);
+      expect(onToggle).not.toHaveBeenCalled();
+
+      await act(async () => { chip.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(onToggle).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it("falls back to click-to-toggle for a short press", async () => {
+    vi.useFakeTimers();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const onToggle = vi.fn(), onPressStart = vi.fn(), onPressEnd = vi.fn();
+    try {
+      await act(async () => {
+        root.render(createElement(MicChip, { listening: false, onToggle, onPressStart, onPressEnd }));
+      });
+      const chip = container.querySelector("button")!;
+      await act(async () => { chip.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
+      await act(async () => { chip.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 })); });
+      await act(async () => { chip.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(onToggle).toHaveBeenCalledTimes(1);
+      expect(onPressStart).not.toHaveBeenCalled();
+      expect(onPressEnd).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it("interrupt resolves the pending playback and clears the speaking state", async () => {
+    const pending: { current: (() => void) | null } = { current: null };
+    const playback = new Promise<void>(resolve => { pending.current = resolve; });
+    const pause = vi.fn();
+    const audio: { current: HTMLAudioElement | null } = { current: { pause } as unknown as HTMLAudioElement };
+    const setStatus = vi.fn(), setLevel = vi.fn();
+    stopSpeechPlayback(pending, audio, setStatus, setLevel);
+    await playback;
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(audio.current).toBeNull();
+    expect(setStatus).toHaveBeenCalledWith("");
+    expect(setLevel).toHaveBeenCalledWith(0);
+  });
+
+  it("samples a speaking level from the RMS envelope of the returned audio", () => {
+    const envelope = rmsEnvelope(new Float32Array([0, 0, 0.8, 0.8, 0, 0]), 3);
+    expect(envelope).toHaveLength(3);
+    expect(envelope[0]).toBe(0);
+    expect(envelope[1]).toBeGreaterThan(0);
+    expect(speakingLevelAt(envelope, 0)).toBe(envelope[0]);
+    expect(speakingLevelAt(envelope, 1)).toBe(envelope[2]);
+    expect(speakingLevelAt([], 0.5)).toBe(0);
   });
 });

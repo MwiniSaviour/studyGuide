@@ -3,6 +3,7 @@ import {
   absoluteFloor,
   createVad,
   floorMultiplier,
+  hangMultiplier,
   maxTurnMs,
   minSpeechMs,
   preSpeechMs,
@@ -24,11 +25,12 @@ function collect(vad: ReturnType<typeof createVad>, batch: Array<{ rms: number; 
 describe("VAD constants", () => {
   it("keeps the Mark-LVIII turn-taking values", () => {
     expect(minSpeechMs).toBe(250);
-    expect(silenceMs).toBe(700);
+    expect(silenceMs).toBe(1400);
     expect(maxTurnMs).toBe(30000);
     expect(preSpeechMs).toBe(300);
     expect(absoluteFloor).toBe(0.006);
     expect(floorMultiplier).toBe(3.5);
+    expect(hangMultiplier).toBeLessThan(floorMultiplier);
   });
 });
 
@@ -72,14 +74,56 @@ describe("createVad", () => {
     expect(results.every(result => result.reason !== "start")).toBe(true);
   });
 
-  it("ends the turn after 700 ms of quiet", () => {
+  it("ends the turn after 1400 ms of quiet", () => {
     const vad = createVad();
     collect(vad, frames(0, 100, 0));
     expect(collect(vad, frames(110, 400, 0.1)).some(r => r.reason === "start")).toBe(true);
-    const quiet = collect(vad, frames(410, 1200, 0));
+    const quiet = collect(vad, frames(410, 2000, 0));
     const ends = quiet.filter(result => result.reason === "end");
     expect(ends).toHaveLength(1);
     expect(quiet.at(-1)?.state).toBe("silence");
+  });
+
+  it("waits through a one-second pause in the middle of a turn", () => {
+    const vad = createVad();
+    collect(vad, frames(0, 100, 0));
+    collect(vad, frames(110, 400, 0.1));
+
+    const pause = collect(vad, frames(410, 1400, 0));
+    expect(pause.every(result => result.reason !== "end")).toBe(true);
+
+    const resumed = collect(vad, frames(1410, 1700, 0.1));
+    expect(resumed.every(result => result.state === "speech")).toBe(true);
+    expect(resumed.every(result => result.reason !== "end")).toBe(true);
+
+    const finished = collect(vad, frames(1710, 3300, 0));
+    expect(finished.filter(result => result.reason === "end")).toHaveLength(1);
+  });
+
+  it("honors a custom silence endpoint", () => {
+    const short = createVad({ silenceMs: 500 });
+    const long = createVad();
+    for (const vad of [short, long]) {
+      collect(vad, frames(0, 100, 0));
+      collect(vad, frames(110, 400, 0.1));
+    }
+    const shortQuiet = collect(short, frames(410, 1100, 0));
+    const longQuiet = collect(long, frames(410, 1100, 0));
+    expect(shortQuiet.filter(result => result.reason === "end")).toHaveLength(1);
+    expect(longQuiet.every(result => result.reason !== "end")).toBe(true);
+  });
+
+  it("keeps trailing quiet speech inside the turn", () => {
+    const vad = createVad();
+    collect(vad, frames(0, 100, 0));
+    collect(vad, frames(110, 360, 0.1));
+
+    const tail = collect(vad, frames(370, 2870, 0.03));
+    expect(tail.every(result => result.reason !== "end")).toBe(true);
+    expect(tail.at(-1)?.state).toBe("speech");
+
+    const silence = collect(vad, frames(2880, 4500, 0));
+    expect(silence.filter(result => result.reason === "end")).toHaveLength(1);
   });
 
   it("ends a runaway turn at 30 seconds", () => {

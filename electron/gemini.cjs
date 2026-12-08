@@ -1,7 +1,7 @@
 // Google Gemini Developer API provider (https://generativelanguage.googleapis.com/v1beta).
 // Runs in the main process so the API key stays in OS secure storage and never reaches the page.
 const fs = require("node:fs");
-const { chatRequest } = require("./ai-prompt.cjs");
+const { chatRequest, outputTokensFor, logFinish, OUTPUT_LIMIT_MESSAGE } = require("./ai-prompt.cjs");
 const { cloudDocument } = require("./cloud-context.cjs");
 const { secureStorageAvailable, serial } = require("./chat-completions.cjs");
 
@@ -118,7 +118,8 @@ async function readGeminiAnswer(response, emit, onGrounding, webSearch = false) 
       }
     }
     const reason = candidate?.finishReason;
-    if (reason === "MAX_TOKENS") throw new Error("The model reached its output limit. Ask for a shorter answer.");
+    if (reason) logFinish(NAME, reason);
+    if (reason === "MAX_TOKENS") throw new Error(OUTPUT_LIMIT_MESSAGE);
     if (reason && BLOCK_REASONS.has(reason)) throw new Error("The model declined to return this answer.");
     if (reason === "STOP") finished = true;
   };
@@ -221,16 +222,21 @@ function createGemini({ net, safeStorage, file, writeAtomic }) {
         return b.id.localeCompare(a.id, undefined, { numeric: true });
       });
     },
-    ask: async ({ model, document, messages, image, webSearch }, emit, signal) => {
+    ask: async ({ model, document, messages, image, webSearch, maxOutputTokens }, emit, signal) => {
       const id = normalizeModel(model);
       if (!validModel(id)) throw new Error("Choose a Gemini model in Settings.");
-      const { instructions, input } = chatRequest(id, cloudDocument(document, messages), messages, image);
+      const scoped = cloudDocument(document, messages);
+      const { instructions, input } = chatRequest(id, scoped, messages, image, maxOutputTokens);
+      const budget = outputTokensFor(scoped, maxOutputTokens);
+      const thinkingBudget = /^gemini-(2\.5|3)/.test(id) ? Math.min(2048, Math.max(256, Math.floor(budget / 4))) : 0;
       let streamed = false;
       const emitText = (text) => { streamed = true; emit(text); };
       const attempt = async (native) => {
         const body = JSON.stringify({
           systemInstruction: { parts: [{ text: instructions }] },
           contents: buildContents(input, image),
+          generationConfig: { maxOutputTokens: budget,
+            ...(thinkingBudget ? { thinkingConfig: { thinkingBudget } } : {}) },
           ...(native ? { tools: [{ googleSearch: {} }] } : {}),
         });
         const timer = AbortSignal.timeout(5 * 60_000);

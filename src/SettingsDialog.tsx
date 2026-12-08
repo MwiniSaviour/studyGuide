@@ -1,4 +1,5 @@
 import { clearRecognizedText } from "./recent";
+import { readSetting } from "./preferences";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Modal } from "./Dialogs";
 import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, savedWebSearchMode, saveAiPreference, saveLocalEndpoints, saveVisionEnabled, saveVisionModel, saveWebSearchMode, signInChatGPT, subscribeAiPreferences, USAGE_URL, type AiProvider } from "./ai";
@@ -13,6 +14,17 @@ import type { ScanLanguage } from "./scanLanguage";
 import { Icon } from "./icons";
 import { clearStoredData, countStoredData, onStoredDataCleared, type StoredCategory } from "./recent";
 import { PomodoroSettingsSection } from "./PomodoroSettings";
+
+const MAX_OUTPUT_KEY = "studyguide:ai-max-output";
+const DEFAULT_MAX_OUTPUT = 4096;
+const MIN_MAX_OUTPUT = 1024;
+const MAX_MAX_OUTPUT = 16384;
+
+function savedMaxOutput(): number {
+  const value = Number(readSetting(MAX_OUTPUT_KEY));
+  if (!Number.isFinite(value) || !value) return DEFAULT_MAX_OUTPUT;
+  return Math.min(MAX_MAX_OUTPUT, Math.max(MIN_MAX_OUTPUT, Math.round(value)));
+}
 
 /** One place for every studyGuide preference. */
 interface Props {
@@ -195,6 +207,7 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
   const visionEnabled = useSyncExternalStore(subscribeAiPreferences, savedVisionEnabled);
   const geminiMode = useSyncExternalStore(subscribeAiPreferences, savedGeminiMode);
   const webMode = useSyncExternalStore(subscribeAiPreferences, savedWebSearchMode);
+  const maxOutput = useSyncExternalStore(subscribeAiPreferences, savedMaxOutput);
   const [webUrl, setWebUrl] = useState("");
   const [webKey, setWebKey] = useState("");
   const [webResult, setWebResult] = useState("");
@@ -359,6 +372,17 @@ export function SettingsDialog({ initialSection = "General", theme, onTheme, nig
             {provider === "custom" && (aiStatus ? <CustomEndpointSettings ai={ai} status={aiStatus.custom}
               onStatus={custom => setAiStatus({ ...aiStatus, custom })} /> : <p className="settings-hint">Checking connection…</p>)}
             </>}
+            <Row label="Response length" hint="Maximum length of each answer. Longer answers can take more time; shorter ones are less likely to hit a model limit.">
+              <input className="settings-number" type="number" min={MIN_MAX_OUTPUT} max={MAX_MAX_OUTPUT} step={512}
+                aria-label="Response length" value={maxOutput}
+                onChange={event => {
+                  const next = Number(event.target.value);
+                  if (Number.isFinite(next) && event.target.value) {
+                    saveAiPreference(MAX_OUTPUT_KEY, String(Math.min(MAX_MAX_OUTPUT, Math.max(MIN_MAX_OUTPUT, Math.round(next)))));
+                  }
+                }} />
+              <span className="settings-unit">tokens</span>
+            </Row>
             <Section title="Web search">
               <Row label="Mode" hint="Off keeps document-only answers. Web results are short, cited supporting context.">
                 <Choice label="Web search mode" value={webMode} onChange={next => { saveWebSearchMode(next); setWebResult(""); }} options={WEB_SEARCH_MODES} />
