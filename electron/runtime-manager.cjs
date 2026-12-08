@@ -1,10 +1,26 @@
 const net = require("node:net");
 const path = require("node:path");
+const fs = require("node:fs");
 const crypto = require("node:crypto");
-const { spawn: defaultSpawn } = require("node:child_process");
+const { spawn: defaultSpawn, spawnSync } = require("node:child_process");
+const { MISSING_RUNTIME_ERROR, friendlySpawnError } = require("./runtime-download.cjs");
 
 const DEFAULT_TIMEOUT = 120_000;
 const DEFAULT_IDLE = 10 * 60_000;
+
+function killProcessTree(current, platform = process.platform, spawnSyncImpl = spawnSync) {
+  if (!current || current.exitCode != null) return false;
+  let killedTree = false;
+  if (platform === "win32" && Number.isInteger(current.pid)) {
+    try {
+      const result = spawnSyncImpl("taskkill", ["/PID", String(current.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      killedTree = !result?.error && result?.status === 0;
+    } catch { }
+  }
+  try { current.kill("SIGTERM"); } catch { }
+  return killedTree;
+}
+
 
 function binaryPath({ resourcesPath, platform = process.platform, arch = process.arch }) {
   const name = platform === "win32" ? "studyguide-runtime.exe" : "llama-server";
@@ -48,6 +64,7 @@ function createRuntimeManager({
   extraArgs = [],
   argsPrefix = [],
   spawn = defaultSpawn,
+  exists = fs.existsSync,
   fetch: fetchImpl = globalThis.fetch,
   findPort = freePort,
   token = crypto.randomBytes(24).toString("base64url"),
@@ -57,6 +74,7 @@ function createRuntimeManager({
   attempts = 3,
   idleMs = DEFAULT_IDLE,
   env = process.env,
+  platform = process.platform,
 } = {}) {
   let state = "stopped";
   let child = null;
@@ -72,9 +90,7 @@ function createRuntimeManager({
     clearIdle();
     const current = child;
     child = null;
-    if (current && current.exitCode == null) {
-      try { current.kill("SIGTERM"); } catch { }
-    }
+    killProcessTree(current, platform);
     state = "stopped";
     baseUrl = "";
     error = "";
@@ -88,6 +104,12 @@ function createRuntimeManager({
     state = "starting";
     error = "";
     stderr = "";
+    if (!exists(executable)) {
+      const cause = friendlySpawnError(Object.assign(new Error(`spawn ${executable} ENOENT`), { code: "ENOENT" }));
+      state = "failed";
+      error = cause.message;
+      throw cause;
+    }
     const port = await findPort();
     baseUrl = `http://127.0.0.1:${port}`;
     const args = buildArgs({ modelPath, mmprojPath, port, token: sessionToken, contextTokens, extraArgs, argsPrefix });
@@ -95,10 +117,12 @@ function createRuntimeManager({
     child = current;
     current.stdout?.on?.("data", chunk => { });
     current.on?.("error", cause => {
+      const friendly = friendlySpawnError(cause);
       state = "failed";
-      error = cause?.message || "The offline AI runtime could not start.";
+      error = friendly?.message || "The offline AI runtime could not start.";
       stderr = `${stderr}${error}\n`;
-    });    current.stderr?.on?.("data", chunk => {
+    });
+    current.stderr?.on?.("data", chunk => {
       stderr = `${stderr}${String(chunk)}`.slice(-4000);
     });
     current.once?.("exit", code => {
@@ -144,7 +168,7 @@ function createRuntimeManager({
             state = "failed";
             const current = child;
             child = null;
-            try { if (current && current.exitCode == null) current.kill("SIGTERM"); } catch { }
+            killProcessTree(current, platform);
             if (attempt < attempts) await delay(retryDelayMs * attempt);
           }
         }
@@ -161,4 +185,4 @@ function createRuntimeManager({
   };
 }
 
-module.exports = { binaryPath, buildArgs, freePort, createRuntimeManager };
+module.exports = { binaryPath, buildArgs, freePort, killProcessTree, createRuntimeManager };

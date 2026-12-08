@@ -8,11 +8,20 @@ const { speechModel } = require("./speech-models.cjs");
 
 const RUN_TIMEOUT = 120_000;
 
+// Windows Defender quarantined the llama-server.exe name, so the packaged copy is renamed.
+function binaryName(name, platform = process.platform) {
+  if (platform !== "win32") return name;
+  return name === "llama-server" ? "studyguide-runtime.exe" : `${name}.exe`;
+}
+
+function binaryPath(root, name, platform = process.platform, arch = process.arch) {
+  return path.join(root, "llama-server", `${platform}-${arch}`, binaryName(name, platform));
+}
+
 function register(handle, send) {
   const dir = path.join(app.getPath("userData"), "offline-speech");
   const root = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), "build");
-  const bin = name => path.join(root, "llama-server", `${process.platform}-${process.arch}`,
-    process.platform === "win32" ? `${name}.exe` : name);
+  const bin = name => binaryPath(root, name);
   const children = new Set();
   let download = null;
   let asrChat = null;
@@ -212,6 +221,6 @@ function register(handle, send) {
   });
 }
 
-module.exports = { register };
+module.exports = { register, binaryName, binaryPath };
 
 

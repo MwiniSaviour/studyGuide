@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./lib/ocr", () => ({ ocrSession: (pdf: { session?: unknown }) => pdf.session }));
 
@@ -12,6 +14,7 @@ import {
   handoffContextFor,
   handoffDocumentText,
   imageScoringSupportedFor,
+  LocalSetup,
   reviewNotesFrom,
   retryStaleModelOnce,
   scoreResponseFormat,
@@ -19,6 +22,8 @@ import {
   type ExamRequest,
 } from "./AiPanel";
 import type { ExamPaper, ExamQuestion } from "./examSchema";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type FakeItem = { str?: string; hasEOL?: boolean };
 type Session = { version: number; pages: Map<number, unknown[]>; embedded: Set<number> };
@@ -335,5 +340,124 @@ describe("stale model recovery", () => {
     expect(retry).not.toHaveBeenCalled();
     expect(notice).not.toHaveBeenCalled();
     expect(localStorage.getItem(customKey)).toBe("");
+  });
+});
+
+describe("offline runtime setup messaging", () => {
+  type Props = Parameters<typeof LocalSetup>[0];
+  const noop = () => {};
+  const defaults: Props = {
+    statuses: [], offline: null, runtimeChoice: "bundled", busy: false, progress: null, error: "",
+    onDownload: noop, onCancel: noop, onRemove: noop, onChooseOllama: noop, onChooseBundled: noop, onSettings: noop,
+  };
+  const offlineStatus = (patch: Partial<NonNullable<Props["offline"]>> = {}): NonNullable<Props["offline"]> => ({
+    totalRamBytes: 16_000_000_000,
+    model: { id: "test-model", name: "Test model", sizeBytes: 1_000_000_000, contextTokens: 4096, license: "Apache-2.0" },
+    installed: false,
+    modelState: "missing",
+    runtime: { state: "stopped", baseUrl: "http://127.0.0.1:8080", token: "", modelPath: "", error: "" },
+    ...patch,
+  });
+  const failed = (kind: "ollama" | "llama-server", baseUrl: string, error: string): Props["statuses"][number] =>
+    ({ kind, baseUrl, ok: false, models: [], error });
+
+  let root: Root;
+  let container: HTMLElement;
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const renderSetup = async (props: Partial<Props>) => {
+    await act(async () => { root.render(createElement(LocalSetup, { ...defaults, ...props })); });
+  };
+  const text = () => container.textContent ?? "";
+  const alerts = () => [...container.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? "").join(" ");
+
+  it("does not show the default llama-server probe as an error while bundled is selected", async () => {
+    await renderSetup({
+      statuses: [failed("llama-server", "http://127.0.0.1:8080", "fetch failed")],
+      offline: offlineStatus({ installed: true, modelState: "ready" }),
+    });
+    expect(text()).not.toContain("Local runtime unavailable");
+    expect(alerts()).toBe("");
+    expect(text()).toContain("is installed");
+  });
+
+  it("hides local endpoint errors while the built-in model is downloading", async () => {
+    await renderSetup({
+      statuses: [failed("ollama", "http://127.0.0.1:11434", "net::ERR_CONNECTION_REFUSED"),
+        failed("llama-server", "http://127.0.0.1:8080", "fetch failed")],
+      busy: true, progress: { at: 100_000_000, total: 1_000_000_000 },
+      offline: offlineStatus({ modelState: "downloading" }),
+    });
+    expect(text()).not.toContain("Local runtime unavailable");
+    expect(alerts()).toBe("");
+  });
+
+  it("shows a relevant Ollama failure in plain language when Ollama is selected", async () => {
+    await renderSetup({
+      statuses: [failed("ollama", "http://127.0.0.1:11434", "net::ERR_CONNECTION_REFUSED")],
+      runtimeChoice: "ollama", offline: offlineStatus(),
+    });
+    expect(text()).toContain("Local runtime unavailable");
+    expect(text()).toContain("Not running");
+    expect(text()).not.toContain("net::ERR_");
+    expect(text()).not.toContain("You can use the built-in runtime instead");
+    expect(alerts()).toContain("Not running");
+  });
+
+  it("does not show an unrelated llama-server failure when Ollama is selected", async () => {
+    await renderSetup({
+      statuses: [failed("llama-server", "http://127.0.0.1:8080", "fetch failed")],
+      runtimeChoice: "ollama", offline: offlineStatus(),
+    });
+    expect(text()).not.toContain("Local runtime unavailable");
+  });
+
+  it("shows a resumed download from the offline status", async () => {
+    await renderSetup({ offline: offlineStatus({ modelState: "resuming", partialBytes: 450_000_000 }) });
+    expect(text()).toMatch(/Resum/i);
+    expect(text()).toContain("45%");
+  });
+
+  it("shows a resumed download when only partial bytes are reported", async () => {
+    await renderSetup({ offline: offlineStatus({ partialBytes: 250_000_000 }) });
+    expect(text()).toMatch(/Resum/i);
+    expect(text()).toContain("25%");
+    expect([...container.querySelectorAll("button")].map(button => button.textContent)).toContain("Resume download");
+  });
+
+  it("offers a fresh download after a failed download left partial bytes", async () => {
+    await renderSetup({ offline: offlineStatus({ modelState: "error", partialBytes: 250_000_000, runtimeError: "The download failed." }) });
+    expect(text()).not.toMatch(/Resuming download/i);
+    expect(text()).toContain("Set up offline AI");
+    expect(alerts()).toContain("The download failed.");
+  });
+
+  it("offers a fresh download when a partial file is damaged", async () => {
+    await renderSetup({ offline: offlineStatus({ modelState: "damaged", partialBytes: 250_000_000 }) });
+    expect(text()).toContain("Set up offline AI");
+    expect(text()).toContain("damaged");
+  });
+
+  it("shows the verify phase instead of a download percentage", async () => {
+    await renderSetup({
+      busy: true, progress: { at: 1_000_000_000, total: 1_000_000_000, phase: "verify" },
+      offline: offlineStatus({ modelState: "verifying" }),
+    });
+    expect(text()).toMatch(/Verif/i);
+    expect(text()).not.toContain("100% of");
+  });
+
+  it("shows the runtime error when the offline sidecar fails", async () => {
+    await renderSetup({ offline: offlineStatus({ modelState: "error", runtimeError: "The offline server stopped unexpectedly." }) });
+    expect(text()).toContain("The offline server stopped unexpectedly.");
+    expect(alerts()).toContain("The offline server stopped unexpectedly.");
   });
 });

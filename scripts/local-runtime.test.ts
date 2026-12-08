@@ -44,6 +44,51 @@ describe("local runtime health", () => {
     expect(status.error).toMatch(/500.*ollama exploded/i);
   });
 });
+describe("local runtime probes and bundled tokens", () => {
+  it("maps a refused connection to a clear probe error", async () => {
+    const fetch = vi.fn(async () => { throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } }); });
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    const [status] = await runtime.status();
+    expect(status.ok).toBe(false);
+    expect(status.error).toMatch(/isn't running/i);
+  });
+
+  it("maps a probe timeout to a clear error", async () => {
+    const fetch = vi.fn(async () => { throw Object.assign(new Error("The operation was aborted"), { name: "AbortError" }); });
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    const [status] = await runtime.status();
+    expect(status.ok).toBe(false);
+    expect(status.error).toMatch(/didn't respond in time/i);
+  });
+
+  it("sends the bundled bearer token when probing an endpoint that has one", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ data: [] })));
+    const runtime = local.createLocalRuntime({ fetch,
+      endpoints: [{ kind: "llama-server", baseUrl: "http://127.0.0.1:8080", token: "secret" }] });
+    await runtime.status();
+    expect(fetch.mock.calls[0][1].headers).toMatchObject({ Authorization: "Bearer secret" });
+  });
+
+  it("sends the bundled bearer token on route and describe requests", async () => {
+    const fetch = vi.fn(async (_url: string, options: any) => {
+      if (JSON.parse(options.body).stream === false) return Response.json({ choices: [{ message: { content: "NONE" } }] });
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
+          controller.close();
+        },
+      }));
+    });
+    const runtime = local.createLocalRuntime({ fetch,
+      endpoints: [{ kind: "llama-server", baseUrl: "http://127.0.0.1:8080", token: "secret" }] });
+    await runtime.route({ baseUrl: "http://127.0.0.1:8080", model: "m", question: "q", documents: [] }, new AbortController().signal);
+    await runtime.describe({ baseUrl: "http://127.0.0.1:8080", model: "vlm", image: "data:image/jpeg;base64,QUJD" },
+      () => {}, new AbortController().signal);
+    expect(fetch.mock.calls[0][1].headers).toMatchObject({ Authorization: "Bearer secret" });
+    expect(fetch.mock.calls[1][1].headers).toMatchObject({ Authorization: "Bearer secret" });
+  });
+});
+
 describe("local memory budget", () => {
   const available = 8 * 1024 ** 3;
 

@@ -32,11 +32,15 @@ describe("vision settings", () => {
 });
 
 describe("local endpoints", () => {
-  it("defaults to the standard Ollama and llama-server loopback addresses", () => {
+  it("defaults to the standard Ollama loopback address only", () => {
     expect(savedLocalEndpoints()).toEqual([
       { kind: "ollama", baseUrl: "http://127.0.0.1:11434" },
-      { kind: "llama-server", baseUrl: "http://127.0.0.1:8080" },
     ]);
+  });
+
+  it("keeps a llama-server endpoint the user added", () => {
+    saveLocalEndpoints([{ kind: "llama-server", baseUrl: "http://127.0.0.1:8080" }]);
+    expect(savedLocalEndpoints()).toEqual([{ kind: "llama-server", baseUrl: "http://127.0.0.1:8080" }]);
   });
 
   it("keeps only valid loopback endpoints", () => {

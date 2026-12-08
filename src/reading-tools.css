@@ -2443,7 +2443,7 @@
 .study-timer-minutes input { width: 38px; height: 22px; padding: 0 2px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 11px; text-align: center; }
 .study-timer-control { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--text-2); }
 .study-timer-control:hover { background: var(--hover); color: var(--text); }
-.study-test-setup { display: grid; grid-template-columns: 1fr 1.4fr auto; align-items: end; gap: 8px; }
+.study-test-setup { display: grid; grid-template-columns: 1fr 1fr 1fr auto; align-items: end; gap: 8px; }
 .study-test-setup .study-quiz-limit { margin: 0; flex-direction: column; align-items: stretch; gap: 4px; }
 .study-test-setup .study-quiz-limit input { width: 100%; }
 .study-test-setup .link { margin-bottom: 7px; white-space: nowrap; }

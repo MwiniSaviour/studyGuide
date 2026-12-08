@@ -14,6 +14,7 @@ import {
   criteriaForMode,
   explainFor,
   filterTestAttempts,
+  parseTestPageRange,
   parseTestPages,
   scoreObjective,
   suggestedTestDurationSeconds,
@@ -135,11 +136,34 @@ describe("test timer", () => {
 });
 
 describe("test page range", () => {
-  it("parses pages, ranges and clamps them to the document", () => {
+  it("parses pages, ranges and clamps them to the document (legacy input)", () => {
     expect(parseTestPages("1-3, 5, 2, 99", 4)).toEqual([1, 2, 3]);
     expect(parseTestPages("", 10)).toBeNull();
     expect(parseTestPages("abc", 10)).toBeNull();
     expect(parseTestPages("6-4", 10)).toBeNull();
+  });
+
+  it("treats both empty fields as the whole document", () => {
+    expect(parseTestPageRange("", "", 10)).toBeNull();
+    expect(parseTestPageRange("  ", "", 10)).toBeNull();
+  });
+
+  it("uses a single filled field as one page clamped to the document", () => {
+    expect(parseTestPageRange("3", "", 5)).toEqual([3]);
+    expect(parseTestPageRange("", "3", 5)).toEqual([3]);
+    expect(parseTestPageRange("0", "", 5)).toEqual([1]);
+    expect(parseTestPageRange("99", "", 5)).toEqual([5]);
+    expect(parseTestPageRange("", "99", 5)).toEqual([5]);
+  });
+
+  it("builds an inclusive range clamped to the document", () => {
+    expect(parseTestPageRange("2", "4", 5)).toEqual([2, 3, 4]);
+    expect(parseTestPageRange("0", "99", 3)).toEqual([1, 2, 3]);
+  });
+
+  it("swaps reversed bounds before building the range", () => {
+    expect(parseTestPageRange("4", "2", 5)).toEqual([2, 3, 4]);
+    expect(parseTestPageRange("99", "1", 3)).toEqual([1, 2, 3]);
   });
 
   it("keeps only the selected page blocks in the test document", () => {
@@ -294,6 +318,15 @@ const typeInto = async (node: HTMLTextAreaElement, value: string) => {
   setter?.call(node, value);
   await act(async () => { node.dispatchEvent(new Event("input", { bubbles: true })); });
 };
+const setPageInput = async (label: "From page" | "To page", value: string) => {
+  const input = container.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement | null;
+  if (!input) throw new Error(`Input ${label} not found`);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+const pageInput = (label: "From page" | "To page") => container.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
 const typeCharacterByCharacter = async (value: string) => {
   for (const character of value) {
     const textarea = container.querySelector("textarea");
@@ -314,7 +347,8 @@ describe("Test surface", () => {
     expect(container.querySelector(".study-tool-title .study-mode-toggle")).toBeTruthy();
     expect(button("Practice quiz")).toBeTruthy();
     expect(button("Practice examination")).toBeTruthy();
-    expect(container.querySelector('input[aria-label="Pages"]')).toBeTruthy();
+    expect(pageInput("From page").getAttribute("placeholder")).toBe("1");
+    expect(pageInput("To page").getAttribute("placeholder")).toBe("3");
     expect(button("Whole document")).toBeTruthy();
     expect(button("Marking criteria")).toBeFalsy();
     expect(button("Make a new quiz")).toBeTruthy();
@@ -329,15 +363,47 @@ describe("Test surface", () => {
     expect(document.body.textContent).not.toContain("Make a new quiz");
   });
 
-  it("sends only the chosen pages when generating a paper", async () => {
+  it("sends only the chosen page range when generating a quiz", async () => {
     await mounting(null);
-    const input = container.querySelector('input[aria-label="Pages"]') as HTMLInputElement;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "2-3");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await setPageInput("From page", "2");
+    await setPageInput("To page", "3");
     await click(button("Make a new quiz"));
     expect(onGenerateTest.mock.calls[0][0].pages).toEqual([2, 3]);
+  });
+
+  it("clamps and swaps the page range before generating a quiz", async () => {
+    await mounting(null);
+    await setPageInput("From page", "9");
+    await setPageInput("To page", "1");
+    await click(button("Make a new quiz"));
+    expect(onGenerateTest.mock.calls[0][0].pages).toEqual([1, 2, 3]);
+  });
+
+  it("sends null pages for the whole document", async () => {
+    await mounting(null);
+    await click(button("Make a new quiz"));
+    expect(onGenerateTest.mock.calls[0][0].pages).toBeNull();
+  });
+
+  it("clears both page fields with the Whole document button", async () => {
+    await mounting(null);
+    await setPageInput("From page", "2");
+    await setPageInput("To page", "3");
+    await click(button("Whole document"));
+    expect(pageInput("From page").value).toBe("");
+    expect(pageInput("To page").value).toBe("");
+    await click(button("Make a new quiz"));
+    expect(onGenerateTest.mock.calls[0][0].pages).toBeNull();
+  });
+
+  it("sends the chosen page range when generating an examination", async () => {
+    await mounting(null);
+    await click(button("Practice examination"));
+    await setPageInput("From page", "2");
+    await setPageInput("To page", "3");
+    await click(button("Make a new examination"));
+    expect(onGenerateTest.mock.calls[0][0].pages).toEqual([2, 3]);
+    expect(onGenerateTest.mock.calls[0][0].mode).toBe("exam");
   });
 
   it("shows the real generation reason and restarts on Retry", async () => {

@@ -20,7 +20,8 @@ const { createAgy } = require("./agy.cjs");
 const { createCustomEndpoint } = require("./custom-endpoint.cjs");
 const { createWebSearchConfig } = require("./web-search.cjs");
 const { createLocalRuntime, isLoopback } = require("./local-runtime.cjs");
-const { createRuntimeManager, binaryPath } = require("./runtime-manager.cjs");
+const { createRuntimeManager } = require("./runtime-manager.cjs");
+const { MISSING_RUNTIME_ERROR, resolveRuntime, ensureUserDataRuntime, friendlySpawnError } = require("./runtime-download.cjs");
 const modelCatalog = require("./model-catalog.cjs");
 const modelStore = require("./model-store.cjs");
 const { createHfClient, validModelId } = require("./hf.cjs");
@@ -593,85 +594,211 @@ function validVisionRequest(req) {
 
 const MAX_ACTIVE = 2;
 
+function publicOfflineStatus({ totalRamBytes, model, status, runtime, phase = "", error = "" }) {
+  const current = runtime && typeof runtime === "object" ? runtime : { state: "stopped" };
+  return {
+    totalRamBytes,
+    model: model ? { id: model.id, name: model.name, sizeBytes: model.sizeBytes,
+      contextTokens: model.contextTokens, license: model.license } : null,
+    installed: status?.state === "ready",
+    modelState: phase || status?.state || "missing",
+    partialBytes: status?.partialBytes ?? 0,
+    runtimeError: error || current.error || "",
+    runtime: {
+      state: current.state ?? "stopped",
+      baseUrl: current.baseUrl ?? "",
+      modelPath: current.modelPath ?? "",
+      error: current.error ?? "",
+    },
+  };
+}
+
+function offlineProgress(id, progress) {
+  return {
+    id,
+    at: progress?.at ?? 0,
+    total: progress?.total ?? 0,
+    phase: progress?.phase ?? "download",
+    ...(progress?.error ? { error: progress.error } : {}),
+  };
+}
+
+function runtimeTokenFor(runtime, baseUrl) {
+  if (!runtime || runtime.state !== "ready" || !runtime.token || typeof baseUrl !== "string") return "";
+  try {
+    if (new URL(baseUrl).origin !== new URL(runtime.baseUrl).origin) return "";
+  } catch { return ""; }
+  return runtime.token;
+}
+
+// The packaged binary is preferred; a copy already installed in userData is reused, and only a genuinely
+// missing runtime triggers a download. Both resolvers throw the same precise message, never a raw ENOENT.
+async function resolveOfflineBinary({ resourcesPath, userData, fetch: fetchImpl,
+  resolve = resolveRuntime, install = ensureUserDataRuntime } = {}) {
+  const found = await resolve({ resourcesPath, userData });
+  return found || install({ userData, fetch: fetchImpl });
+}
+
+function selectFallbackOllama(statuses, preferredModel) {
+  const ollama = (Array.isArray(statuses) ? statuses : []).find(status => status && status.kind === "ollama"
+    && status.ok && isLoopback(status.baseUrl) && Array.isArray(status.models));
+  if (!ollama) return null;
+  const models = ollama.models.filter(model => model && typeof model.id === "string" && model.id.trim());
+  if (!models.length) return null;
+  const preferred = typeof preferredModel === "string" && preferredModel.trim() ? preferredModel : "";
+  const match = preferred ? models.find(model => model.id === preferred) : null;
+  return { baseUrl: ollama.baseUrl, model: (match || models[0]).id };
+}
+
+// A second download waits for the running one instead of aborting it and reopening the same .part.
+function createOfflineDownloadQueue() {
+  let active = null;
+  let queue = Promise.resolve();
+  return {
+    get active() { return active; },
+    idle() { return queue.catch(() => { }); },
+    cancel() { active?.abort(); active = null; },
+    run(work) {
+      const begin = () => {
+        const controller = new AbortController();
+        active = controller;
+        return Promise.resolve().then(() => work(controller.signal))
+          .finally(() => { if (active === controller) active = null; });
+      };
+      const result = queue.then(begin, begin);
+      queue = result.then(() => { }, () => { });
+      return result;
+    },
+  };
+}
+
 function register(handle, send, { confirmLocal } = {}) {
   if (confirmLocal) confirmLocalAddress = confirmLocal;
   cleanStaleClaudeFolders();
   agy.cleanStaleFolders();
   const hf = createHfClient({ fetch: (url, options) => net.fetch(url, { ...options, signal: AbortSignal.timeout(10_000) }) });
-  let local = createLocalRuntime({ fetch: (url, options) => net.fetch(url, options), endpoints: [] });  const offlineDir = path.join(app.getPath("userData"), "offline-models");
+  const localFetch = (url, options) => net.fetch(url, options);
+  let localEndpoints = [];
+  let bundledEndpoint = null;
+  const makeLocal = () => createLocalRuntime({ fetch: localFetch,
+    endpoints: [...localEndpoints, ...(bundledEndpoint ? [bundledEndpoint] : [])] });
+  let local = makeLocal();
+  const offlineUserData = app.getPath("userData");
+  const offlineDir = path.join(offlineUserData, "offline-models");
+  const offlineResources = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), "build");
   let offlineRuntime = null;
   let offlineRuntimeModel = "";
-  let offlineDownload = null;
+  let offlineRuntimeBinary = "";
+  const offlineDownloads = createOfflineDownloadQueue();
+  let offlinePhase = "";
+  let offlineError = "";
   const offlineModel = () => modelCatalog.chooseModel(os.totalmem());
+  const findOllamaFallback = async (preferredModel) => {
+    try { return selectFallbackOllama(await local.status(), preferredModel); }
+    catch { return null; }
+  };
   const ensureOfflineRuntime = async () => {
     const model = offlineModel();
     if (!model) throw new Error("This device does not have enough memory for built-in offline AI.");
     const status = await modelStore.modelStatus(offlineDir, model);
     if (status.state !== "ready") throw new Error("The offline model is not installed yet.");
-    if (offlineRuntime && offlineRuntimeModel === status.path) return offlineRuntime.ensureStarted();
-    if (offlineRuntime) await offlineRuntime.stop();
-    offlineRuntime = createRuntimeManager({
-      binaryPath: binaryPath({ resourcesPath: app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), "build") }),
-      modelPath: status.path,
-      contextTokens: model.contextTokens,
-      fetch: (url, options) => net.fetch(url, options),
-    });
-    offlineRuntimeModel = status.path;
-    return offlineRuntime.ensureStarted();
+    try {
+      const binary = await resolveOfflineBinary({ resourcesPath: offlineResources, userData: offlineUserData, fetch: localFetch });
+      if (!offlineRuntime || offlineRuntimeModel !== status.path || offlineRuntimeBinary !== binary.path) {
+        if (offlineRuntime) await offlineRuntime.stop();
+        offlineRuntime = createRuntimeManager({
+          binaryPath: binary.path,
+          modelPath: status.path,
+          contextTokens: model.contextTokens,
+          fetch: localFetch,
+        });
+        offlineRuntimeModel = status.path;
+        offlineRuntimeBinary = binary.path;
+      }
+      const started = await offlineRuntime.ensureStarted();
+      offlineError = "";
+      bundledEndpoint = { kind: "llama-server", baseUrl: started.baseUrl, token: started.token };
+      local = makeLocal();
+      return { baseUrl: started.baseUrl, token: started.token, model: model.id, bytes: model.sizeBytes,
+        contextTokens: model.contextTokens, source: "bundled" };
+    } catch (error) {
+      const cause = friendlySpawnError(error);
+      const raw = String(cause?.message ?? "");
+      const message = /ENOENT/i.test(raw) ? MISSING_RUNTIME_ERROR : (raw || MISSING_RUNTIME_ERROR);
+      offlineError = message;
+      bundledEndpoint = null;
+      local = makeLocal();
+      const precise = message === raw ? cause : Object.assign(new Error(message), { code: "runtime_missing" });
+      const fallback = await findOllamaFallback(model.id);
+      if (fallback) return { ...fallback, token: "", bytes: 0, contextTokens: model.contextTokens, source: "ollama" };
+      throw precise;
+    }
   };
   handle("studyguide:offline-status", async () => {
     const model = offlineModel();
     const status = model ? await modelStore.modelStatus(offlineDir, model) : null;
-    return {
-      totalRamBytes: os.totalmem(),
-      model: model ? {
-        id: model.id, name: model.name, sizeBytes: model.sizeBytes,
-        contextTokens: model.contextTokens, license: model.license,
-      } : null,
-      installed: status?.state === "ready",
-      modelState: status?.state ?? "missing",
-      runtime: offlineRuntime?.status() ?? { state: "stopped" },
-    };
+    return publicOfflineStatus({ totalRamBytes: os.totalmem(), model, status,
+      runtime: offlineRuntime?.status(), phase: offlinePhase, error: offlineError });
   });
   handle("studyguide:offline-download", async (_event, id) => {
     const model = (typeof id === "string" && modelCatalog.modelById(id)) || offlineModel();
     if (!model) return { ok: false, error: "This device does not have enough memory for built-in offline AI." };
-    offlineDownload?.abort();
-    const controller = new AbortController();
-    offlineDownload = controller;
-    try {
-      const result = await modelStore.downloadModel({
-        dir: offlineDir, model,
-        fetch: (url, options) => net.fetch(url, options),
-        signal: controller.signal,
-        onProgress: progress => send("studyguide:offline-progress", { id: model.id, ...progress }),
-      });
-      return { ok: true, path: result.path };
-    } catch (error) {
-      return { ok: false, error: controller.signal.aborted ? "Download cancelled." : error?.message || "The model could not be downloaded." };
-    } finally {
-      if (offlineDownload === controller) offlineDownload = null;
-    }
+    offlinePhase = "";
+    offlineError = "";
+    return offlineDownloads.run(async signal => {
+      let at = 0;
+      const finish = (phase, error) => send("studyguide:offline-progress",
+        offlineProgress(model.id, { at, total: model.sizeBytes, phase, error }));
+      try {
+        const result = await modelStore.downloadModel({
+          dir: offlineDir, model,
+          fetch: localFetch,
+          signal,
+          onProgress: progress => {
+            at = progress.at ?? at;
+            offlinePhase = progress.phase === "verify" ? "verifying" : progress.phase === "resume" ? "resuming" : "downloading";
+            send("studyguide:offline-progress", offlineProgress(model.id, progress));
+          },
+        });
+        offlinePhase = "";
+        finish("download");
+        return { ok: true, path: result.path };
+      } catch (error) {
+        const message = signal.aborted ? "Download cancelled." : error?.message || "The model could not be downloaded.";
+        offlinePhase = "error";
+        offlineError = message;
+        finish("download", message);
+        return { ok: false, error: message };
+      }
+    });
   });
   handle("studyguide:offline-cancel", async () => {
-    offlineDownload?.abort();
-    offlineDownload = null;
+    offlineDownloads.cancel();
     return { ok: true };
   });
   handle("studyguide:offline-remove", async () => {
+    offlineDownloads.cancel();
+    await offlineDownloads.idle();
     const model = offlineModel();
-    if (offlineRuntime) { await offlineRuntime.stop(); offlineRuntime = null; offlineRuntimeModel = ""; }
+    if (offlineRuntime) { await offlineRuntime.stop(); offlineRuntime = null; offlineRuntimeModel = ""; offlineRuntimeBinary = ""; }
+    bundledEndpoint = null;
+    offlineError = "";
+    local = makeLocal();
     if (model) await modelStore.removeModel(offlineDir, model);
     return { ok: true };
   });
   handle("studyguide:offline-stop", async () => {
     if (offlineRuntime) await offlineRuntime.stop();
+    bundledEndpoint = null;
+    offlineError = "";
+    local = makeLocal();
     return { ok: true };
   });
   app.once("before-quit", () => { if (offlineRuntime) void offlineRuntime.stop(); });
 
   handle("studyguide:ai-local-status", async (_event, endpoints) => {
-    local = createLocalRuntime({ fetch: (url, options) => net.fetch(url, options), endpoints });
+    localEndpoints = Array.isArray(endpoints) ? endpoints : [];
+    local = makeLocal();
     return local.status();
   });
   handle("studyguide:hf-scan", async (_event, query, maxBytes) => {
@@ -693,8 +820,8 @@ function register(handle, send, { confirmLocal } = {}) {
       return { ok: false, error: "Invalid routing request." };
     }
     try {
-      const names = await local.route({ baseUrl: req.baseUrl, model: req.model, question: req.question, documents: req.documents },
-        AbortSignal.timeout(20_000));
+      const names = await local.route({ baseUrl: req.baseUrl, model: req.model, token: runtimeTokenFor(offlineRuntime?.status(), req.baseUrl),
+        question: req.question, documents: req.documents }, AbortSignal.timeout(20_000));
       return { ok: true, names };
     } catch (error) {
       return { ok: false, error: error.message || "Couldn't check which documents are needed." };
@@ -704,8 +831,9 @@ function register(handle, send, { confirmLocal } = {}) {
     if (!validVisionRequest(req)) throw new Error("Invalid vision request");
     let text = "";
     try {
-      await local.describe({ baseUrl: req.baseUrl, model: req.model, bytes: req.bytes, image: req.image, question: req.question },
-        chunk => { text += chunk; }, AbortSignal.timeout(120_000));
+      await local.describe({ baseUrl: req.baseUrl, model: req.model, bytes: req.bytes,
+        token: runtimeTokenFor(offlineRuntime?.status(), req.baseUrl), image: req.image, question: req.question },
+      chunk => { text += chunk; }, AbortSignal.timeout(120_000));
       return { ok: true, text: text.trim().slice(0, 200) };
     } catch (error) {
       return { ok: false, error: error.message || "The vision model couldn't describe this page." };
@@ -796,11 +924,10 @@ function register(handle, send, { confirmLocal } = {}) {
     const selected = { chatgpt: askChatGPT, claude: askClaude, agy: agy.ask, gemini: gemini.ask, openrouter: openRouter.ask, custom: customEndpoint.ask,
       local: (input, emit, signal) => local.ask({ baseUrl: req.baseUrl, model: input.model, bytes: req.bytes, document: input.document, messages: input.messages, contextTokens: req.contextTokens }, emit, signal),
       bundled: async (input, emit, signal) => {
-        const model = offlineModel();
-        if (!model) throw new Error("This device does not have enough memory for built-in offline AI.");
         const runtime = await ensureOfflineRuntime();
-        return local.ask({ baseUrl: runtime.baseUrl, token: runtime.token, model: input.model || model.id,
-          bytes: model.sizeBytes, document: input.document, messages: input.messages, contextTokens: model.contextTokens }, emit, signal);
+        const model = runtime.source === "ollama" ? runtime.model : (input.model || runtime.model);
+        return local.ask({ baseUrl: runtime.baseUrl, token: runtime.token, model,
+          bytes: runtime.bytes, document: input.document, messages: input.messages, contextTokens: runtime.contextTokens }, emit, signal);
       } }[req.provider];
     const guarded = (input, emit, signal) => input.image && !canAskWithImage(req.provider)
       ? Promise.reject(new Error(IMAGE_UNSUPPORTED))
@@ -840,4 +967,6 @@ function register(handle, send, { confirmLocal } = {}) {
   handle("studyguide:ai-cancel", (_event, id) => { active.get(id)?.abort(); return true; });
 }
 
-module.exports = { register, validRequest, validVisionRequest, canAskWithImage, IMAGE_UNSUPPORTED };
+module.exports = { register, validRequest, validVisionRequest, canAskWithImage, IMAGE_UNSUPPORTED,
+  publicOfflineStatus, offlineProgress, runtimeTokenFor, createOfflineDownloadQueue,
+  resolveOfflineBinary, selectFallbackOllama };

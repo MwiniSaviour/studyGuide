@@ -25,7 +25,28 @@ function isLoopback(baseUrl) {
 function parseLocalEndpoints(input) {
   if (!Array.isArray(input)) return [];
   return input.filter(item => item && KINDS.has(item.kind) && isLoopback(item.baseUrl))
-    .map(item => ({ kind: item.kind, baseUrl: new URL(item.baseUrl).origin }));
+    .map(item => ({ kind: item.kind, baseUrl: new URL(item.baseUrl).origin,
+      ...(typeof item.token === "string" && item.token ? { token: item.token } : {}) }));
+}
+
+function friendlyProbeError(error) {
+  const message = String(error?.message ?? "");
+  if (error?.name === "AbortError" || /timed? ?out|abort/i.test(message)) {
+    return "The local runtime didn't respond in time.";
+  }
+  const code = error?.cause?.code ?? error?.code ?? "";
+  if (code === "ECONNREFUSED" || code === "ECONNRESET" || code === "ENOTFOUND" || /fetch failed|network/i.test(message)) {
+    return "The local runtime isn't running. Start it and try again.";
+  }
+  return message || "The local runtime is unavailable.";
+}
+
+function bearerFor(baseUrl, endpoints, token) {
+  if (typeof token === "string" && token) return { Authorization: `Bearer ${token}` };
+  let origin;
+  try { origin = new URL(baseUrl).origin; } catch { return {}; }
+  const found = endpoints.find(endpoint => endpoint.baseUrl === origin && typeof endpoint.token === "string" && endpoint.token);
+  return found ? { Authorization: `Bearer ${found.token}` } : {};
 }
 
 function parseOllamaTags(json) {
@@ -131,16 +152,17 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       for (const endpoint of allowed) {
         const path = endpoint.kind === "ollama" ? "/api/tags" : "/v1/models";
         try {
-          const response = await fetchImpl(endpoint.baseUrl + path, { signal: AbortSignal.timeout(3000) });
+          const response = await fetchImpl(endpoint.baseUrl + path, { signal: AbortSignal.timeout(3000),
+            ...(endpoint.token ? { headers: { Authorization: `Bearer ${endpoint.token}` } } : {}) });
           if (!response.ok) {
             const detail = await response.text().catch(() => "");
             throw new Error(`status ${response.status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}`);
           }
           const json = await response.json();
           const models = endpoint.kind === "ollama" ? parseOllamaTags(json) : parseLlamaModels(json);
-          results.push({ ...endpoint, ok: true, models });
+          results.push({ kind: endpoint.kind, baseUrl: endpoint.baseUrl, ok: true, models });
         } catch (error) {
-          results.push({ ...endpoint, ok: false, models: [], error: error?.message || "unavailable" });
+          results.push({ kind: endpoint.kind, baseUrl: endpoint.baseUrl, ok: false, models: [], error: friendlyProbeError(error) });
         }
       }
       return results;
@@ -171,7 +193,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       }
       await readAnswer("Local model", response, emit);
     },
-    async describe({ baseUrl, model, bytes = 0, image, question = "Describe this page" }, emit, signal) {
+    async describe({ baseUrl, model, bytes = 0, token, image, question = "Describe this page" }, emit, signal) {
       if (!isLoopback(baseUrl)) throw new Error("Vision can only use a loopback address.");
       if (typeof model !== "string" || !model.trim()) throw new Error("Choose a vision model first.");
       if (typeof image !== "string" || !image.startsWith("data:image/")) throw new Error("A page image is required.");
@@ -182,7 +204,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       ] });
       const response = await fetchImpl(baseUrl.replace(/\/+$/, "") + "/v1/chat/completions", {
         method: "POST", body, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...bearerFor(baseUrl, allowed, token) },
       });
       if (!response.ok) {
         const detail = await response.text().catch(() => "");
@@ -191,7 +213,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       try { await readAnswer("Vision model", response, emit); }
       finally { await unload(baseUrl, model); }
     },
-    async route({ baseUrl, model, question, documents = [] }, signal) {
+    async route({ baseUrl, model, token, question, documents = [] }, signal) {
       if (!isLoopback(baseUrl)) throw new Error("Routing can only use a loopback address.");
       if (typeof model !== "string" || !model.trim()) throw new Error("Choose a model first.");
       await makeRoom(baseUrl, model);
@@ -203,7 +225,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       ] });
       const response = await fetchImpl(baseUrl.replace(/\/+$/, "") + "/v1/chat/completions", {
         method: "POST", body, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/json", ...bearerFor(baseUrl, allowed, token) },
       });
       if (!response.ok) throw new Error(`Routing failed (${response.status}).`);
       const json = await response.json();
@@ -213,4 +235,4 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
   };
 }
 
-module.exports = { isLoopback, parseOllamaTags, parseLlamaModels, parseLocalEndpoints, localBudget, selectPassages, buildRequest, createLocalRuntime };
+module.exports = { isLoopback, parseOllamaTags, parseLlamaModels, parseLocalEndpoints, friendlyProbeError, localBudget, selectPassages, buildRequest, createLocalRuntime };

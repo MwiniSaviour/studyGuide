@@ -1,8 +1,9 @@
 import { createRequire } from "node:module";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 const ai = require("../electron/ai.cjs");
+const downloader = require("../electron/runtime-download.cjs");
 
 const request = (overrides: Record<string, unknown> = {}) => ({
   id: "answer-1",
@@ -44,5 +45,126 @@ describe("vision requests", () => {
 
   it("rejects a request without an image", () => {
     expect(ai.validVisionRequest(vision({ image: "" }))).toBe(false);
+  });
+});
+
+describe("offline status contract", () => {
+  it("never exposes the runtime token and reports the download state", () => {
+    const status = ai.publicOfflineStatus({
+      totalRamBytes: 8 * 1024 ** 3,
+      model: { id: "m", name: "M", sizeBytes: 10, contextTokens: 4096, license: "Apache-2.0" },
+      status: { state: "missing", bytes: 0, partialBytes: 4, path: "m.gguf" },
+      runtime: { state: "starting", baseUrl: "http://127.0.0.1:1234", token: "secret", modelPath: "m.gguf", error: "boom" },
+    });
+    expect(JSON.stringify(status)).not.toContain("secret");
+    expect(status).toMatchObject({ installed: false, modelState: "missing", partialBytes: 4, runtimeError: "boom",
+      runtime: { state: "starting", baseUrl: "http://127.0.0.1:1234", modelPath: "m.gguf", error: "boom" } });
+  });
+
+  it("reports a transient model state while a download is active", () => {
+    const status = ai.publicOfflineStatus({
+      totalRamBytes: 1, model: null, status: { state: "missing", partialBytes: 5 }, phase: "resuming",
+    });
+    expect(status).toMatchObject({ modelState: "resuming", partialBytes: 5, installed: false, runtimeError: "" });
+  });
+
+  it("uses the latest download error as the reported error", () => {
+    const status = ai.publicOfflineStatus({
+      totalRamBytes: 1, model: null, status: { state: "missing" }, phase: "error", error: "The download stalled.",
+    });
+    expect(status).toMatchObject({ modelState: "error", runtimeError: "The download stalled." });
+  });
+
+  it("adds a phase and an error to offline progress events", () => {
+    expect(ai.offlineProgress("m", { at: 4, total: 10, phase: "resume", error: "reset" }))
+      .toEqual({ id: "m", at: 4, total: 10, phase: "resume", error: "reset" });
+    expect(ai.offlineProgress("m", { at: 1, total: 10 }))
+      .toEqual({ id: "m", at: 1, total: 10, phase: "download" });
+  });
+
+  it("resolves the bundled token only for the bundled runtime address", () => {
+    const runtime = { state: "ready", baseUrl: "http://127.0.0.1:1234", token: "secret", modelPath: "m.gguf", error: "" };
+    expect(ai.runtimeTokenFor(runtime, "http://127.0.0.1:1234/v1/chat/completions")).toBe("secret");
+    expect(ai.runtimeTokenFor(runtime, "http://127.0.0.1:9999")).toBe("");
+  });
+});
+
+describe("offline runtime fallback", () => {
+  const statuses = () => [
+    { kind: "llama-server", baseUrl: "http://127.0.0.1:8080", ok: false, models: [], error: "missing" },
+    { kind: "ollama", baseUrl: "http://127.0.0.1:11434", ok: true, models: [
+      { id: "qwen3:1.7b", name: "qwen3:1.7b", bytes: 1, source: "ollama" },
+      { id: "gemma3:4b", name: "gemma3:4b", bytes: 2, source: "ollama" },
+    ] },
+  ];
+
+  it("uses a reachable Ollama endpoint when the bundled runtime is missing", () => {
+    expect(ai.selectFallbackOllama(statuses(), "qwen3:1.7b"))
+      .toEqual({ baseUrl: "http://127.0.0.1:11434", model: "qwen3:1.7b" });
+  });
+
+  it("uses the first available Ollama model when the bundled model is absent", () => {
+    expect(ai.selectFallbackOllama(statuses(), "unknown-model").model).toBe("qwen3:1.7b");
+  });
+
+  it("returns null when no Ollama endpoint is reachable", () => {
+    expect(ai.selectFallbackOllama([statuses()[0], { ...statuses()[1], ok: false }], "qwen3:1.7b")).toBeNull();
+  });
+
+  it("surfaces the precise missing-runtime error through offline status", () => {
+    const status = ai.publicOfflineStatus({
+      totalRamBytes: 1, model: null, status: { state: "ready" }, phase: "error",
+      error: "Built-in runtime is missing; reinstall studyGuide or switch to existing Ollama",
+    });
+    expect(status.runtimeError).toBe("Built-in runtime is missing; reinstall studyGuide or switch to existing Ollama");
+  });
+});
+
+describe("offline runtime binary recovery", () => {
+  const packaged = { path: "C:/app/resources/llama-server/win32-x64/studyguide-runtime.exe", source: "packaged" };
+  const installed = { path: "C:/data/runtime/win32-x64/studyguide-runtime.exe", source: "downloaded" };
+
+  it("uses the packaged binary without downloading when it is present", async () => {
+    const resolve = vi.fn(() => packaged);
+    const install = vi.fn();
+    expect(await ai.resolveOfflineBinary({ resourcesPath: "C:/app/resources", userData: "C:/data", resolve, install }))
+      .toEqual(packaged);
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("uses the userData copy when the packaged binary is gone", async () => {
+    const userDataCopy = { path: "C:/data/runtime/win32-x64/studyguide-runtime.exe", source: "userData" };
+    const resolve = vi.fn(() => userDataCopy);
+    const install = vi.fn();
+    expect(await ai.resolveOfflineBinary({ resourcesPath: "C:/app/resources", userData: "C:/data", resolve, install }))
+      .toEqual(userDataCopy);
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("downloads the pinned runtime when neither copy exists", async () => {
+    const resolve = vi.fn(() => null);
+    const install = vi.fn(async () => installed);
+    const fetch = vi.fn();
+    expect(await ai.resolveOfflineBinary({ resourcesPath: "C:/app/resources", userData: "C:/data", fetch, resolve, install }))
+      .toEqual(installed);
+    expect(install).toHaveBeenCalledWith({ userData: "C:/data", fetch });
+  });
+
+  it("propagates the precise missing-runtime error when installation fails", async () => {
+    const resolve = vi.fn(() => null);
+    const install = vi.fn(async () => { throw new Error(downloader.MISSING_RUNTIME_ERROR); });
+    await expect(ai.resolveOfflineBinary({ resourcesPath: "C:/app/resources", userData: "C:/data", resolve, install }))
+      .rejects.toThrow(downloader.MISSING_RUNTIME_ERROR);
+  });
+});
+
+describe("offline download serialization", () => {
+  it("queues a second download instead of aborting the first", async () => {
+    const queue = ai.createOfflineDownloadQueue();
+    const order: string[] = [];
+    const first = queue.run(async () => { order.push("first start"); await new Promise(r => setTimeout(r, 20)); order.push("first end"); });
+    const second = queue.run(async () => { order.push("second start"); });
+    await Promise.all([first, second]);
+    expect(order).toEqual(["first start", "first end", "second start"]);
   });
 });

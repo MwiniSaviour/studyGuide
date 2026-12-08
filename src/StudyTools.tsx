@@ -132,6 +132,25 @@ export function parseTestPages(input: string, pageCount: number): number[] | nul
   return pages.size ? [...pages].sort((a, b) => a - b) : null;
 }
 
+export function parseTestPageRange(from: string, to: string, pageCount: number): number[] | null {
+  if (!Number.isFinite(pageCount) || pageCount < 1) return null;
+  const fromText = from.trim();
+  const toText = to.trim();
+  const fromPage = Number(fromText);
+  const toPage = Number(toText);
+  const hasFrom = fromText !== "" && Number.isFinite(fromPage);
+  const hasTo = toText !== "" && Number.isFinite(toPage);
+  if (!hasFrom && !hasTo) return null;
+  const clamp = (page: number) => Math.min(pageCount, Math.max(1, Math.trunc(page)));
+  if (!hasTo) return [clamp(fromPage)];
+  if (!hasFrom) return [clamp(toPage)];
+  const start = clamp(Math.min(fromPage, toPage));
+  const end = clamp(Math.max(fromPage, toPage));
+  const pages: number[] = [];
+  for (let page = start; page <= end; page++) pages.push(page);
+  return pages.length ? pages : null;
+}
+
 export function suggestedTestDurationSeconds(questions: (StudyQuestion | ExamQuestion)[]): number {
   if (!questions.length) return 300;
   return questions.reduce((seconds, question) => {
@@ -294,7 +313,8 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [reviewing, setReviewing] = useState(false);
   const [summaryIndex, setSummaryIndex] = useState(0);
   const [quizLimit, setQuizLimit] = useState(8);
-  const [pageSelection, setPageSelection] = useState("");
+  const [pageFrom, setPageFrom] = useState("");
+  const [pageTo, setPageTo] = useState("");
   const [timerRemainingMs, setTimerRemainingMs] = useState(0);
   const [timerEndAt, setTimerEndAt] = useState<number | null>(null);
   const [timerSuggestedMs, setTimerSuggestedMs] = useState(300_000);
@@ -305,7 +325,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [insights, setInsights] = useState<StudyInsights | null>(null);
   const [imageAnswer, setImageAnswer] = useState<string | null>(null);
   const labels = testLabels(mode);
-  const selectedPages = parseTestPages(pageSelection, pdf.numPages);
+  const selectedPages = parseTestPageRange(pageFrom, pageTo, pdf.numPages);
   const activePaper = study?.paper && study.paper.mode === mode && (mode === "quiz" || study.paper.examType === examType) ? study.paper : null;
   const questions: (StudyQuestion | ExamQuestion)[] = activePaper?.questions ?? (mode === "quiz" ? study?.quiz ?? [] : []);
   const reviewQuestions = reviewAttempt?.questions ?? [];
@@ -848,11 +868,16 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
           onChange={event => { setQuizLimit(clampQuestionCount(mode, examType, Number(event.target.value))); }} />
       </label>
       <label className="study-quiz-limit">
-        Pages
-        <input type="text" value={pageSelection} placeholder="Whole document" aria-label="Pages"
-          onChange={event => setPageSelection(event.target.value)} />
+        From
+        <input type="number" min={1} max={pdf.numPages} value={pageFrom} placeholder="1" aria-label="From page"
+          onChange={event => setPageFrom(event.target.value)} />
       </label>
-      <button type="button" className="link small" onClick={() => setPageSelection("")}>Whole document</button>
+      <label className="study-quiz-limit">
+        To
+        <input type="number" min={1} max={pdf.numPages} value={pageTo} placeholder={String(pdf.numPages)} aria-label="To page"
+          onChange={event => setPageTo(event.target.value)} />
+      </label>
+      <button type="button" className="link small" onClick={() => { setPageFrom(""); setPageTo(""); }}>Whole document</button>
     </div>
   );
 

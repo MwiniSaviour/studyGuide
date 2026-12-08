@@ -10,7 +10,6 @@ export interface LocalEndpoint { kind: "ollama" | "llama-server"; baseUrl: strin
 
 const DEFAULT_ENDPOINTS: LocalEndpoint[] = [
   { kind: "ollama", baseUrl: "http://127.0.0.1:11434" },
-  { kind: "llama-server", baseUrl: "http://127.0.0.1:8080" },
 ];
 
 function validLocalEndpoint(value: unknown): value is LocalEndpoint {

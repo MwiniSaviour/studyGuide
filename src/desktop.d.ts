@@ -80,7 +80,9 @@ interface OfflineRuntimeStatus {
   totalRamBytes: number;
   model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string } | null;
   installed: boolean;
-  modelState: "missing" | "ready" | "damaged";
+  modelState: "missing" | "ready" | "damaged" | "idle" | "downloading" | "resuming" | "verifying" | "error";
+  partialBytes?: number;
+  runtimeError?: string;
   runtime: { state: string; baseUrl: string; token: string; modelPath: string; error: string };
 }
 
@@ -142,7 +144,7 @@ interface StudyGuideAi {
   offlineCancel(): Promise<{ ok: boolean }>;
   offlineRemove(): Promise<{ ok: boolean }>;
   offlineStop(): Promise<{ ok: boolean }>;
-  onOfflineProgress(callback: (progress: { id: string; at: number; total: number }) => void): () => void;
+  onOfflineProgress(callback: (progress: { id: string; at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string }) => void): () => void;
   visionDescribe(request: VisionDescribeRequest): Promise<VisionDescribeResult>;
   speak?(request: { text: string; model: string; rate?: number }): Promise<{ ok: boolean; error?: string }>;
   stopSpeech?(): Promise<boolean>;

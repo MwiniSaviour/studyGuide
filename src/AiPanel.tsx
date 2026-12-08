@@ -466,12 +466,17 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
   </>;
 }
 
-function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onSettings }: {
+function friendlyLocalError(error?: string) {
+  const text = (error ?? "").trim();
+  return /net::ERR_[A-Z0-9_]+/i.test(text) ? "Not running" : text || "Not running";
+}
+
+export function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, error, onDownload, onCancel, onRemove, onChooseOllama, onChooseBundled, onSettings }: {
   statuses: LocalRuntimeStatus[];
   offline: OfflineRuntimeStatus | null;
   runtimeChoice: "bundled" | "ollama";
   busy: boolean;
-  progress: { at: number; total: number } | null;
+  progress: { at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null;
   error: string;
   onDownload: () => void;
   onCancel: () => void;
@@ -482,8 +487,21 @@ function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, error, o
 }) {
   const detected = statuses.filter(status => status.ok);
   const models = detected.flatMap(status => status.models.map(model => ({ ...model, baseUrl: status.baseUrl })));
-  const percent = progress && progress.total ? Math.round(progress.at / progress.total * 100) : 0;
+  const failures = runtimeChoice === "ollama" && !busy
+    ? statuses.filter(status => !status.ok && status.error && status.kind === "ollama") : [];
   const model = offline?.model;
+  const failedSetup = offline?.modelState === "error" || offline?.modelState === "damaged";
+  const resuming = offline?.modelState === "resuming" || progress?.phase === "resume";
+  const partial = !resuming && !progress && !failedSetup && !offline?.installed
+    && (offline?.partialBytes ?? 0) > 0;
+  const verifying = offline?.modelState === "verifying" || progress?.phase === "verify";
+  const total = progress?.total || model?.sizeBytes || 0;
+  const at = progress?.at ?? (resuming || partial ? offline?.partialBytes ?? 0 : 0);
+  const percent = total ? Math.min(100, Math.round(at / total * 100)) : 0;
+  const inProgress = busy || resuming || verifying || offline?.modelState === "downloading";
+  const progressText = verifying ? "Verifying the model…"
+    : resuming ? `Resuming download… ${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`
+      : `${percent}% of ${(total / 1_000_000_000).toFixed(1)} GB`;
   return <div className="ai-card">
     <h3>Ask AI runs on this device</h3>
     <p>Questions, page passages and answers stay on this device.</p>
@@ -495,11 +513,11 @@ function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, error, o
       </div>
       {!model ? (
         <p className="fine">This device does not have enough memory for built-in offline AI. Reading and OCR still work.</p>
-      ) : busy ? (
+      ) : inProgress ? (
         <div className="local-progress" role="status">
           <div><span style={{ width: `${percent}%` }} /></div>
-          <small>{percent}% of {(model.sizeBytes / 1_000_000_000).toFixed(1)} GB</small>
-          <button className="link small" onClick={onCancel}>Cancel</button>
+          <small>{progressText}</small>
+          {busy && <button className="link small" onClick={onCancel}>Cancel</button>}
         </div>
       ) : offline?.installed ? (
         <>
@@ -507,6 +525,13 @@ function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, error, o
           <div className="ai-card-actions">
             {runtimeChoice !== "bundled" && <button className="btn primary" onClick={onChooseBundled}>Use built-in instead</button>}
             <button className="btn ghost" onClick={onRemove}>Remove model</button>
+          </div>
+        </>
+      ) : partial ? (
+        <>
+          <p className="fine">Resume the download from {percent}% of {(total / 1_000_000_000).toFixed(1)} GB, then everything runs offline.</p>
+          <div className="ai-card-actions">
+            <button className="btn primary" onClick={onDownload}>Resume download</button>
           </div>
         </>
       ) : (
@@ -518,17 +543,21 @@ function LocalSetup({ statuses, offline, runtimeChoice, busy, progress, error, o
         </>
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
+      {!error && progress?.error && <p className="fine">{progress.error}</p>}
+      {offline?.runtimeError && <p className="form-error" role="alert">{offline.runtimeError}</p>}
+      {offline?.modelState === "error" && !offline.runtimeError && <p className="form-error" role="alert">The offline runtime could not start.</p>}
       {offline?.modelState === "damaged" && <p className="form-error">The downloaded model is damaged. Download it again.</p>}
     </div>
-    {statuses.some(status => !status.ok && status.error) && (
+    {failures.length > 0 && (
       <div className="local-engine">
         <div className="local-engine-head"><strong>Local runtime unavailable</strong><small>Optional</small></div>
-        {statuses.filter(status => !status.ok && status.error).map(status => (
-          <p className="form-error" key={status.baseUrl} role="alert">{status.kind} at {status.baseUrl}: {status.error}</p>
+        {failures.map(status => (
+          <p className="form-error" key={status.baseUrl} role="alert">{status.kind} at {status.baseUrl}: {friendlyLocalError(status.error)}</p>
         ))}
-        <p className="fine">You can use the built-in runtime instead; Ollama is optional.</p>
+        <p className="fine">Start Ollama to use an existing local runtime.</p>
       </div>
-    )}    {models.length > 0 && (
+    )}
+    {models.length > 0 && (
       <div className="local-engine">
         <div className="local-engine-head">
           <strong>Existing Ollama</strong>
@@ -580,7 +609,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [localStatuses, setLocalStatuses] = useState<LocalRuntimeStatus[]>([]);
   const [localChoice, setLocalChoice] = useState<{ id: string; name: string; baseUrl: string; bytes: number } | null>(null);  const [offline, setOffline] = useState<OfflineRuntimeStatus | null>(null);
   const [offlineBusy, setOfflineBusy] = useState(false);
-  const [offlineProgress, setOfflineProgress] = useState<{ at: number; total: number } | null>(null);
+  const [offlineProgress, setOfflineProgress] = useState<{ at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null>(null);
   const [offlineError, setOfflineError] = useState("");
   const [runtimeChoice, setRuntimeChoice] = useState<"bundled" | "ollama">(() =>
     readSetting("studyguide:offline-runtime") === "ollama" ? "ollama" : "bundled");
@@ -726,8 +755,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const timer = window.setInterval(refresh, 10_000);
     const stop = ai.onOfflineProgress?.(progress => {
       if (!current) return;
-      setOfflineProgress({ at: progress.at, total: progress.total });
-      if (progress.at >= progress.total) setOfflineBusy(false);
+      setOfflineProgress({ at: progress.at, total: progress.total, phase: progress.phase, error: progress.error });
+      if (progress.at >= progress.total && !progress.error && progress.phase !== "verify") setOfflineBusy(false);
     });
     return () => { current = false; window.clearInterval(timer); stop?.(); };
   }, [ai, mode]);
