@@ -1197,7 +1197,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     document.getSelection()?.removeAllRanges();
   };
 
-  const openImageAssistant = async (selection: ImageSelection) => {
+  const openImageAssistant = async (selection: ImageSelection,
+    anchor?: { left: number; right: number; top: number; bottom: number }) => {
     const current = docRef.current;
     let pageText = "";
     let surroundingText = "";
@@ -1216,7 +1217,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       }
     }
     setImageDiscussion(null);
-    setImageAssistant({ text: "", page: selection.pageNumber, image: selection,
+    setImageAssistant({ text: "", page: selection.pageNumber, image: selection, ...(anchor ? { anchor } : {}),
       pageText, surroundingText, pageTruncated, pageRecognized });
   };
 
@@ -1248,7 +1249,14 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   const askImageInChat = (target: ImageTarget) => captureAndUseImage(target, openImageInChat);
 
-  const discussImage = (target: ImageTarget) => captureAndUseImage(target, openImageInChat);
+  const discussImage = (target: ImageTarget) => {
+    const menu = imageMenu;
+    const anchor = menu
+      ? { left: menu.x - 20, right: menu.x + 20, top: menu.y - 12, bottom: menu.y + 12 }
+      : { left: window.innerWidth / 2 - 20, right: window.innerWidth / 2 + 20,
+        top: window.innerHeight / 2 - 12, bottom: window.innerHeight / 2 + 12 };
+    return captureAndUseImage(target, selection => openImageAssistant(selection, anchor));
+  };
 
   useEffect(() => setContainer(containerRef.current), []);
   // Panels and focus mode change the space the page has: re-fit "auto"/"fit" zoom once they finish sliding.
@@ -2385,7 +2393,10 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         onClose={() => { setImageView(null); setImageAssistant(null); setImageDiscussion(null); }}
         assistantOpen={!!imageAssistant}
         onAsk={openImageInChat}
-        onDiscuss={openImageInChat} />}
+        onDiscuss={selection => void openImageAssistant(selection, {
+          left: window.innerWidth / 2 - 20, right: window.innerWidth / 2 + 20,
+          top: window.innerHeight / 2 - 12, bottom: window.innerHeight / 2 + 12,
+        })} />}
       {imageAssistant && createPortal(
         <div className="image-assistant-layer">
           <QuickDiscuss

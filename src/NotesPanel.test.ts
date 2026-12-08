@@ -86,6 +86,7 @@ describe("saved discussions in the notes panel", () => {
   it("continues the discussion that was clicked", async () => {
     await mount();
     const card = container.querySelectorAll(".discussion-card")[0];
+    await act(async () => { card.querySelector<HTMLButtonElement>(".card-toggle")!.click(); });
     await act(async () => { card.querySelector<HTMLButtonElement>("[aria-label='Continue discussion']")!.click(); });
     expect(onContinueDiscussion).toHaveBeenCalledTimes(1);
     expect(onContinueDiscussion.mock.calls[0][0]).toEqual(text);
@@ -94,6 +95,7 @@ describe("saved discussions in the notes panel", () => {
   it("deletes the discussion that was clicked", async () => {
     await mount();
     const card = container.querySelectorAll(".discussion-card")[1];
+    await act(async () => { card.querySelector<HTMLButtonElement>(".card-toggle")!.click(); });
     await act(async () => { card.querySelector<HTMLButtonElement>("[aria-label='Delete discussion']")!.click(); });
     expect(onDeleteDiscussion).toHaveBeenCalledWith(image.id);
   });
@@ -101,7 +103,7 @@ describe("saved discussions in the notes panel", () => {
   it("links a discussion's page", async () => {
     await mount();
     const card = container.querySelectorAll(".discussion-card")[1];
-    await act(async () => { card.querySelector<HTMLButtonElement>(".mark-quote")!.click(); });
+    await act(async () => { card.querySelector<HTMLButtonElement>(".card-reveal")!.click(); });
     expect(onGoToPage).toHaveBeenCalledWith(4);
   });
 
@@ -109,6 +111,8 @@ describe("saved discussions in the notes panel", () => {
     await mount();
     const card = container.querySelector(".standalone-note")!;
     expect(card.textContent).toContain("A note with no source");
+    expect(card.querySelector(".note-image img")).toBeFalsy();
+    await act(async () => { card.querySelector<HTMLButtonElement>(".card-toggle")!.click(); });
     expect(card.querySelector(".note-image img")).toBeTruthy();
     expect(card.querySelectorAll(".mark-actions .pill-btn")).toHaveLength(3);
     await act(async () => { card.querySelector<HTMLButtonElement>("[aria-label='Discuss']")!.click(); });

@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
-import { keys } from "./platform";
 import { MoreMenu } from "./MoreMenu";
 import type { Mark, MarkupState, StandaloneNote } from "./markup";
 import { discussionPreview, type SavedDiscussion } from "./discussionNotes";
@@ -104,6 +103,21 @@ function GrowingTextarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement
   return <textarea ref={ref} {...props} onInput={autoGrow} />;
 }
 
+function CardHeader({ page, preview, expanded, onToggle, onReveal }: {
+  page: number; preview: string; expanded: boolean; onToggle: () => void; onReveal: () => void;
+}) {
+  return <div className="card-header">
+    <button className="card-toggle" aria-expanded={expanded} onClick={onToggle}>
+      <span className={expanded ? "card-chevron open" : "card-chevron"}><Icon name="chevronRight" size={12} /></span>
+      <span className="mark-page">p. {page}</span>
+      <span className="card-preview">{preview}</span>
+    </button>
+    <button className="card-reveal" onClick={onReveal} aria-label="Show on page" title="Show on page">
+      <Icon name="file" size={13} />
+    </button>
+  </div>;
+}
+
 function NoteActions({ onDiscuss, onAsk, onDelete, labels }: {
   onDiscuss: () => void; onAsk: () => void; onDelete: () => void; labels: { ask: string; delete: string };
 }) {
@@ -175,11 +189,6 @@ export function NotesPanel({ state, onExport, persisted, onReveal, onNote, onRem
           ))}
         </ul>
       </>}
-
-      <p className="notes-foot">
-        {keys(persisted ? "Saved automatically on this computer. Ctrl+S saves a PDF copy that includes them."
-          : "Password-protected documents aren't saved in studyGuide. Use Ctrl+S to keep a copy with your highlights.")}
-      </p>
     </div>
   );
 }
@@ -196,16 +205,17 @@ function MarkCard({ mark, images, onReveal, onNote, onRemove, onAsk, onDiscuss, 
 }) {
   const note = useDebouncedField(mark.note, (v) => onNote(mark.id, v.trim()));
   const imageInput = useImageInput(mark.id, images, onNoteImages);
+  const [expanded, setExpanded] = useState(false);
   return (
-    <li className="mark-card" style={{ "--mark": mark.color } as React.CSSProperties}>
-      <button className="mark-quote" onClick={() => onReveal(mark.id)} title="Show on page">
-        <span className="mark-page">p. {mark.page + 1}</span>
-        {mark.text || (mark.type === "freetext" ? "Text box" : "Highlight")}
-      </button>
-      <GrowingTextarea className="mark-note" placeholder="Add a note…" aria-label="Note" rows={1} {...note} {...imageInput} />
-      <NoteImages images={images} onChange={next => onNoteImages(mark.id, next)} />
-      <NoteActions onDiscuss={() => onDiscuss(mark.text, mark.page + 1)} onAsk={() => onAsk(mark)}
-        onDelete={() => onRemove(mark.id)} labels={{ ask: "Ask AI about this highlight", delete: "Delete highlight" }} />
+    <li className={`mark-card${expanded ? " expanded" : ""}`} style={{ "--mark": mark.color } as React.CSSProperties}>
+      <CardHeader page={mark.page + 1} preview={mark.text || (mark.type === "freetext" ? "Text box" : "Highlight")}
+        expanded={expanded} onToggle={() => setExpanded(value => !value)} onReveal={() => onReveal(mark.id)} />
+      {expanded && <>
+        <GrowingTextarea className="mark-note" placeholder="Add a note…" aria-label="Note" rows={1} {...note} {...imageInput} />
+        <NoteImages images={images} onChange={next => onNoteImages(mark.id, next)} />
+        <NoteActions onDiscuss={() => onDiscuss(mark.text, mark.page + 1)} onAsk={() => onAsk(mark)}
+          onDelete={() => onRemove(mark.id)} labels={{ ask: "Ask AI about this highlight", delete: "Delete highlight" }} />
+      </>}
     </li>
   );
 }
@@ -222,15 +232,17 @@ function StandaloneCard({ note, images, onNote, onRemove, onDiscuss, onAsk, onNo
 }) {
   const text = useDebouncedField(note.text, (value) => onNote(note.id, value.trim()));
   const imageInput = useImageInput(note.id, images, onNoteImages);
+  const [expanded, setExpanded] = useState(false);
   return (
-    <li className="mark-card standalone-note">
-      <button className="mark-quote" onClick={() => onGoToPage(note.page)} title="Show page">
-        <span className="mark-page">p. {note.page}</span> Note
-      </button>
-      <GrowingTextarea className="mark-note" placeholder="Write a note…" aria-label="Note" rows={2} {...text} {...imageInput} />
-      <NoteImages images={images} onChange={next => onNoteImages(note.id, next)} />
-      <NoteActions onDiscuss={() => onDiscuss(text.value, note.page)} onAsk={() => onAsk(text.value, note.page)}
-        onDelete={() => onRemove(note.id)} labels={{ ask: "Ask AI about this note", delete: "Delete note" }} />
+    <li className={`mark-card standalone-note${expanded ? " expanded" : ""}`}>
+      <CardHeader page={note.page} preview={text.value || "Note"} expanded={expanded}
+        onToggle={() => setExpanded(value => !value)} onReveal={() => onGoToPage(note.page)} />
+      {expanded && <>
+        <GrowingTextarea className="mark-note" placeholder="Write a note…" aria-label="Note" rows={2} {...text} {...imageInput} />
+        <NoteImages images={images} onChange={next => onNoteImages(note.id, next)} />
+        <NoteActions onDiscuss={() => onDiscuss(text.value, note.page)} onAsk={() => onAsk(text.value, note.page)}
+          onDelete={() => onRemove(note.id)} labels={{ ask: "Ask AI about this note", delete: "Delete note" }} />
+      </>}
     </li>
   );
 }
@@ -246,18 +258,19 @@ function DiscussionCard({ discussion, images, onContinue, onDelete, onGoToPage, 
   onNoteImages: Props["onNoteImages"];
 }) {
   const text = discussionPreview(discussion);
+  const [expanded, setExpanded] = useState(false);
   return (
-    <li className="mark-card discussion-card" style={{ "--mark": "var(--accent)" } as React.CSSProperties}>
-      <button className="mark-quote" onClick={() => onGoToPage(discussion.passage.page)} title="Show on page">
-        <span className="mark-page">p. {discussion.passage.page}</span>
-        {text}
-      </button>
-      <NoteImages images={images} onChange={next => onNoteImages(discussion.id, next)} />
-      <NoteActions onDiscuss={() => onDiscuss(text, discussion.passage.page)}
-        onAsk={() => onAsk(text, discussion.passage.page)}
-        onDelete={() => onDelete(discussion.id)}
-        labels={{ ask: "Ask AI about this discussion", delete: "Delete discussion" }} />
-      <button className="link small" aria-label="Continue discussion" onClick={() => onContinue(discussion)}>Continue discussion</button>
+    <li className={`mark-card discussion-card${expanded ? " expanded" : ""}`} style={{ "--mark": "var(--accent)" } as React.CSSProperties}>
+      <CardHeader page={discussion.passage.page} preview={text} expanded={expanded}
+        onToggle={() => setExpanded(value => !value)} onReveal={() => onGoToPage(discussion.passage.page)} />
+      {expanded && <>
+        <NoteImages images={images} onChange={next => onNoteImages(discussion.id, next)} />
+        <NoteActions onDiscuss={() => onDiscuss(text, discussion.passage.page)}
+          onAsk={() => onAsk(text, discussion.passage.page)}
+          onDelete={() => onDelete(discussion.id)}
+          labels={{ ask: "Ask AI about this discussion", delete: "Delete discussion" }} />
+        <button className="link small" aria-label="Continue discussion" onClick={() => onContinue(discussion)}>Continue discussion</button>
+      </>}
     </li>
   );
 }

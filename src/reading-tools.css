@@ -225,7 +225,15 @@
   border-radius: 0 3px 3px 0;
   background: var(--mark);
 }
+.card-header { display: flex; align-items: flex-start; gap: 4px; }
+.card-toggle { display: flex; align-items: flex-start; gap: 5px; flex: 1; min-width: 0; text-align: left; font-size: 12.5px; line-height: 1.45; color: var(--text); }
+.card-preview { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.card-chevron { flex: none; margin-top: 2px; color: var(--text-3); transition: transform 0.15s; }
+.card-chevron.open { transform: rotate(90deg); }
+.card-reveal { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--text-3); }
+.card-reveal:hover { background: var(--hover); color: var(--text); }
 .mark-quote {
+
   display: -webkit-box;
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
