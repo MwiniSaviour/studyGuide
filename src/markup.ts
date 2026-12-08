@@ -6,6 +6,7 @@ import type { EventBus, PDFViewer } from "./viewer";
 import type { PDFDocumentProxy } from "./pdf";
 import { getNotes, saveNotes, type DocNotes, type StoredMark } from "./recent";
 import { validateSavedDiscussion, validateSavedDiscussions, type SavedDiscussion } from "./discussionNotes";
+import { htmlToPlain, htmlWithImages, sanitizeNoteHtml, titleFromText } from "./richNote";
 
 export type Mark = StoredMark;
 
@@ -62,12 +63,16 @@ export interface StandaloneNote {
   id: string;
   page: number;
   text: string;
+  html?: string;
+  title?: string;
+  titleEdited?: boolean;
   createdAt: number;
 }
 
 export interface MarkupState {
   marks: Mark[];
   note: string;
+  noteHtml?: string;
   bookmarkedPages: number[] | null;
   discussions: Record<string, SavedDiscussion>;
   standaloneNotes?: StandaloneNote[];
@@ -83,6 +88,7 @@ export class MarkupController {
   #storageGeneration = 0;
   #persist = false;
   #note = "";
+  #noteHtml = "";
   #bookmarkedPages: number[] | null = null;
   #discussions = new Map<string, SavedDiscussion>();
   #standaloneNotes: StandaloneNote[] = [];
@@ -137,7 +143,7 @@ export class MarkupController {
   }
 
   get state(): MarkupState {
-    return { marks: this.#sorted(), note: this.#note, bookmarkedPages: this.#bookmarkedPages,
+    return { marks: this.#sorted(), note: this.#note, noteHtml: this.#noteHtml, bookmarkedPages: this.#bookmarkedPages,
       discussions: Object.fromEntries(this.#discussions), standaloneNotes: [...this.#standaloneNotes],
       noteImages: { ...this.#noteImages } };
   }
@@ -171,7 +177,7 @@ export class MarkupController {
 
   /** Loads saved markup for a newly opened document. Password-protected documents aren't persisted. */
   async load(docId: string, persist: boolean,
-    reading?: Pick<MarkupState, "note" | "bookmarkedPages" | "discussions" | "standaloneNotes" | "noteImages">) {
+    reading?: Pick<MarkupState, "note" | "noteHtml" | "bookmarkedPages" | "discussions" | "standaloneNotes" | "noteImages">) {
     const readingGeneration = this.#storageGeneration;
     this.unload();
     const generation = this.#generation;
@@ -183,16 +189,27 @@ export class MarkupController {
     const saved = cleared ? undefined : record?.value;
     if (record) this.#storageGeneration = Math.max(this.#storageGeneration, record.generation);
     this.#persist = persist;
-    this.#note = reading?.note ?? saved?.note ?? "";
+    const noteText = reading?.note ?? saved?.note ?? "";
+    this.#noteHtml = sanitizeNoteHtml(reading?.noteHtml ?? saved?.noteHtml)
+      || htmlWithImages(noteText, saved?.noteImages?.doc ?? []);
+    this.#note = htmlToPlain(this.#noteHtml) || noteText;
     this.#bookmarkedPages = reading?.bookmarkedPages ?? saved?.bookmarkedPages ?? [];
     const extras: Record<string, unknown> = { ...(saved ?? {}) };
-    for (const key of ["id", "note", "marks", "bookmarkedPages", "discussions", "standaloneNotes", "noteImages", "updatedAt"]) delete extras[key];
+    for (const key of ["id", "note", "noteHtml", "marks", "bookmarkedPages", "discussions", "standaloneNotes", "noteImages", "updatedAt"]) delete extras[key];
     this.#extras = extras;
     this.#discussions = new Map(Object.entries(validateSavedDiscussions(reading?.discussions ?? saved?.discussions)));
-    this.#standaloneNotes = (reading?.standaloneNotes ?? saved?.standaloneNotes ?? []).filter(note =>
-      !!note && typeof note.id === "string" && Number.isInteger(note.page) && note.page >= 1);
-    this.#noteImages = { ...(reading?.noteImages ?? saved?.noteImages ?? {}) };
-    for (const mark of saved?.marks ?? []) {
+    this.#noteImages = { ...(saved?.noteImages ?? {}) };
+    this.#standaloneNotes = (reading?.standaloneNotes ?? saved?.standaloneNotes ?? [])
+      .filter(note => !!note && typeof note.id === "string" && Number.isInteger(note.page) && note.page >= 1)
+      .map(note => {
+        const html = sanitizeNoteHtml(note.html) || htmlWithImages(note.text ?? "", this.#noteImages[note.id] ?? []);
+        const text = htmlToPlain(html) || note.text || "";
+        return { ...note, html, text, title: note.title || titleFromText(text) || "Note" };
+      });
+    for (const savedMark of saved?.marks ?? []) {
+      const mark = { ...savedMark,
+        noteHtml: sanitizeNoteHtml(savedMark.noteHtml) || htmlWithImages(savedMark.note ?? "", this.#noteImages[savedMark.id] ?? []),
+        note: htmlToPlain(savedMark.noteHtml) || savedMark.note || "" };
       this.#known.set(mark.id, mark);
       const list = this.#pending.get(mark.page) ?? [];
       list.push(mark);
@@ -225,6 +242,7 @@ export class MarkupController {
     this.#noteImages = {};
     this.#extras = {};
     this.#note = "";
+    this.#noteHtml = "";
     this.#bookmarkedPages = null;
     this.#emit();
   }
@@ -244,6 +262,7 @@ export class MarkupController {
     this.#noteImages = {};
     this.#extras = {};
     this.#note = "";
+    this.#noteHtml = "";
     this.#bookmarkedPages = [];
     for (const editor of this.#liveEditors()) editor.remove();
     this.#emit();
@@ -430,7 +449,7 @@ export class MarkupController {
   flush() {
     window.clearTimeout(this.#saveTimer);
     if (!this.#persist || !this.#docId) return;
-    const notes: DocNotes = { ...this.#extras, id: this.#docId, note: this.#note, marks: [...this.#known.values()],
+    const notes: DocNotes = { ...this.#extras, id: this.#docId, note: this.#note, noteHtml: this.#noteHtml, marks: [...this.#known.values()],
       bookmarkedPages: this.#bookmarkedPages ?? [], discussions: Object.fromEntries(this.#discussions),
       standaloneNotes: [...this.#standaloneNotes], noteImages: { ...this.#noteImages }, updatedAt: Date.now() };
     return saveNotes(notes, this.#storageGeneration);
@@ -572,38 +591,54 @@ export class MarkupController {
     return editor?.__studyguideMark ?? null;
   }
 
-  setNote(markId: string, note: string) {
+  setNote(markId: string, note: string, html?: string) {
+    const cleanHtml = sanitizeNoteHtml(html ?? note);
+    const plain = htmlToPlain(cleanHtml) || note;
     const editor = this.#editorFor(markId);
-    if (editor) this.#setEditorNote(editor, note);
+    if (editor) this.#setEditorNote(editor, plain);
     const known = this.#known.get(markId);
-    if (known) this.#known.set(markId, { ...known, note });
+    if (known) this.#known.set(markId, { ...known, note: plain, noteHtml: cleanHtml });
     for (const marks of this.#pending.values()) {
       const pending = marks.find((m) => m.id === markId);
-      if (pending) pending.note = note;
+      if (pending) { pending.note = plain; pending.noteHtml = cleanHtml; }
     }
     this.#emit();
     this.#scheduleSave();
     if (editor) this.scheduleSync();
   }
 
-  setDocNote(note: string) {
-    this.#note = note;
+  setDocNote(note: string, html?: string) {
+    const cleanHtml = sanitizeNoteHtml(html ?? note);
+    this.#note = htmlToPlain(cleanHtml) || note;
+    this.#noteHtml = cleanHtml;
     this.#emit();
     this.#scheduleSave();
   }
 
   addStandaloneNote(page: number) {
-    const note: StandaloneNote = { id: newId(), page: Math.max(1, Math.trunc(page) || 1), text: "", createdAt: Date.now() };
+    const note: StandaloneNote = { id: newId(), page: Math.max(1, Math.trunc(page) || 1), text: "", html: "", title: "Note", createdAt: Date.now() };
     this.#standaloneNotes.push(note);
     this.#emit();
     this.#scheduleSave();
     return note;
   }
 
-  setStandaloneNote(id: string, text: string) {
+  setStandaloneNote(id: string, text: string, html?: string) {
     const note = this.#standaloneNotes.find(item => item.id === id);
     if (!note) return;
-    note.text = text;
+    const cleanHtml = sanitizeNoteHtml(html ?? text);
+    note.html = cleanHtml;
+    note.text = htmlToPlain(cleanHtml) || text;
+    if (!note.titleEdited) note.title = titleFromText(note.text) || "Note";
+    this.#emit();
+    this.#scheduleSave();
+  }
+
+  setStandaloneTitle(id: string, title: string) {
+    const note = this.#standaloneNotes.find(item => item.id === id);
+    if (!note) return;
+    note.title = title.slice(0, 80);
+    note.titleEdited = true;
     this.#emit();
     this.#scheduleSave();
   }

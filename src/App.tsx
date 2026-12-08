@@ -354,7 +354,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const signatureTargets = detection?.targets.length && detection.pdf === doc?.pdf && detection.page === page
     ? uncoveredTargets(detection.targets, stampRects(page - 1)) : [];
   const [dismissedSignaturePages, setDismissedSignaturePages] = useState<number[]>([]);
-  const [markup, setMarkup] = useState<MarkupState>({ marks: [], note: "", bookmarkedPages: null, discussions: {}, standaloneNotes: [], noteImages: {} });
+  const [markup, setMarkup] = useState<MarkupState>({ marks: [], note: "", noteHtml: "", bookmarkedPages: null, discussions: {}, standaloneNotes: [], noteImages: {} });
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("pages");
   const [studyCourse, setStudyCourse] = useState<StudyCourse | null>(null);
   const [noteBox, setNoteBox] = useState<{ markId: string; anchor: { x: number; top: number; bottom: number }; quote: string; initial: string } | null>(null);
@@ -2081,9 +2081,9 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
                 onExport={exportNotes}
                 persisted={persistRef.current}
                 onReveal={(id) => markupRef.current!.reveal(id)}
-                  onNote={(id, note) => markupRef.current!.setNote(id, note)}
+                  onNote={(id, note, html) => markupRef.current!.setNote(id, note, html)}
                   onRemove={(id) => markupRef.current!.remove(id)}
-                  onDocNote={(note) => markupRef.current!.setDocNote(note)}
+                  onDocNote={(note, html) => markupRef.current!.setDocNote(note, html)}
                   onAsk={(mark: Mark) => askAbout(mark.text, mark.page + 1)}
                   onDiscussNote={(text, notePage) => {
                     setPinned(null);
@@ -2091,9 +2091,10 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
                   }}
                   onAskNote={(text, notePage) => askAbout(text, notePage)}
                   onNewNote={() => markupRef.current!.addStandaloneNote(page)}
-                  onStandaloneNote={(id, note) => markupRef.current!.setStandaloneNote(id, note)}
+                  onStandaloneNote={(id, note, html) => markupRef.current!.setStandaloneNote(id, note, html)}
+                  onStandaloneTitle={(id, title) => markupRef.current!.setStandaloneTitle(id, title)}
                   onRemoveStandaloneNote={(id) => markupRef.current!.removeStandaloneNote(id)}
-                  onNoteImages={(key, images) => markupRef.current!.setNoteImages(key, images)}
+
 
                 onContinueDiscussion={continueDiscussion}
                 onDeleteDiscussion={(id) => markupRef.current?.removeDiscussion(id)}

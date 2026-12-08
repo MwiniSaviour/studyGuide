@@ -225,6 +225,7 @@ export interface StoredMark {
   page: number; // 0-based
   text: string;
   note: string;
+  noteHtml?: string;
   color: string;
   createdAt: number;
   /** pdf.js editor serialization, used to recreate the mark. */
@@ -234,6 +235,7 @@ export interface StoredMark {
 export interface DocNotes {
   id: string;
   note: string;
+  noteHtml?: string;
   marks: StoredMark[];
   bookmarkedPages?: number[]; // One-based, absent in older records.
   /** Saved passage/image chats, keyed by discussion id. */
@@ -338,7 +340,7 @@ export function getNotes(id: string) {
 }
 
 export function saveNotes(notes: DocNotes, generation: number) {
-  const OWN_FIELDS = new Set(["id", "note", "marks", "bookmarkedPages", "discussions", "standaloneNotes", "noteImages", "updatedAt"]);
+  const OWN_FIELDS = new Set(["id", "note", "noteHtml", "marks", "bookmarkedPages", "discussions", "standaloneNotes", "noteImages", "updatedAt"]);
   // Unknown fields from older records (quiz or document data) are part of the note too.
   const extra = Object.keys(notes).some(key => !OWN_FIELDS.has(key));
   const keep = notes.note.trim() || notes.marks.length || notes.bookmarkedPages?.length

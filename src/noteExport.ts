@@ -1,23 +1,29 @@
 import type { Mark, MarkupState } from "./markup";
 import type { OutlineItem, PDFDocumentProxy } from "./pdf";
 import { validateSavedDiscussion } from "./discussionNotes";
+import { htmlImages, htmlToPlain } from "./richNote";
 
 const markdownImages = (images: string[] | undefined) =>
   (images ?? []).filter(dataUrl => dataUrl.startsWith("data:image/")).map(dataUrl => `![Pasted image](${dataUrl})`);
 
-export function notesMarkdown(name: string, { note, marks, bookmarkedPages, discussions, standaloneNotes, noteImages }: MarkupState) {
+const inlineImages = (html: string | undefined, legacy: string[] | undefined) =>
+  markdownImages([...htmlImages(html), ...(legacy ?? [])]);
+
+export function notesMarkdown(name: string, { note, noteHtml, marks, bookmarkedPages, discussions, standaloneNotes, noteImages }: MarkupState) {
   const lines = [`# Notes: ${name.replace(/\.pdf$/i, "")}`, ""];
-  if (note.trim()) lines.push(note.trim(), "");
-  lines.push(...markdownImages(noteImages?.doc));
-  for (const note of standaloneNotes ?? []) {
-    lines.push(`- Note (p. ${note.page}): ${note.text.trim()}`, "", ...markdownImages(noteImages?.[note.id]), "");
+  const documentNote = noteHtml ? htmlToPlain(noteHtml) : note;
+  if (documentNote.trim()) lines.push(documentNote.trim(), "");
+  lines.push(...inlineImages(noteHtml, noteImages?.doc));
+  for (const entry of standaloneNotes ?? []) {
+    const body = entry.html ? htmlToPlain(entry.html) : entry.text;
+    lines.push(`- ${entry.title || "Note"} (p. ${entry.page}): ${body.trim()}`, "", ...inlineImages(entry.html, noteImages?.[entry.id]), "");
   }
   for (const mark of marks) {
     const page = `p. ${mark.page + 1}`;
     if (mark.type === "highlight") {
       lines.push(`> ${mark.text.replace(/\n+/g, " ")} (${page})`);
       if (mark.note) lines.push("", mark.note);
-      lines.push(...markdownImages(noteImages?.[mark.id]), "");
+      lines.push(...inlineImages(mark.noteHtml, noteImages?.[mark.id]), "");
     } else if (mark.type === "freetext" && mark.text) {
       lines.push(`- Text box (${page}): ${mark.text}`, "");
     } else if (mark.type === "ink") {
@@ -50,7 +56,7 @@ function annotation(mark: Mark) {
   const paths = mark.data.paths as { points?: unknown[] } | undefined;
   return {
     id: mark.id, type: mark.shape ? "shape" : mark.type, shape: mark.shape?.toLowerCase(),
-    page: mark.page + 1, color: mark.color, text: mark.text, note: mark.note,
+    page: mark.page + 1, color: mark.color, text: mark.text, note: mark.note, noteHtml: mark.noteHtml ?? "",
     createdAt: new Date(mark.createdAt).toISOString(), rect: numbers(mark.data.rect),
     quadPoints: numbers(mark.data.quadPoints), strokes: paths?.points?.map(numbers),
   };
@@ -77,7 +83,7 @@ export async function notesJson(doc: { name: string; id: string; pdf: PDFDocumen
   return JSON.stringify({
     schemaVersion: 1, document: { id: doc.id, name: doc.name, pageCount: doc.pdf.numPages },
     coordinateSpace: "PDF user space on the unrotated page (x increases right, y increases up)",
-    documentNote: state.note, annotations: state.marks.map(annotation), bookmarks, bookmarkedPages: state.bookmarkedPages ?? [],
+    documentNote: state.note, documentNoteHtml: state.noteHtml ?? "", annotations: state.marks.map(annotation), bookmarks, bookmarkedPages: state.bookmarkedPages ?? [],
     discussions: Object.values(state.discussions ?? {}).map(discussion => validateSavedDiscussion(discussion) ?? discussion),
     standaloneNotes: state.standaloneNotes ?? [], noteImages: state.noteImages ?? {},
   }, null, 2) + "\n";

@@ -1,33 +1,33 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { MoreMenu } from "./MoreMenu";
 import type { Mark, MarkupState, StandaloneNote } from "./markup";
 import { discussionPreview, type SavedDiscussion } from "./discussionNotes";
-import { clipboardImages, droppedImages, imagesFromFiles } from "./noteImages";
+import { clipboardImages, fileToDataUrl } from "./noteImages";
 import { imageFiles, registerImageDropTarget } from "./imageDropTarget";
+import { htmlToPlain, sanitizeNoteHtml, titleFromText } from "./richNote";
 
 interface Props {
   state: MarkupState;
   onExport: (format: "markdown" | "json") => void;
   persisted: boolean;
   onReveal: (id: string) => void;
-  onNote: (id: string, note: string) => void;
+  onNote: (id: string, text: string, html: string) => void;
   onRemove: (id: string) => void;
-  onDocNote: (note: string) => void;
+  onDocNote: (text: string, html: string) => void;
   onAsk: (mark: Mark) => void;
   onDiscussNote: (text: string, page: number) => void;
   onAskNote: (text: string, page: number) => void;
   onNewNote: () => void;
-  onStandaloneNote: (id: string, note: string) => void;
+  onStandaloneNote: (id: string, text: string, html: string) => void;
+  onStandaloneTitle: (id: string, title: string) => void;
   onRemoveStandaloneNote: (id: string) => void;
-  onNoteImages: (key: string, images: string[]) => void;
   onContinueDiscussion: (discussion: SavedDiscussion) => void;
   onDeleteDiscussion: (id: string) => void;
   onGoToPage: (page: number) => void;
 }
 
-/** Commits text after the reader pauses typing (and on blur), so every keystroke isn't a save. */
-function useDebouncedField(value: string, commit: (v: string) => void) {
+function useDebouncedText(value: string, commit: (value: string) => void) {
   const [draft, setDraft] = useState(value);
   const timer = useRef(0);
   const focused = useRef(false);
@@ -44,11 +44,10 @@ function useDebouncedField(value: string, commit: (v: string) => void) {
   }, []);
   return {
     value: draft,
-    onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-      const next = e.target.value;
+    onChange: (next: string) => {
       setDraft(next);
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => commit(next), 500);
+      timer.current = window.setTimeout(() => commit(next), 400);
     },
     onFocus: () => { focused.current = true; },
     onBlur: () => {
@@ -59,86 +58,175 @@ function useDebouncedField(value: string, commit: (v: string) => void) {
   };
 }
 
-function fit(el: HTMLTextAreaElement | null) {
-  if (!el) return;
-  el.style.height = "auto";
-  el.style.height = `${el.scrollHeight + 2}px`;
-}
-const autoGrow = (e: React.FormEvent<HTMLTextAreaElement>) => fit(e.currentTarget);
+type RichEditorProps = {
+  html: string;
+  placeholder: string;
+  ariaLabel: string;
+  onChange: (text: string, html: string) => void;
+  className?: string;
+};
 
-function useImageInput(key: string, images: string[] | undefined, onNoteImages: Props["onNoteImages"]) {
-  const add = async (files: File[]) => {
-    const added = await imagesFromFiles(files);
-    if (added.length) onNoteImages(key, [...(images ?? []), ...added].slice(0, 4));
-  };
-  const addRef = useRef(add);
-  addRef.current = add;
-  let unregister: (() => void) | null = null;
-  const dropTargetRef = useCallback((element: HTMLTextAreaElement | null) => {
-    unregister?.();
-    unregister = element ? registerImageDropTarget(element, files => addRef.current(files)) : null;
+function RichNoteEditor({ html, placeholder, ariaLabel, onChange, className = "" }: RichEditorProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const timer = useRef(0);
+  const changeRef = useRef(onChange);
+  const htmlRef = useRef(html);
+  const emitRef = useRef<() => void>(() => {});
+  changeRef.current = onChange;
+
+  useEffect(() => {
+    htmlRef.current = html;
+    if (ref.current && ref.current.innerHTML !== html) ref.current.innerHTML = html;
+  }, [html]);
+
+  useEffect(() => () => {
+    window.clearTimeout(timer.current);
+    emitRef.current();
   }, []);
-  useEffect(() => () => unregister?.(), []);
-  return {
-    dropTargetRef,
-    onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-      const files = clipboardImages(event.clipboardData);
-      if (!files.length) return;
-      event.preventDefault();
-      event.stopPropagation();
-      void add(files);
-    },
-    onDrop: (event: React.DragEvent<HTMLTextAreaElement>) => {
-      const files = imageFiles(event.dataTransfer.files);
-      if (!files.length) return;
-      event.preventDefault();
-      event.stopPropagation();
-      void add(files);
-    },
-    onDragOver: (event: React.DragEvent<HTMLTextAreaElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
-    },
-  };
-}
 
-export function NoteImages({ images, onChange }: { images: string[] | undefined; onChange: (images: string[]) => void }) {
-  if (!images?.length) return null;
-  return <div className="note-images">
-    {images.map((image, index) => (
-      <span className="note-image" key={`${image.slice(0, 40)}-${index}`}>
-        <img src={image} alt={`Pasted image ${index + 1}`} />
-        <button type="button" aria-label={`Remove pasted image ${index + 1}`}
-          onClick={() => onChange(images.filter((_, i) => i !== index))}><Icon name="close" size={11} /></button>
-      </span>
-    ))}
+  const emit = () => {
+    const clean = sanitizeNoteHtml(ref.current?.innerHTML ?? htmlRef.current);
+    htmlRef.current = clean;
+    changeRef.current(htmlToPlain(clean), clean);
+  };
+  emitRef.current = emit;
+  const schedule = () => {
+    htmlRef.current = sanitizeNoteHtml(ref.current?.innerHTML ?? htmlRef.current);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(emit, 400);
+  };
+  const range = () => {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || !ref.current) return null;
+    const candidate = selection.getRangeAt(0);
+    if (!ref.current.contains(candidate.commonAncestorContainer)) return null;
+    return candidate.cloneRange();
+  };
+  const restore = (selected: Range | null) => {
+    if (!selected) return;
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(selected);
+  };
+
+  const wrap = (tag: "mark" | "span", style?: string) => {
+    const selected = range();
+    if (!selected || selected.collapsed) return;
+    const wrapper = document.createElement(tag);
+    if (style) wrapper.setAttribute("style", style);
+    try {
+      selected.surroundContents(wrapper);
+    } catch {
+      wrapper.appendChild(selected.extractContents());
+      selected.insertNode(wrapper);
+    }
+    restore(selected);
+    emit();
+  };
+
+  const format = (command: string, value?: string) => {
+    ref.current?.focus();
+    restore(range());
+    document.execCommand(command, false, value);
+    emit();
+  };
+
+  const insertImages = async (files: File[]) => {
+    const images = await Promise.all(files.filter(file => file.type.startsWith("image/")).map(fileToDataUrl));
+    const clean = images.filter((src): src is string => !!src);
+    if (!clean.length || !ref.current) return;
+    const selected = range();
+    const target = selected ?? document.createRange();
+    if (!selected) {
+      target.selectNodeContents(ref.current);
+      target.collapse(false);
+    }
+    target.deleteContents();
+    for (const src of clean) {
+      const image = document.createElement("img");
+      image.className = "note-inline-image";
+      image.src = src;
+      image.alt = "Pasted image";
+      const line = document.createElement("p");
+      line.appendChild(document.createElement("br"));
+      target.insertNode(line);
+      target.insertNode(image);
+      target.setStartAfter(image);
+      target.collapse(true);
+    }
+    restore(target);
+    emit();
+  };
+
+  useEffect(() => registerImageDropTarget(ref.current, files => insertImages(files)), []);
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!(event.ctrlKey || event.metaKey)) return;
+    const key = event.key.toLowerCase();
+    if (key === "b") { event.preventDefault(); format("bold"); }
+    else if (key === "u") { event.preventDefault(); format("underline"); }
+    else if (key === "h" && event.shiftKey) { event.preventDefault(); wrap("mark", "background-color: #ffd84d"); }
+    else if (key === "]") { event.preventDefault(); wrap("span", "font-size: 1.25em"); }
+    else if (key === "[") { event.preventDefault(); wrap("span", "font-size: 0.8em"); }
+    else return;
+    event.stopPropagation();
+  };
+
+  return <div className="note-editor-wrap">
+    <div className="note-toolbar" role="toolbar" aria-label="Note formatting">
+      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => format("bold")} aria-label="Bold" title="Bold (Ctrl+B)"><Icon name="bold" size={13} /></button>
+      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => format("underline")} aria-label="Underline" title="Underline (Ctrl+U)"><Icon name="underline" size={13} /></button>
+      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => wrap("mark", "background-color: #ffd84d")} aria-label="Highlight" title="Highlight (Ctrl+Shift+H)"><Icon name="highlight" size={13} /></button>
+      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => wrap("span", "font-size: 1.25em")} aria-label="Increase text size" title="Larger text (Ctrl+])"><Icon name="fontUp" size={13} /></button>
+      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => wrap("span", "font-size: 0.8em")} aria-label="Decrease text size" title="Smaller text (Ctrl+[)"><Icon name="fontDown" size={13} /></button>
+    </div>
+    <div
+      ref={ref}
+      className={`note-editor ${className}`}
+      contentEditable
+      suppressContentEditableWarning
+      role="textbox"
+      aria-multiline="true"
+      aria-label={ariaLabel}
+      data-placeholder={placeholder}
+      onInput={schedule}
+      onBlur={() => { window.clearTimeout(timer.current); emit(); }}
+      onKeyDown={onKeyDown}
+      onPaste={event => {
+        const files = clipboardImages(event.clipboardData);
+        if (!files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void insertImages(files);
+      }}
+      onDrop={event => {
+        const files = imageFiles(event.dataTransfer.files);
+        if (!files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void insertImages(files);
+      }}
+      onDragOver={event => { event.preventDefault(); event.stopPropagation(); }}
+    />
   </div>;
 }
 
-/** A textarea that grows with its content, including content set from outside. */
-function GrowingTextarea({ dropTargetRef, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & {
-  dropTargetRef?: (element: HTMLTextAreaElement | null) => void;
+function CardHeader({ page, title, editableTitle, expanded, onToggle, onReveal, onTitle }: {
+  page: number; title: string; editableTitle: boolean; expanded: boolean;
+  onToggle: () => void; onReveal: () => void; onTitle?: (title: string) => void;
 }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
-    fit(ref.current);
-    dropTargetRef?.(ref.current);
-  }, [props.value, dropTargetRef]);
-  return <textarea ref={ref} {...props} onInput={autoGrow} />;
-}
-
-function CardHeader({ page, preview, expanded, onToggle, onReveal }: {
-  page: number; preview: string; expanded: boolean; onToggle: () => void; onReveal: () => void;
-}) {
+  const text = useDebouncedText(title, value => onTitle?.(value));
   return <div className="card-header">
     <button className="card-toggle" aria-expanded={expanded} onClick={onToggle}>
       <span className={expanded ? "card-chevron open" : "card-chevron"}><Icon name="chevronRight" size={12} /></span>
       <span className="mark-page">p. {page}</span>
-      <span className="card-preview">{preview}</span>
+      {editableTitle ? (
+        <input className="note-title" aria-label="Note title" value={text.value} placeholder="Note"
+          onChange={event => text.onChange(event.target.value)} onFocus={text.onFocus} onBlur={text.onBlur}
+          onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} />
+      ) : <span className="card-preview">{title}</span>}
     </button>
-    <button className="card-reveal" onClick={onReveal} aria-label="Show on page" title="Show on page">
-      <Icon name="file" size={13} />
-    </button>
+    <button className="card-reveal" onClick={onReveal} aria-label="Show on page" title="Show on page"><Icon name="file" size={13} /></button>
   </div>;
 }
 
@@ -152,17 +240,20 @@ function NoteActions({ onDiscuss, onAsk, onDelete, labels }: {
   </div>;
 }
 
-export function NotesPanel({ state, onExport, persisted, onReveal, onNote, onRemove, onDocNote, onAsk,
-  onDiscussNote, onAskNote, onNewNote, onStandaloneNote, onRemoveStandaloneNote, onNoteImages,
+export function NotesPanel({ state, onExport, persisted: _persisted, onReveal, onNote, onRemove, onDocNote, onAsk,
+  onDiscussNote, onAskNote, onNewNote, onStandaloneNote, onStandaloneTitle, onRemoveStandaloneNote,
   onContinueDiscussion, onDeleteDiscussion, onGoToPage }: Props) {
-  const docNote = useDebouncedField(state.note, onDocNote);
-  const docImages = useImageInput("doc", state.noteImages?.doc, onNoteImages);
-  const highlights = state.marks.filter((m) => m.type === "highlight" || (m.type === "freetext" && m.text));
+  const documentText = htmlToPlain(state.noteHtml) || state.note;
+  const defaultNote: StandaloneNote = {
+    id: "doc", page: 1, text: documentText, html: state.noteHtml || "",
+    title: titleFromText(documentText) || "Note", createdAt: 0,
+  };
+  const highlights = state.marks.filter(mark => mark.type === "highlight" || (mark.type === "freetext" && mark.text));
   const other = state.marks.length - highlights.length;
   const discussions = Object.values(state.discussions ?? {}).sort((a, b) => a.createdAt - b.createdAt);
-  const standalone = [...(state.standaloneNotes ?? [])].sort((a, b) => a.createdAt - b.createdAt);
-  const hasNotes = !!state.marks.length || !!docNote.value.trim() || !!state.bookmarkedPages?.length
-    || !!discussions.length || !!standalone.length || !!Object.keys(state.noteImages ?? {}).length;
+  const standalone = [defaultNote, ...(state.standaloneNotes ?? []).sort((a, b) => a.createdAt - b.createdAt)];
+  const hasNotes = !!state.marks.length || !!documentText.trim() || !!state.bookmarkedPages?.length
+    || !!discussions.length || standalone.length > 1 || !!Object.keys(state.noteImages ?? {}).length;
 
   return (
     <div className="notes-panel">
@@ -177,39 +268,32 @@ export function NotesPanel({ state, onExport, persisted, onReveal, onNote, onRem
         </div>
       </div>
 
-      <GrowingTextarea className="doc-note" placeholder="Notes about this document…" aria-label="Notes about this document"
-        rows={3} {...docNote} {...docImages} />
-      <NoteImages images={state.noteImages?.doc} onChange={images => onNoteImages("doc", images)} />
+      <ul className="mark-list">
+        {standalone.map(note => (
+          <StandaloneCard key={note.id} note={note} isDefault={note.id === "doc"}
+            onNote={note.id === "doc" ? (_id, text, html) => onDocNote(text, html)
+              : (id, text, html) => onStandaloneNote(id, text, html)}
+            onTitle={note.id === "doc" ? undefined : onStandaloneTitle}
+            onRemove={note.id === "doc" ? () => onDocNote("", "") : onRemoveStandaloneNote}
+            onDiscuss={onDiscussNote} onAsk={onAskNote} onGoToPage={onGoToPage} />
+        ))}
+      </ul>
 
-      {standalone.length > 0 && <ul className="mark-list">{standalone.map(note => (
-        <StandaloneCard key={note.id} note={note} images={state.noteImages?.[note.id]}
-          onNote={onStandaloneNote} onRemove={onRemoveStandaloneNote} onDiscuss={onDiscussNote}
-          onAsk={onAskNote} onNoteImages={onNoteImages} onGoToPage={onGoToPage} />
-      ))}</ul>}
-
-      {highlights.length === 0 && standalone.length === 0 ? (
-        <div className="notes-empty">
-          <Icon name="highlight" size={22} />
-          <p>Select text and click a color to highlight it, or use + to add a note.</p>
-        </div>
-      ) : highlights.length > 0 && (
-        <ul className="mark-list">
-          {highlights.map((mark) => (
-            <MarkCard key={mark.id} mark={mark} images={state.noteImages?.[mark.id]}
-              onReveal={onReveal} onNote={onNote} onRemove={onRemove} onAsk={onAsk}
-              onDiscuss={onDiscussNote} onNoteImages={onNoteImages} />
-          ))}
-        </ul>
-      )}
+      {highlights.length > 0 && <ul className="mark-list">
+        {highlights.map(mark => (
+          <MarkCard key={mark.id} mark={mark} onReveal={onReveal} onNote={onNote}
+            onRemove={onRemove} onAsk={onAsk} onDiscuss={onDiscussNote} />
+        ))}
+      </ul>}
       {other > 0 && <p className="notes-foot">Plus {other} drawing{other === 1 ? "" : "s"} on the pages.</p>}
 
       {discussions.length > 0 && <>
         <div className="notes-head"><span>Discussions</span></div>
         <ul className="mark-list">
           {discussions.map(discussion => (
-            <DiscussionCard key={discussion.id} discussion={discussion} images={state.noteImages?.[discussion.id]}
+            <DiscussionCard key={discussion.id} discussion={discussion}
               onContinue={onContinueDiscussion} onDelete={onDeleteDiscussion} onGoToPage={onGoToPage}
-              onDiscuss={onDiscussNote} onAsk={onAskNote} onNoteImages={onNoteImages} />
+              onDiscuss={onDiscussNote} onAsk={onAskNote} />
           ))}
         </ul>
       </>}
@@ -217,26 +301,24 @@ export function NotesPanel({ state, onExport, persisted, onReveal, onNote, onRem
   );
 }
 
-function MarkCard({ mark, images, onReveal, onNote, onRemove, onAsk, onDiscuss, onNoteImages }: {
+function MarkCard({ mark, onReveal, onNote, onRemove, onAsk, onDiscuss }: {
   mark: Mark;
-  images: string[] | undefined;
   onReveal: (id: string) => void;
-  onNote: (id: string, note: string) => void;
+  onNote: (id: string, text: string, html: string) => void;
   onRemove: (id: string) => void;
   onAsk: (mark: Mark) => void;
   onDiscuss: (text: string, page: number) => void;
-  onNoteImages: Props["onNoteImages"];
 }) {
-  const note = useDebouncedField(mark.note, (v) => onNote(mark.id, v.trim()));
-  const imageInput = useImageInput(mark.id, images, onNoteImages);
   const [expanded, setExpanded] = useState(false);
+  const html = mark.noteHtml || (mark.note ? `<p>${mark.note}</p>` : "");
   return (
     <li className={`mark-card${expanded ? " expanded" : ""}`} style={{ "--mark": mark.color } as React.CSSProperties}>
-      <CardHeader page={mark.page + 1} preview={mark.text || (mark.type === "freetext" ? "Text box" : "Highlight")}
-        expanded={expanded} onToggle={() => setExpanded(value => !value)} onReveal={() => onReveal(mark.id)} />
+      <CardHeader page={mark.page + 1} title={mark.text || (mark.type === "freetext" ? "Text box" : "Highlight")}
+        editableTitle={false} expanded={expanded} onToggle={() => setExpanded(value => !value)}
+        onReveal={() => onReveal(mark.id)} />
       {expanded && <>
-        <GrowingTextarea className="mark-note" placeholder="Add a note…" aria-label="Note" rows={1} {...note} {...imageInput} />
-        <NoteImages images={images} onChange={next => onNoteImages(mark.id, next)} />
+        <RichNoteEditor html={html} placeholder="Add a note…" ariaLabel="Note" className="mark-note"
+          onChange={(text, next) => onNote(mark.id, text, next)} />
         <NoteActions onDiscuss={() => onDiscuss(mark.text, mark.page + 1)} onAsk={() => onAsk(mark)}
           onDelete={() => onRemove(mark.id)} labels={{ ask: "Ask AI about this highlight", delete: "Delete highlight" }} />
       </>}
@@ -244,54 +326,50 @@ function MarkCard({ mark, images, onReveal, onNote, onRemove, onAsk, onDiscuss, 
   );
 }
 
-function StandaloneCard({ note, images, onNote, onRemove, onDiscuss, onAsk, onNoteImages, onGoToPage }: {
+function StandaloneCard({ note, isDefault, onNote, onTitle, onRemove, onDiscuss, onAsk, onGoToPage }: {
   note: StandaloneNote;
-  images: string[] | undefined;
-  onNote: (id: string, text: string) => void;
+  isDefault: boolean;
+  onNote: (id: string, text: string, html: string) => void;
+  onTitle?: (id: string, title: string) => void;
   onRemove: (id: string) => void;
   onDiscuss: (text: string, page: number) => void;
   onAsk: (text: string, page: number) => void;
-  onNoteImages: Props["onNoteImages"];
   onGoToPage: (page: number) => void;
 }) {
-  const text = useDebouncedField(note.text, (value) => onNote(note.id, value.trim()));
-  const imageInput = useImageInput(note.id, images, onNoteImages);
   const [expanded, setExpanded] = useState(false);
+  const text = note.text || htmlToPlain(note.html);
   return (
     <li className={`mark-card standalone-note${expanded ? " expanded" : ""}`}>
-      <CardHeader page={note.page} preview={text.value || "Note"} expanded={expanded}
-        onToggle={() => setExpanded(value => !value)} onReveal={() => onGoToPage(note.page)} />
+      <CardHeader page={note.page} title={note.title || "Note"} editableTitle={!isDefault && !!onTitle}
+        expanded={expanded} onToggle={() => setExpanded(value => !value)} onReveal={() => onGoToPage(note.page)}
+        onTitle={onTitle ? value => onTitle(note.id, value) : undefined} />
       {expanded && <>
-        <GrowingTextarea className="mark-note" placeholder="Write a note…" aria-label="Note" rows={2} {...text} {...imageInput} />
-        <NoteImages images={images} onChange={next => onNoteImages(note.id, next)} />
-        <NoteActions onDiscuss={() => onDiscuss(text.value, note.page)} onAsk={() => onAsk(text.value, note.page)}
-          onDelete={() => onRemove(note.id)} labels={{ ask: "Ask AI about this note", delete: "Delete note" }} />
+        <RichNoteEditor html={note.html || ""} placeholder="Write a note…" ariaLabel="Note" className="mark-note"
+          onChange={(nextText, html) => onNote(note.id, nextText, html)} />
+        <NoteActions onDiscuss={() => onDiscuss(text, note.page)} onAsk={() => onAsk(text, note.page)}
+          onDelete={() => onRemove(note.id)} labels={{ ask: "Ask AI about this note", delete: isDefault ? "Clear note" : "Delete note" }} />
       </>}
     </li>
   );
 }
 
-function DiscussionCard({ discussion, images, onContinue, onDelete, onGoToPage, onDiscuss, onAsk, onNoteImages }: {
+function DiscussionCard({ discussion, onContinue, onDelete, onGoToPage, onDiscuss, onAsk }: {
   discussion: SavedDiscussion;
-  images: string[] | undefined;
   onContinue: (discussion: SavedDiscussion) => void;
   onDelete: (id: string) => void;
   onGoToPage: (page: number) => void;
   onDiscuss: (text: string, page: number) => void;
   onAsk: (text: string, page: number) => void;
-  onNoteImages: Props["onNoteImages"];
 }) {
   const text = discussionPreview(discussion);
   const [expanded, setExpanded] = useState(false);
   return (
     <li className={`mark-card discussion-card${expanded ? " expanded" : ""}`} style={{ "--mark": "var(--accent)" } as React.CSSProperties}>
-      <CardHeader page={discussion.passage.page} preview={text} expanded={expanded}
+      <CardHeader page={discussion.passage.page} title={text} editableTitle={false} expanded={expanded}
         onToggle={() => setExpanded(value => !value)} onReveal={() => onGoToPage(discussion.passage.page)} />
       {expanded && <>
-        <NoteImages images={images} onChange={next => onNoteImages(discussion.id, next)} />
         <NoteActions onDiscuss={() => onDiscuss(text, discussion.passage.page)}
-          onAsk={() => onAsk(text, discussion.passage.page)}
-          onDelete={() => onDelete(discussion.id)}
+          onAsk={() => onAsk(text, discussion.passage.page)} onDelete={() => onDelete(discussion.id)}
           labels={{ ask: "Ask AI about this discussion", delete: "Delete discussion" }} />
         <button className="link small" aria-label="Continue discussion" onClick={() => onContinue(discussion)}>Continue discussion</button>
       </>}

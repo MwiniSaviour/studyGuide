@@ -27,7 +27,7 @@ const imagePassage: SavedPassage = {
 };
 const text = createSavedDiscussion({ text: "A cell has a nucleus.", page: 2 }, textTurns, { id: "text-disc", createdAt: 1000 });
 const image = createSavedDiscussion(imagePassage, textTurns.slice(0, 2), { id: "image-disc", createdAt: 2000 });
-const standalone = { id: "standalone-note", page: 3, text: "A note with no source", createdAt: 3000 };
+const standalone = { id: "standalone-note", page: 3, text: "A note with no source", html: "<p>A note with no source</p><img class=\"note-inline-image\" src=\"data:image/png;base64,AA\" alt=\"Pasted image\">", title: "A note with no source", createdAt: 3000 };
 const state: MarkupState = {
   marks: [], note: "Document note", bookmarkedPages: [],
   discussions: { [text.id]: text, [image.id]: image },
@@ -69,7 +69,7 @@ const mount = async () => {
     root.render(createElement(NotesPanel, {
       state, persisted: true, onExport: vi.fn(), onReveal: vi.fn(), onNote: vi.fn(), onRemove: vi.fn(),
       onDocNote, onAsk: vi.fn(), onDiscussNote, onAskNote, onNewNote,
-      onStandaloneNote: vi.fn(), onRemoveStandaloneNote: vi.fn(), onNoteImages: vi.fn(),
+      onStandaloneNote: vi.fn(), onStandaloneTitle: vi.fn(), onRemoveStandaloneNote: vi.fn(),
       onContinueDiscussion, onDeleteDiscussion, onGoToPage,
     }));
   });
@@ -109,13 +109,13 @@ describe("saved discussions in the notes panel", () => {
     expect(onGoToPage).toHaveBeenCalledWith(4);
   });
 
-  it("shows unattached notes with images and three actions", async () => {
+  it("shows unattached notes as rich cards with three actions", async () => {
     await mount();
-    const card = container.querySelector(".standalone-note")!;
-    expect(card.textContent).toContain("A note with no source");
-    expect(card.querySelector(".note-image img")).toBeFalsy();
+    const card = container.querySelectorAll(".standalone-note")[1];
+    expect(card.querySelector<HTMLInputElement>(".note-title")?.value).toContain("A note with no source");
+    expect(card.querySelector(".note-editor")).toBeFalsy();
     await act(async () => { card.querySelector<HTMLButtonElement>(".card-toggle")!.click(); });
-    expect(card.querySelector(".note-image img")).toBeTruthy();
+    expect(card.querySelector(".note-editor img.note-inline-image")).toBeTruthy();
     expect(card.querySelectorAll(".mark-actions .pill-btn")).toHaveLength(3);
     await act(async () => { card.querySelector<HTMLButtonElement>("[aria-label='Discuss']")!.click(); });
     expect(onDiscussNote).toHaveBeenCalledWith("A note with no source", 3);
@@ -131,11 +131,14 @@ describe("saved discussions in the notes panel", () => {
 
   it("commits a pending document note when the panel unmounts", async () => {
     await mount();
-    const input = container.querySelector<HTMLTextAreaElement>(".doc-note")!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Unsaved draft");
-    await act(async () => { input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { container.querySelector<HTMLButtonElement>(".standalone-note .card-toggle")!.click(); });
+    const editor = container.querySelector<HTMLDivElement>(".standalone-note .note-editor")!;
+    await act(async () => {
+      editor.innerHTML = "<p>Unsaved draft</p>";
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     await act(async () => { root.unmount(); });
-    expect(onDocNote).toHaveBeenCalledWith("Unsaved draft");
+    expect(onDocNote).toHaveBeenCalledWith("Unsaved draft", "<p>Unsaved draft</p>");
   });
 
   it("includes discussions in Markdown and JSON note exports", async () => {

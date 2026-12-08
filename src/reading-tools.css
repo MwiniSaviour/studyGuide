@@ -72,7 +72,8 @@
 .note-box blockquote {
   margin: 0 0 8px;
   padding-left: 9px;
-  border-left: 3px solid #ffd84d;
+  border-left: 1px solid var(--line-strong);
+
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--text-2);
@@ -165,10 +166,20 @@
 }
 .notes-head .menu.dropdown { min-width: 155px; text-transform: none; letter-spacing: normal; }
 .notes-head-actions { display: flex; align-items: center; gap: 4px; }
-.note-images { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
-.note-image { position: relative; display: block; width: 58px; height: 46px; }
-.note-image img { width: 100%; height: 100%; border-radius: 6px; border: 1px solid var(--line-strong); object-fit: cover; }
-.note-image button { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--surface); border: 1px solid var(--line-strong); color: var(--text-2); }
+.note-editor-wrap { margin-top: 6px; }
+.note-toolbar { display: flex; align-items: center; gap: 2px; margin-bottom: 3px; opacity: 0; transition: opacity 0.15s; }
+.mark-card.expanded .note-toolbar, .note-editor-wrap:focus-within .note-toolbar { opacity: 1; }
+.note-toolbar button { display: grid; place-items: center; width: 23px; height: 23px; border-radius: 6px; color: var(--text-3); }
+.note-toolbar button:hover, .note-toolbar button:focus-visible { background: var(--hover); color: var(--text); outline: none; }
+.note-editor { min-height: 42px; padding: 5px 8px; border: 1px solid transparent; border-radius: 7px; outline: 0; color: var(--text); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-editor:empty::before { content: attr(data-placeholder); color: var(--text-3); pointer-events: none; }
+.note-editor:focus { border-color: var(--line-strong); background: var(--surface-2); }
+.note-editor p { margin: 0 0 5px; }
+.note-editor p:last-child { margin-bottom: 0; }
+.note-editor img.note-inline-image { display: block; max-width: 100%; margin: 8px auto; border-radius: 7px; border: 1px solid var(--line); }
+.note-title { flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; line-height: 1.45; }
+.note-title:hover { box-shadow: inset 0 -1px var(--line-strong); }
+.note-title:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .standalone-note { --mark: var(--accent); }
 .discussion-card > .link { margin-top: 5px; }
 
@@ -221,8 +232,9 @@
   left: 0;
   top: 8px;
   bottom: 8px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
+  width: 1px;
+  border-radius: 0 1px 1px 0;
+
   background: var(--mark);
 }
 .card-header { display: flex; align-items: flex-start; gap: 4px; }

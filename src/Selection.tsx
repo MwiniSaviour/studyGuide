@@ -3,7 +3,6 @@ import { Icon } from "./icons";
 import { keys } from "./platform";
 import { copyText } from "./clipboard";
 import type { PDFDocumentProxy } from "./pdf";
-import { NoteImages } from "./NotesPanel";
 import { clipboardImages, imagesFromFiles } from "./noteImages";
 import { imageFiles, registerImageDropTarget } from "./imageDropTarget";
 
@@ -267,7 +266,6 @@ export function NoteBox({ anchor, stageWidth, quote, initial, images, onSave, on
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
         }}
       />
-      <NoteImages images={images} onChange={onImages} />
       <div className="note-actions">
         <span className="hint">{keys("Ctrl+Enter to save")}</span>
         <button className="btn ghost" onClick={onClose}>Cancel</button>
