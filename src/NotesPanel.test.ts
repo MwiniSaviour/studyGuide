@@ -42,6 +42,7 @@ let onGoToPage: ReturnType<typeof vi.fn<(page: number) => void>>;
 let onNewNote: ReturnType<typeof vi.fn<() => void>>;
 let onDiscussNote: ReturnType<typeof vi.fn<(text: string, page: number) => void>>;
 let onAskNote: ReturnType<typeof vi.fn<(text: string, page: number) => void>>;
+let onDocNote: ReturnType<typeof vi.fn<(note: string) => void>>;
 
 beforeEach(() => {
   if (!globalThis.crypto.randomUUID) {
@@ -53,6 +54,7 @@ beforeEach(() => {
   onNewNote = vi.fn();
   onDiscussNote = vi.fn<(text: string, page: number) => void>();
   onAskNote = vi.fn<(text: string, page: number) => void>();
+  onDocNote = vi.fn<(note: string) => void>();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -66,7 +68,7 @@ const mount = async () => {
   await act(async () => {
     root.render(createElement(NotesPanel, {
       state, persisted: true, onExport: vi.fn(), onReveal: vi.fn(), onNote: vi.fn(), onRemove: vi.fn(),
-      onDocNote: vi.fn(), onAsk: vi.fn(), onDiscussNote, onAskNote, onNewNote,
+      onDocNote, onAsk: vi.fn(), onDiscussNote, onAskNote, onNewNote,
       onStandaloneNote: vi.fn(), onRemoveStandaloneNote: vi.fn(), onNoteImages: vi.fn(),
       onContinueDiscussion, onDeleteDiscussion, onGoToPage,
     }));
@@ -125,6 +127,15 @@ describe("saved discussions in the notes panel", () => {
     expect(button).toBeTruthy();
     await act(async () => { button.click(); });
     expect(onNewNote).toHaveBeenCalledTimes(1);
+  });
+
+  it("commits a pending document note when the panel unmounts", async () => {
+    await mount();
+    const input = container.querySelector<HTMLTextAreaElement>(".doc-note")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Unsaved draft");
+    await act(async () => { input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { root.unmount(); });
+    expect(onDocNote).toHaveBeenCalledWith("Unsaved draft");
   });
 
   it("includes discussions in Markdown and JSON note exports", async () => {

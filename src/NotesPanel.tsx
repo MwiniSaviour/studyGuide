@@ -31,8 +31,17 @@ function useDebouncedField(value: string, commit: (v: string) => void) {
   const [draft, setDraft] = useState(value);
   const timer = useRef(0);
   const focused = useRef(false);
+  const draftRef = useRef(draft);
+  const valueRef = useRef(value);
+  const commitRef = useRef(commit);
+  draftRef.current = draft;
+  valueRef.current = value;
+  commitRef.current = commit;
   useEffect(() => { if (!focused.current) setDraft(value); }, [value]);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(timer.current);
+    if (draftRef.current !== valueRef.current) commitRef.current(draftRef.current);
+  }, []);
   return {
     value: draft,
     onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => {

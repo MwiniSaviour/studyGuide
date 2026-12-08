@@ -1310,7 +1310,11 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   // Save notes and highlights before the window goes away.
   useEffect(() => {
-    const flush = () => { markupRef.current?.sync(); markupRef.current?.flush(); };
+    const flush = () => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      markupRef.current?.sync();
+      markupRef.current?.flush();
+    };
     window.addEventListener("pagehide", flush);
     return () => window.removeEventListener("pagehide", flush);
   }, []);
