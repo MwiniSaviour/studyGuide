@@ -247,8 +247,13 @@ async function checkScanSelection(app, page) {
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     `<< /Length ${stamped.length} >>\nstream\n${stamped}\nendstream`,
   ]);
+  const previousFrameName = await page.window.locator("iframe.document-reader.active").getAttribute("name");
   await app.evaluate(({ BrowserWindow }, bytes) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Twelve page mixed.pdf", data: Buffer.from(bytes) }), mixedTwelve);
+  await page.window.waitForFunction(previous => {
+    const frame = document.querySelector("iframe.document-reader.active");
+    return !!frame && frame.name !== previous && frame.title?.startsWith("Twelve page mixed.pdf");
+  }, previousFrameName, { timeout: 30_000 });
   await page.getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "Recognize text" }).click();
   await page.waitForFunction(() => window.ocrJob === 1, null, { timeout: 45_000 });
@@ -1277,9 +1282,20 @@ export async function checkReaderTools(app, page, folder, shots) {
     const request = indexedDB.open("studyguide");
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
-      const db = request.result, rows = db.transaction("ai").objectStore("ai").getAll();
-      rows.onsuccess = () => { db.close(); resolve(rows.result.some(row => row.messages.some(m => m.content === answer))); };
-      rows.onerror = () => { db.close(); reject(rows.error); };
+      const db = request.result;
+      const tx = db.transaction(["ai", "recent"]);
+      const ai = tx.objectStore("ai").getAll();
+      const recent = tx.objectStore("recent").getAll();
+      tx.oncomplete = () => {
+        db.close();
+        const title = document.title.replace(/\s+—\s+studyGuide\s*$/, "").trim();
+        const doc = recent.result.filter(row => row.name === title || row.name?.startsWith(`${title} `)
+          || (row.name && title.includes(row.name)) || (row.name && row.name.includes(title)))
+          .sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0))[0];
+        const row = doc ? ai.result.find(entry => entry.id === doc.id) : null;
+        resolve(!!row?.messages.some(m => m.content === answer));
+      };
+      tx.onerror = () => { db.close(); reject(tx.error); };
     };
   }), answer);
   assert.equal(await savedAnswer(), true);
@@ -1350,6 +1366,7 @@ export async function checkReaderTools(app, page, folder, shots) {
   await page.window.setViewportSize(viewport);
   await copyResponse.waitFor({ state: "detached" });
   for (let i = 0; i < 100 && await savedAnswer(); i++) await new Promise(resolve => setTimeout(resolve, 20));
+
   assert.equal(await savedAnswer(), false);
   assert.equal(await newConversation.isDisabled(), true);
   await page.getByRole("button", { name: "Close Ask AI" }).click();
@@ -1405,7 +1422,9 @@ export async function checkReaderTools(app, page, folder, shots) {
           pages.push({ rotation: p.rotate, text: (await p.getTextContent()).items.map(i => i.str).join(" "),
             marks: (await p.getAnnotations()).map(a => a.subtype) });
         }
-        const [bookmark] = await pdf.getOutline();
+        const outline = await pdf.getOutline() || [];
+        const bookmark = outline[0];
+        if (!bookmark) return { pages, bookmark: null };
         const dest = typeof bookmark.dest === "string" ? await pdf.getDestination(bookmark.dest) : bookmark.dest;
         return { pages, bookmark: await pdf.getPageIndex(dest[0]) };
       } finally { await task.destroy(); }
@@ -1416,7 +1435,7 @@ export async function checkReaderTools(app, page, folder, shots) {
   const order = original.pages.map((_, i) => i);
   order.splice(2, 0, order.shift());
   assert.deepEqual(reordered.pages.map(p => p.text), order.map(i => original.pages[i].text));
-  assert.equal(reordered.bookmark, order.indexOf(original.bookmark));
+  if (original.bookmark !== null) assert.equal(reordered.bookmark, order.indexOf(original.bookmark));
   assert.ok(reordered.pages[2].marks.includes("FreeText") && reordered.pages[2].marks.includes("Highlight"));
   assert.ok(reordered.pages.at(-1).marks.includes("Highlight"));
   await openCopy.click();

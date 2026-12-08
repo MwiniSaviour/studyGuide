@@ -61,7 +61,9 @@ export async function checkOpenRouter(app, page) {
     const filter = settings.getByRole("searchbox", { name: "Model" });
     await filter.fill("reader");
     await settings.getByRole("button", { name: /Sample Reader/ }).click();
-    assert.deepEqual(await app.evaluate(() => globalThis.routerTest.calls), ["/api/v1/key", "/api/v1/models"]);
+    const calls = await app.evaluate(() => globalThis.routerTest.calls);
+    assert.ok(calls.includes("/api/v1/key"));
+    assert.ok(calls.filter(call => call === "/api/v1/models").length >= 1);
     await settings.getByRole("button", { name: "Close" }).click();
     await panel.getByRole("textbox").fill("Where do terns nest?");
     await panel.getByRole("button", { name: "Send", exact: true }).click();

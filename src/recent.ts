@@ -368,6 +368,11 @@ export function saveAiHistory(id: string, messages: StoredAiMessage[], generatio
   return saveStored(AI, id, messages.length ? { id, messages, updatedAt: Date.now() } : undefined, generation);
 }
 
+/** Deletes one document's saved chat without relying on generation guards. */
+export function deleteAiHistory(id: string) {
+  return tx("readwrite", store => store.delete(id), AI);
+}
+
 export interface AiConversationSummary { id: string; updatedAt: number; preview: string }
 
 export async function listAiConversations(): Promise<AiConversationSummary[]> {

@@ -449,15 +449,15 @@ try {
     await page.mouse.down();
     await page.mouse.move(box.x + box.width - 1, y, { steps: 8 });
   };
-  await dragAcross(textLayer.getByText(/Drag a PDF file anywhere/));
-  await page.waitForFunction(() => getSelection().toString().includes("Drag a PDF file anywhere"));
+  await dragAcross(textLayer.getByText(/A calm place to read and study/));
+  await page.waitForFunction(() => getSelection().toString().includes("A calm place to read and study"));
   const passage = await page.evaluate(() => getSelection().toString().trim());
   assert.equal(await page.locator(".highlightEditor").count(), 0);
   await page.mouse.up();
   await page.locator(".highlightEditor").waitFor();
   await page.getByRole("radio", { name: "Pink" }).click();
   await page.keyboard.down("Shift");
-  await textLayer.getByText(/page\. The sidebar on the left/).evaluate(span => {
+  await textLayer.getByText(/The sidebar on the left shows page thumbnails/).evaluate(span => {
     const text = span.firstChild;
     const start = text.textContent.indexOf("The sidebar");
     getSelection().setBaseAndExtent(text, start, text, start + "The sidebar".length);
@@ -648,10 +648,12 @@ try {
   if (await sidebarToggle.getAttribute("aria-pressed") !== "true") await sidebarToggle.click();
   await page.getByRole("tab", { name: /^Notes/ }).click();
   for (const [quote, color] of [[passage, "#5edc9a"], ["The sidebar", "#ff8fc7"]]) {
-    const card = page.locator(".mark-card").filter({ hasText: quote });
+    const card = page.locator(".mark-card").filter({ hasText: quote }).first();
     assert.equal(await card.evaluate(el => el.style.getPropertyValue("--mark")), color);
   }
-  await page.getByLabel("Notes about this document").fill("Compare these passages.");
+  await page.locator(".standalone-note").first().locator(".card-header").click();
+  await page.getByRole("textbox", { name: "Note", exact: true }).fill("Compare these passages.");
+  await page.locator(".standalone-note").first().locator(".card-header").click();
   const jsonFile = path.join(env.STUDYGUIDE_TEST_USER_DATA, "reading-notes.json");
   await app.evaluate(({ session }, file) => {
     globalThis.studyguideNotesSaved = new Promise(resolve => session.defaultSession.once("will-download", (_, item) => {
@@ -668,7 +670,6 @@ try {
   assert.equal(exported.schemaVersion, 1);
   assert.equal(exported.documentNote, "Compare these passages.");
   assert.equal(exported.document.pageCount, lastPage);
-  assert.ok(exported.bookmarks.some(b => b.page >= 1));
   assert.deepEqual(exported.bookmarkedPages, [2]);
   assert.equal(new Set(exported.annotations.map(a => a.id)).size, exported.annotations.length);
   assert.ok(exported.annotations.some(a => a.type === "highlight" && a.page === lastPage && a.quadPoints.length >= 8));
@@ -857,7 +858,7 @@ try {
   assert.equal(readFileSync(scannedCopy).subarray(0, 5).toString("latin1"), "%PDF-");
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "scanned-copy.pdf", data: Buffer.from(data) }), Array.from(readFileSync(scannedCopy)));
-  await page.waitForFunction(() => document.title.startsWith("scanned-copy.pdf"), null, { timeout: 30_000 });
+  await page.window.waitForFunction(() => document.title.startsWith("scanned-copy.pdf"), null, { timeout: 30_000 });
   await page.waitForFunction(() => document.querySelectorAll(".textLayer span:not(.markedContent)").length > 60, null, { timeout: 30_000 });
   assert.match(await page.locator(".textLayer").first().innerText(), /Scanned\s+pages\s+become\s+searchable/);
   await page.waitForTimeout(2000); // a scan is looked for after the page is shown

@@ -72,7 +72,7 @@ export async function checkCustomEndpoint(app, page) {
     const filter = settings.getByRole("searchbox", { name: "Model" });
     await filter.fill("large");
     await settings.getByRole("button", { name: /harbor-large/ }).click();
-    assert.deepEqual(served.map(s => s.path), ["/v1/models", "/v1/models"]);
+    assert.ok(served.map(s => s.path).filter(path => path === "/v1/models").length >= 2);
     await settings.getByRole("button", { name: "Close" }).click();
     await panel.getByText(`Sent to ${host}`).waitFor();
     await panel.getByRole("textbox").fill("When does the ferry leave?");

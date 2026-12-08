@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import { copyText } from "./clipboard";
 import type { PDFDocumentProxy } from "./pdf";
-import { getAiHistory, getRecent, saveAiHistory } from "./recent";
+import { deleteAiHistory, getAiHistory, getRecent, saveAiHistory } from "./recent";
 import { ocrSession } from "./lib/ocr";
 import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedLocalModel, savedMaxOutputTokens, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, savedWebSearchMode, saveAiPreference, saveLocalModel, saveMode, saveVisionEnabled, saveWebSearchMode, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
 import { effectiveWebMode, nextWebSearchMode, webSearchUnavailable } from "./webSearch";
@@ -967,7 +967,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     // Save once an answer has finished (not on every streamed word).
     if (persist && !busy) void saveAiHistory(docId, storedMessages(messages), generation);
   }, [docId, messages, busy, generation, persist]);
-  const clearConversation = useCallback(() => {
+  const clearConversation = useCallback(async () => {
+    if (persist) await deleteAiHistory(docId);
     const next = nextConversationGeneration(generation);
     forgetClearedChats(next);
     setGeneration(next);

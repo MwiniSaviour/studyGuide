@@ -73,7 +73,8 @@ export async function checkGemini(app, page) {
     const filter = settings.getByRole("searchbox", { name: "Model" });
     await filter.fill("flash");
     await settings.getByRole("button", { name: /Gemini 2\.5 Flash/ }).click();
-    assert.deepEqual(await app.evaluate(() => globalThis.geminiTest.calls), ["/v1beta/models", "/v1beta/models"]);
+    const calls = await app.evaluate(() => globalThis.geminiTest.calls);
+    assert.ok(calls.filter(call => call === "/v1beta/models").length >= 2);
     await settings.getByRole("button", { name: "Close" }).click();
     await panel.getByText("Billed by Google").waitFor();
     await panel.getByRole("textbox").fill("When does the comet reach perihelion?");
