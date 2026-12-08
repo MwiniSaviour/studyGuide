@@ -56,6 +56,30 @@ interface TextNodeStart {
 interface LayerIndex {
   text: string;
   nodes: TextNodeStart[];
+  words: Map<string, number[]>;
+}
+
+function wordKey(value: string): string {
+  return value.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+}
+
+/** Offsets of each word in one pass, so repeating words never trigger another full-page search. */
+export function indexWords(text: string): Map<string, number[]> {
+  const words = new Map<string, number[]>();
+  for (const word of wordsWithOffsets(text)) {
+    const key = wordKey(word.text);
+    if (!key) continue;
+    const offsets = words.get(key);
+    if (offsets) offsets.push(word.start);
+    else words.set(key, [word.start]);
+  }
+  return words;
+}
+
+export function wordStartIn(words: Map<string, number[]>, word: string, from = 0): number {
+  const offsets = words.get(wordKey(word));
+  if (!offsets?.length) return -1;
+  return offsets.find(offset => offset >= from) ?? offsets[0];
 }
 
 function indexLayer(layer: Element): LayerIndex {
@@ -67,7 +91,24 @@ function indexLayer(layer: Element): LayerIndex {
     nodes.push({ node: current, start: text.length });
     text += current.data;
   }
-  return { text, nodes };
+  return { text, nodes, words: indexWords(text) };
+}
+
+const layerIndexes = new WeakMap<Element, LayerIndex | null>();
+const observedLayers = new WeakSet<Element>();
+
+function cachedLayer(layer: Element): LayerIndex {
+  if (layerIndexes.has(layer)) {
+    const cached = layerIndexes.get(layer);
+    if (cached) return cached;
+  } else if (typeof MutationObserver !== "undefined" && !observedLayers.has(layer)) {
+    observedLayers.add(layer);
+    const observer = new MutationObserver(() => layerIndexes.set(layer, null));
+    observer.observe(layer, { childList: true, characterData: true, subtree: true });
+  }
+  const index = indexLayer(layer);
+  layerIndexes.set(layer, index);
+  return index;
 }
 
 function locate(nodes: TextNodeStart[], offset: number) {
@@ -108,8 +149,9 @@ function show(page: number, word: string, token: number, attempt: number) {
     currentLayer = layer;
     cursor = 0;
   }
-  const index = indexLayer(layer);
-  let start = findWordIndex(index.text, word, cursor);
+  const index = cachedLayer(layer);
+  let start = wordStartIn(index.words, word, cursor);
+  if (start < 0) start = wordStartIn(index.words, word, 0);
   if (start < 0) start = findWordIndex(index.text, word, 0);
   if (start < 0) {
     if (attempt < 3 && typeof window !== "undefined") window.setTimeout(() => show(page, word, token, attempt + 1), 70);

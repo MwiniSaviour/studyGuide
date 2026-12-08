@@ -10,6 +10,7 @@ const MODELS = [
     url: "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
     contextTokens: 4096,
     license: "Apache-2.0",
+    description: "Smallest and fastest; a good starting point on 4 GB of memory.",
     source: "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF",
   },
   {
@@ -21,6 +22,7 @@ const MODELS = [
     url: "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
     contextTokens: 4096,
     license: "Apache-2.0",
+    description: "A balance of answer quality and speed on 8 GB of memory.",
     source: "https://huggingface.co/unsloth/Qwen3-4B-GGUF",
   },
   {
@@ -32,11 +34,15 @@ const MODELS = [
     url: "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
     contextTokens: 4096,
     license: "Apache-2.0",
+    description: "The most capable bundled model; needs 16 GB of memory.",
     source: "https://huggingface.co/unsloth/Qwen3-8B-GGUF",
   },
 ];
 
-function catalog() { return MODELS.map(model => ({ ...model })); }
+function catalog({ installed = [], selected = "" } = {}) {
+  const installedIds = installed instanceof Set ? installed : new Set(installed);
+  return MODELS.map(model => ({ ...model, installed: installedIds.has(model.id), selected: model.id === selected }));
+}
 
 function chooseModel(totalRamBytes) {
   const ram = Number(totalRamBytes);

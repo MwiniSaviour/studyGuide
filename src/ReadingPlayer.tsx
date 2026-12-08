@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { documentText } from "./documentText";
 import { Icon } from "./icons";
 import type { PDFDocumentProxy } from "./pdf";
@@ -48,15 +48,50 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
   const alive = useRef(true);
   const followRef = useRef(follow);
   const followTimer = useRef<number | null>(null);
+  const wordFrame = useRef<number | null>(null);
+  const pendingWord = useRef<{ page: number; text: string } | null>(null);
   const lastChar = useRef(0);
   const lastNativeIndex = useRef(-1);
+  const shownPage = useRef(page);
 
   useEffect(() => { followRef.current = follow; }, [follow]);
+  useEffect(() => { shownPage.current = page; }, [page]);
+
+  const goToPage = useCallback((value: number) => {
+    if (!Number.isFinite(value) || value === shownPage.current) return;
+    shownPage.current = value;
+    onGoToPage(value);
+  }, [onGoToPage]);
 
   const clearFollowTimer = () => {
     if (followTimer.current !== null) {
       window.clearTimeout(followTimer.current);
       followTimer.current = null;
+    }
+    if (wordFrame.current !== null) {
+      cancelAnimationFrame(wordFrame.current);
+      wordFrame.current = null;
+    }
+    pendingWord.current = null;
+  };
+
+  const flushWord = () => {
+    if (wordFrame.current !== null) {
+      cancelAnimationFrame(wordFrame.current);
+      wordFrame.current = null;
+    }
+    const next = pendingWord.current;
+    pendingWord.current = null;
+    if (next && followRef.current) highlightReadingWord(next.page, next.text);
+  };
+
+  const queueWord = (pageValue: number, text: string) => {
+    pendingWord.current = { page: pageValue, text };
+    if (wordFrame.current === null) {
+      wordFrame.current = requestAnimationFrame(() => {
+        wordFrame.current = null;
+        flushWord();
+      });
     }
   };
 
@@ -114,15 +149,15 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
       if (hasWord) {
         clearFollowTimer();
         lastChar.current = event.wordStart!;
-        if (followRef.current) highlightReadingWord(chunk.page, chunk.text.slice(event.wordStart!, event.wordEnd!));
+        if (followRef.current) queueWord(chunk.page, chunk.text.slice(event.wordStart!, event.wordEnd!));
       }
       if (typeof event.index === "number" && event.index !== lastNativeIndex.current) {
+        flushWord();
         lastNativeIndex.current = event.index;
-        if (event.playing && followRef.current && !hasWord) startWordFallback(state.current.chunks[event.index], 0);
       }
       if (typeof event.index === "number") setIndex(event.index);
       if (typeof event.playing === "boolean") setPlaying(event.playing);
-      if (typeof event.page === "number") onGoToPage(event.page);
+      if (typeof event.page === "number") goToPage(event.page);
       if (event.playing === false && typeof event.index === "number" && event.index >= state.current.chunks.length) {
         clearFollowTimer();
         clearReadingHighlight();
@@ -131,7 +166,7 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
         update({ playing: false, index: 0 });
       }
     });
-  }, [native, ai, onGoToPage]);
+  }, [native, ai, goToPage]);
 
   const update = (patch: Partial<ReadingState>) => {
     state.current = { ...state.current, ...patch };
@@ -165,7 +200,7 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     update({ index: start, playing: true });
     setIndex(start);
     setPlaying(true);
-    onGoToPage(chunk.page);
+    goToPage(chunk.page);
     clearFollowTimer();
     lastChar.current = 0;
     if (followRef.current) highlightWord(chunk, 0);
@@ -174,14 +209,12 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     utterance_.lang = navigator.language || "en-US";
     const chosen = speechSynthesis.getVoices().find(item => item.name === current.voice);
     if (chosen) utterance_.voice = chosen;
-    utterance_.onstart = () => {
-      if (utterance.current === utterance_ && followRef.current) startWordFallback(chunk, 0);
-    };
     utterance_.onboundary = event => {
       if (utterance.current !== utterance_) return;
       clearFollowTimer();
       lastChar.current = event.charIndex ?? 0;
-      highlightWord(chunk, lastChar.current);
+      const word = wordAt(chunk.text, lastChar.current);
+      if (word && followRef.current) queueWord(chunk.page, word.text);
     };
     utterance_.onend = () => {
       clearFollowTimer();
@@ -228,7 +261,6 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
       setPlaying(true);
       lastNativeIndex.current = start;
       lastChar.current = 0;
-      if (followRef.current) startWordFallback(chunks[start], 0);
       return true;
     } catch {
       setNotice("This device could not start reading.");
@@ -285,7 +317,7 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     }
     update({ playing: true });
     setPlaying(true);
-    if (followRef.current) startWordFallback(state.current.chunks[state.current.index], lastChar.current);
+    if (!native && followRef.current) startWordFallback(state.current.chunks[state.current.index], lastChar.current);
   };
 
   const stop = async () => {
@@ -316,7 +348,7 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     if (next < 0) return;
     state.current.index = next;
     setIndex(next);
-    onGoToPage(target);
+    goToPage(target);
     if (state.current.playing) {
       if (native) void startNative(next, chunks);
       else if (speechAvailable) { speechSynthesis.cancel(); speak(next); }
@@ -332,7 +364,6 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     if (native) {
       const pending = ai?.setReadingRate?.(value);
       if (pending) void pending.catch(() => setNotice("The reading speed could not be changed."));
-      if (followRef.current && state.current.playing) startWordFallback(state.current.chunks[state.current.index], 0);
     } else if (speechAvailable && state.current.playing) {
       speechSynthesis.cancel();
       speak(state.current.index);
@@ -370,7 +401,7 @@ export function ReadingPlayer({ pdf, name, page, numPages, onGoToPage }: {
     }
     const chunk = state.current.chunks[state.current.index];
     if (!chunk || !active) return;
-    if (state.current.playing) startWordFallback(chunk, lastChar.current);
+    if (!native && state.current.playing) startWordFallback(chunk, lastChar.current);
     else highlightWord(chunk, 0);
   };
 

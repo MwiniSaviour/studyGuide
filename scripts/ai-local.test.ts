@@ -1,8 +1,11 @@
+import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 const ai = require("../electron/ai.cjs");
+const speech = require("../electron/speech.cjs");
+const catalog = require("../electron/model-catalog.cjs");
 const downloader = require("../electron/runtime-download.cjs");
 
 const request = (overrides: Record<string, unknown> = {}) => ({
@@ -80,6 +83,18 @@ describe("offline status contract", () => {
       .toEqual({ id: "m", at: 4, total: 10, phase: "resume", error: "reset" });
     expect(ai.offlineProgress("m", { at: 1, total: 10 }))
       .toEqual({ id: "m", at: 1, total: 10, phase: "download" });
+  });
+
+  it("exposes the stored model selection without hiding the runtime", () => {
+    const status = ai.publicOfflineStatus({
+      totalRamBytes: 8 * 1024 ** 3,
+      model: catalog.modelById("qwen3-4b-q4"),
+      status: { state: "ready" },
+      runtime: { state: "ready", baseUrl: "http://127.0.0.1:8080", token: "secret", modelPath: "m.gguf", error: "" },
+      selectedModel: "qwen3-4b-q4",
+    });
+    expect(status.selectedModel).toBe("qwen3-4b-q4");
+    expect(status.runtime.modelPath).toBe("m.gguf");
   });
 
   it("resolves the bundled token only for the bundled runtime address", () => {
@@ -166,5 +181,125 @@ describe("offline download serialization", () => {
     const second = queue.run(async () => { order.push("second start"); });
     await Promise.all([first, second]);
     expect(order).toEqual(["first start", "first end", "second start"]);
+  });
+});
+
+describe("offline model selection", () => {
+  const gb = 1024 ** 3;
+
+  it("resolves an explicit id before the stored selection and the RAM default", () => {
+    expect(ai.resolveOfflineModel({ id: "qwen3-8b-q4", selected: "qwen3-1.7b-q4", ram: 4 * gb })?.id)
+      .toBe("qwen3-8b-q4");
+  });
+
+  it("resolves the stored selection before the RAM default", () => {
+    expect(ai.resolveOfflineModel({ selected: "qwen3-4b-q4", ram: 4 * gb })?.id).toBe("qwen3-4b-q4");
+  });
+
+  it("falls back to the RAM default when neither id is usable", () => {
+    expect(ai.resolveOfflineModel({ id: "unknown", selected: "stale", ram: 8 * gb })?.id).toBe("qwen3-4b-q4");
+  });
+
+  it("persists valid selections and ignores unknown stored ids", () => {
+    let stored = "qwen3-8b-q4";
+    const selection = ai.createSelectionStore({ read: () => stored, write: id => { stored = id; } });
+    expect(selection.get()).toBe("qwen3-8b-q4");
+    expect(selection.select("qwen3-1.7b-q4")).toEqual({ ok: true });
+    expect(stored).toBe("qwen3-1.7b-q4");
+    expect(selection.select("unknown")).toMatchObject({ ok: false });
+    expect(stored).toBe("qwen3-1.7b-q4");
+    stored = "unknown";
+    expect(selection.get()).toBe("");
+  });
+
+  it("restarts the runtime when the model path or binary changes", () => {
+    expect(ai.needsOfflineRuntimeRestart({
+      runtime: true, runtimeModel: "a.gguf", runtimeBinary: "runtime", modelPath: "a.gguf", binaryPath: "runtime",
+    })).toBe(false);
+    expect(ai.needsOfflineRuntimeRestart({
+      runtime: true, runtimeModel: "a.gguf", runtimeBinary: "runtime", modelPath: "b.gguf", binaryPath: "runtime",
+    })).toBe(true);
+    expect(ai.needsOfflineRuntimeRestart({
+      runtime: false, runtimeModel: "a.gguf", runtimeBinary: "runtime", modelPath: "a.gguf", binaryPath: "runtime",
+    })).toBe(true);
+  });
+});
+
+describe("speech warm-up", () => {
+  it("warms one or both voice models", () => {
+    expect(speech.warmKinds("asr")).toEqual(["asr"]);
+    expect(speech.warmKinds("tts")).toEqual(["tts"]);
+    expect(speech.warmKinds("both")).toEqual(["asr", "tts"]);
+    expect(speech.warmKinds(undefined)).toEqual(["asr", "tts"]);
+    expect(speech.warmKinds("other")).toEqual([]);
+  });
+
+  it("reports a warm-up failure without rejecting", async () => {
+    const warmers = { asr: vi.fn(async () => {}), tts: vi.fn(async () => { throw new Error("TTS is busy."); }) };
+    expect(await speech.warmSelected("both", warmers)).toEqual({ ok: false, error: "TTS is busy." });
+    expect(warmers.asr).toHaveBeenCalledOnce();
+  });
+
+  it("warms all requested models successfully", async () => {
+    const warmers = { asr: vi.fn(async () => {}), tts: vi.fn(async () => {}) };
+    expect(await speech.warmSelected("tts", warmers)).toEqual({ ok: true });
+    expect(warmers.asr).not.toHaveBeenCalled();
+    expect(warmers.tts).toHaveBeenCalledOnce();
+  });
+});
+
+describe("persistent speech child", () => {
+  class FakeChild extends EventEmitter {
+    stdout = new EventEmitter();
+    stderr = new EventEmitter();
+    stdin = { write: vi.fn() };
+    exitCode: number | null = null;
+    killed = false;
+    kill() { this.killed = true; this.exitCode = 0; this.emit("exit", 0, null); }
+  }
+
+  const session = (spawnImpl: ReturnType<typeof vi.fn>, idleMs = 5000, maxQueue = 2) => speech.createPersistentSession({
+    spawn: spawnImpl, command: "fake", args: [], options: {}, idleMs, maxQueue,
+    ready: async () => {}, task: async (_state: unknown, work: () => Promise<string>) => work(),
+  });
+
+  it("spawns one child and reuses it across queued tasks", async () => {
+    const child = new FakeChild();
+    const spawnImpl = vi.fn(() => child);
+    const persistent = session(spawnImpl);
+    await persistent.warm();
+    const first = persistent.send(async () => "one");
+    const second = persistent.send(async () => "two");
+    expect(await Promise.all([first, second])).toEqual(["one", "two"]);
+    expect(spawnImpl).toHaveBeenCalledTimes(1);
+    await persistent.stop();
+  });
+
+  it("keeps the child alive after a single task error", async () => {
+    const child = new FakeChild();
+    const spawnImpl = vi.fn(() => child);
+    const persistent = session(spawnImpl);
+    await expect(persistent.send(async () => { throw new Error("bad sentence"); })).rejects.toThrow("bad sentence");
+    expect(child.killed).toBe(false);
+    expect(await persistent.send(async () => "recovered")).toBe("recovered");
+    await persistent.stop();
+  });
+
+  it("bounds the queue and kills the child after the idle window", async () => {
+    const child = new FakeChild();
+    const spawnImpl = vi.fn(() => child);
+    const persistent = session(spawnImpl, 5000, 1);
+    const blocked = persistent.send(() => new Promise<string>(() => {}));
+    await expect(persistent.send(async () => "extra")).rejects.toThrow(/queue is full/i);
+    await persistent.stop();
+    blocked.catch(() => {});
+  });
+
+  it("kills the idle child when the retention window expires", async () => {
+    const child = new FakeChild();
+    const persistent = session(vi.fn(() => child), 20);
+    await persistent.warm();
+    await new Promise(resolve => setTimeout(resolve, 80));
+    expect(child.killed).toBe(true);
   });
 });

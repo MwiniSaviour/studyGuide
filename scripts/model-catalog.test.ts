@@ -30,4 +30,21 @@ describe("offline model catalog", () => {
     expect(catalog.modelById("missing")).toBeNull();
     expect(catalog.validModel({ id: "bad", name: "Bad", sizeBytes: 0, sha256: "nope", url: "http://x" })).toBe(false);
   });
+
+  it("reports installed and selected flags for the model drawer", () => {
+    const models = catalog.catalog({ installed: new Set(["qwen3-4b-q4"]), selected: "qwen3-4b-q4" });
+    const chosen = models.find(model => model.id === "qwen3-4b-q4");
+    const other = models.find(model => model.id === "qwen3-1.7b-q4");
+    expect(chosen).toMatchObject({ installed: true, selected: true });
+    expect(typeof chosen.description).toBe("string");
+    expect(chosen.description.length).toBeGreaterThan(0);
+    expect(other).toMatchObject({ installed: false, selected: false });
+  });
+
+  it("defaults installed and selected flags to false", () => {
+    for (const model of catalog.catalog()) {
+      expect(model.installed).toBe(false);
+      expect(model.selected).toBe(false);
+    }
+  });
 });

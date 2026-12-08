@@ -96,6 +96,37 @@ export function saveLocalEndpoints(endpoints: LocalEndpoint[]) {
   saveAiPreference("studyguide:ai-local-endpoints", JSON.stringify(endpoints.filter(validLocalEndpoint)));
 }
 
+export interface LocalModelChoice { id: string; name: string; baseUrl: string; bytes: number }
+
+const LOCAL_MODEL_KEY = "studyguide:local-model";
+let localModelRaw: string | null = null;
+let localModelChoice: LocalModelChoice | null = null;
+
+function validLocalModel(value: unknown): value is LocalModelChoice {
+  if (!value || typeof value !== "object") return false;
+  const { id, name, baseUrl, bytes } = value as Partial<LocalModelChoice>;
+  return typeof id === "string" && id.length > 0 && id.length <= 512
+    && typeof name === "string" && name.length > 0 && name.length <= 200
+    && typeof baseUrl === "string" && baseUrl.length <= 512
+    && typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0;
+}
+
+/** Stable snapshot for useSyncExternalStore: the same choice object until the stored string changes. */
+export function savedLocalModel(): LocalModelChoice | null {
+  const raw = readSetting(LOCAL_MODEL_KEY);
+  if (raw === localModelRaw) return localModelChoice;
+  localModelRaw = raw;
+  if (!raw) return localModelChoice = null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return localModelChoice = validLocalModel(parsed) ? parsed : null;
+  } catch { return localModelChoice = null; }
+}
+
+export function saveLocalModel(choice: LocalModelChoice | null) {
+  saveAiPreference(LOCAL_MODEL_KEY, choice ? JSON.stringify(choice) : "");
+}
+
 export const USAGE_URL = "https://chatgpt.com/settings/usage";
 export const CLAUDE_CODE_URL = "https://claude.com/claude-code";
 export const AGY_URL = "https://antigravity.google/docs/getting-started";

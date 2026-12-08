@@ -89,6 +89,7 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
     speechCancel: () => ipcRenderer.invoke("studyguide:speech-cancel"),
     speechRemove: (kind) => ipcRenderer.invoke("studyguide:speech-remove", kind),
     speechStop: () => ipcRenderer.invoke("studyguide:speech-stop"),
+    speechWarm: (kind) => ipcRenderer.invoke("studyguide:speech-warm", kind),
     transcribe: (wav) => ipcRenderer.invoke("studyguide:speech-transcribe", wav),
     speakText: (text) => ipcRenderer.invoke("studyguide:speech-speak", text),
     onSpeechProgress(callback) {
@@ -96,6 +97,8 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
       ipcRenderer.on("studyguide:speech-progress", listener);
       return () => ipcRenderer.removeListener("studyguide:speech-progress", listener);
     },
+    offlineCatalog: () => ipcRenderer.invoke("studyguide:offline-catalog"),
+    offlineSelect: (id) => ipcRenderer.invoke("studyguide:offline-select", id),
     offlineStatus: () => ipcRenderer.invoke("studyguide:offline-status"),
     offlineDownload: (id) => ipcRenderer.invoke("studyguide:offline-download", id),
     offlineCancel: () => ipcRenderer.invoke("studyguide:offline-cancel"),

@@ -76,8 +76,19 @@ interface SpeechModelStatus {
   bytes: number;
   totalBytes: number;
 }
+interface OfflineCatalogModel {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  contextTokens: number;
+  description?: string;
+  installed: boolean;
+  selected: boolean;
+}
+
 interface OfflineRuntimeStatus {
   totalRamBytes: number;
+  selectedModel?: string;
   model: { id: string; name: string; sizeBytes: number; contextTokens: number; license: string } | null;
   installed: boolean;
   modelState: "missing" | "ready" | "damaged" | "idle" | "downloading" | "resuming" | "verifying" | "error";
@@ -136,9 +147,12 @@ interface StudyGuideAi {
   speechCancel?(): Promise<{ ok: boolean }>;
   speechRemove?(kind: "asr" | "tts"): Promise<{ ok: boolean; error?: string }>;
   speechStop?(): Promise<{ ok: boolean }>;
+  speechWarm?(kind?: "asr" | "tts" | "both"): Promise<ReadingActionResult>;
   transcribe?(wav: string): Promise<{ ok: boolean; text?: string; error?: string }>;
   speakText?(text: string): Promise<{ ok: boolean; audio?: string; mime?: string; error?: string }>;
   onSpeechProgress?(callback: (progress: { kind: "asr" | "tts"; file: string; at: number; total: number }) => void): () => void;
+  offlineCatalog(): Promise<OfflineCatalogModel[]>;
+  offlineSelect(id: string): Promise<ReadingActionResult>;
   offlineStatus(): Promise<OfflineRuntimeStatus>;
   offlineDownload(id?: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   offlineCancel(): Promise<{ ok: boolean }>;
@@ -155,7 +169,7 @@ interface StudyGuideAi {
   stopReading?(): Promise<ReadingActionResult>;
   setReadingRate?(rate: number): Promise<ReadingActionResult>;
   localRoute(request: { baseUrl: string; model: string; question: string; documents: { id: string; name: string }[] }): Promise<{ ok: boolean; names?: string[]; error?: string }>;
-  hfScan(query: string, maxBytes?: number): Promise<{ ok: boolean; models?: { id: string; downloads: number; size: number }[]; error?: string }>;
+  hfScan(query: string, maxBytes?: number): Promise<{ ok: boolean; models?: { id: string; downloads: number; size: number; ollamaCompatible: boolean }[]; error?: string }>;
   hfPull(id: string): Promise<{ ok: boolean; error?: string }>;
   ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local" | "bundled"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number;
     /** Data URL of the selected image region (data:image/...;base64). Only Gemini, OpenRouter and custom endpoints can inspect it. */

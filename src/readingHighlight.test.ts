@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findWordIndex, wordAt, wordsWithOffsets } from "./readingHighlight";
+import { findWordIndex, indexWords, wordAt, wordStartIn, wordsWithOffsets } from "./readingHighlight";
 
 describe("spoken-word lookup", () => {
   it("finds the word under a speech boundary", () => {
@@ -28,5 +28,13 @@ describe("spoken-word lookup", () => {
 
   it("does not match a word inside another word", () => {
     expect(findWordIndex("A cellular cell.", "cell")).toBe(11);
+  });
+
+  it("indexes repeated words once for offset lookups", () => {
+    const words = indexWords("Cell growth is cell division.");
+    expect(words.get("cell")).toEqual([0, 15]);
+    expect(wordStartIn(words, "CELL", 1)).toBe(15);
+    expect(wordStartIn(words, "growth,")).toBe(5);
+    expect(wordStartIn(words, "missing")).toBe(-1);
   });
 });

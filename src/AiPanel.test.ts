@@ -13,8 +13,10 @@ import {
   finishExamResponse,
   handoffContextFor,
   handoffDocumentText,
+  hfPullBlockReason,
   imageScoringSupportedFor,
   LocalSetup,
+  nextConversationGeneration,
   reviewNotesFrom,
   retryStaleModelOnce,
   scoreResponseFormat,
@@ -279,6 +281,21 @@ describe("exam generation response handling", () => {
     const paper = { id: "p", mode: "quiz", examType: "basic", title: "Paper", instructions: "",
       questions: [], totalMarks: 0, blueprint: {}, generatedAt: 0, model: "", reviewNotes: [] } as ExamPaper;
     expect(critiquePrompt(paper)).toContain('{"ok":true,"issues":[]}');
+  });
+});
+
+describe("model selection helpers", () => {
+  it("advances the conversation generation from the previous value", () => {
+    expect(nextConversationGeneration(null, 1_000)).toBe(1_001);
+    expect(nextConversationGeneration(7, 1_000)).toBe(8);
+  });
+
+  it("blocks repository IDs and bundled-only results from an Ollama pull", () => {
+    expect(hfPullBlockReason({ id: "user/model", downloads: 1, size: 1, ollamaCompatible: true }))
+      .toMatch(/repository ID/);
+    expect(hfPullBlockReason({ id: "model", downloads: 1, size: 1, ollamaCompatible: false }))
+      .toMatch(/Built-in models/);
+    expect(hfPullBlockReason({ id: "llama3", downloads: 1, size: 1, ollamaCompatible: true })).toBe("");
   });
 });
 

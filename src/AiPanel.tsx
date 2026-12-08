@@ -5,7 +5,7 @@ import { copyText } from "./clipboard";
 import type { PDFDocumentProxy } from "./pdf";
 import { getAiHistory, getRecent, saveAiHistory } from "./recent";
 import { ocrSession } from "./lib/ocr";
-import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, savedWebSearchMode, saveAiPreference, saveMode, saveVisionEnabled, saveWebSearchMode, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
+import { AGY_URL, CLAUDE_CODE_URL, PROVIDERS, savedGeminiMode, savedLocalEndpoints, savedLocalModel, savedMode, savedProvider, savedVisionEnabled, savedVisionModel, savedWebSearchMode, saveAiPreference, saveLocalModel, saveMode, saveVisionEnabled, saveWebSearchMode, signInChatGPT, subscribeAiPreferences, USAGE_URL } from "./ai";
 import { effectiveWebMode, nextWebSearchMode, webSearchUnavailable } from "./webSearch";
 import { getVisualNotes, listAiConversations, onStoredDataCleared, saveVisualNotes } from "./recent";
 import { capNotes, mergeStoredVisualNotes, pageOrder, renderPageImage, visibleNotes, type VisualNote } from "./visualNotes";
@@ -33,6 +33,8 @@ import { parseStudyInteraction, studyInteractionSummary, studyInteractionTranscr
 import { GEMINI_ID } from "./GeminiSettings";
 import { ROUTER_ID } from "./OpenRouterSettings";
 import { MODEL_ID } from "./CustomEndpointSettings";
+import { SentenceSplitter } from "./voice/sentences";
+import { speechText } from "./voice/speechText";
 import "./assistantActions.css";
 
 export { documentText } from "./documentText";
@@ -44,11 +46,13 @@ export interface AiContext {
   page: number;
 }
 
+type SpeechResult = ArrayLike<{ transcript: string }> & { isFinal?: boolean };
+
 type SpeechRecognitionLike = {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((event: { results: ArrayLike<SpeechResult>; resultIndex?: number }) => void) | null;
   onerror: ((event: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start(track?: MediaStreamTrack): void;
@@ -68,17 +72,36 @@ function blobToBase64(blob: Blob) {
 }
 
 function speakable(text: string) {
-  return text
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^[#>*+-]+\s*/gm, "")
-    .replace(/[*_~]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 4000);
+  return speechText(text);
 }
+
+export interface BundledCatalogEntry {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  contextTokens: number;
+  description?: string;
+  installed: boolean;
+  selected: boolean;
+}
+
+export interface HfSearchEntry {
+  id: string;
+  downloads: number;
+  size: number;
+  ollamaCompatible?: boolean;
+}
+
+export function nextConversationGeneration(current: number | null, now = Date.now()): number {
+  return (current ?? now) + 1;
+}
+
+export function hfPullBlockReason(entry: HfSearchEntry): string {
+  if (entry.ollamaCompatible === false) return "Bundled catalog model — choose it under Built-in models instead.";
+  if (entry.id.includes("/")) return "Hugging Face repository ID — Ollama needs a library model name. Use the bundled catalog instead.";
+  return "";
+}
+
 
 interface Message extends AiMessage {
   context?: AiContext;
@@ -607,7 +630,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [webNotice, setWebNotice] = useState("");
   const [endpoints, setEndpoints] = useState<LocalEndpoint[]>(() => savedLocalEndpoints());
   const [localStatuses, setLocalStatuses] = useState<LocalRuntimeStatus[]>([]);
-  const [localChoice, setLocalChoice] = useState<{ id: string; name: string; baseUrl: string; bytes: number } | null>(null);  const [offline, setOffline] = useState<OfflineRuntimeStatus | null>(null);
+  const localChoice = useSyncExternalStore(subscribeAiPreferences, savedLocalModel);
+  const [bundledModels, setBundledModels] = useState<BundledCatalogEntry[]>([]);
+  const [offline, setOffline] = useState<OfflineRuntimeStatus | null>(null);
   const [offlineBusy, setOfflineBusy] = useState(false);
   const [offlineProgress, setOfflineProgress] = useState<{ at: number; total: number; phase?: "download" | "resume" | "verify"; error?: string } | null>(null);
   const [offlineError, setOfflineError] = useState("");
@@ -622,10 +647,12 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [modelDrawer, setModelDrawer] = useState(false);
   const [hfQuery, setHfQuery] = useState("");
-  const [hfResults, setHfResults] = useState<{ id: string; downloads: number; size: number }[]>([]);
+  const [hfResults, setHfResults] = useState<HfSearchEntry[]>([]);
+  const [hfScannedAt, setHfScannedAt] = useState<number | null>(null);
   const [hfBusy, setHfBusy] = useState(false);
   const [hfNotice, setHfNotice] = useState("");
   const [voiceNotice, setVoiceNotice] = useState("");
+  const [voiceInterim, setVoiceInterim] = useState("");
   const [listening, setListening] = useState(false);
   const [microphones, setMicrophones] = useState<{ id: string; label: string }[]>([]);
   const [microphoneId, setMicrophoneId] = useState(() => readSetting(MICROPHONE_KEY) ?? "");
@@ -634,6 +661,14 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const voiceRecognition = useRef<SpeechRecognitionLike | null>(null);
   const voiceRecorder = useRef<VoiceRecording | null>(null);
   const voiceAudio = useRef<HTMLAudioElement | null>(null);
+  const voiceFinalRef = useRef("");
+  const voiceInterimRef = useRef("");
+  const speechQueue = useRef<Promise<void>>(Promise.resolve());
+  const speechToken = useRef(0);
+  const speechWarmed = useRef(false);
+  const voiceStream = useRef<{ id: string; splitter: SentenceSplitter } | null>(null);
+  const voiceStreamStarted = useRef(false);
+  const voiceHandled = useRef(false);
   const [voiceStatus, setVoiceStatus] = useState("");
   const [voiceLevel, setVoiceLevel] = useState(0);
   const [voiceSetup, setVoiceSetup] = useState(false);
@@ -732,6 +767,27 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     // Save once an answer has finished (not on every streamed word).
     if (persist && !busy) void saveAiHistory(docId, storedMessages(messages), generation);
   }, [docId, messages, busy, generation, persist]);
+  const clearChatForModel = useCallback(() => {
+    const next = nextConversationGeneration(generation);
+    forgetClearedChats(next);
+    setGeneration(next);
+    setMessages([]);
+    setInput("");
+    setWebNotice("");
+    studyRef.current = null;
+    lastAskRef.current = null;
+    streamedText.current = "";
+    voiceStream.current = null;
+    voiceStreamStarted.current = false;
+    voiceHandled.current = true;
+    if (examRef.current) { examRef.current.resolve(null); examRef.current = null; examStreamRef.current = ""; }
+    const id = busyRef.current;
+    if (id) void ai?.cancel(id);
+    preparing.current = null;
+    busyRef.current = null;
+    setBusy(null);
+  }, [ai, generation]);
+
   useEffect(() => subscribeAiPreferences(() => setEndpoints(savedLocalEndpoints())), []);
   useEffect(() => {
     if (!ai || mode !== "offline") { setLocalStatuses([]); return; }
@@ -744,6 +800,21 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const timer = window.setInterval(refresh, 30_000);
     return () => { current = false; window.clearInterval(timer); };
   }, [ai, mode, endpoints]);
+  const refreshCatalog = useCallback(async () => {
+    if (!ai?.offlineCatalog) { setBundledModels([]); return; }
+    try { setBundledModels(await ai.offlineCatalog()); }
+    catch { setBundledModels([]); }
+  }, [ai]);
+
+  useEffect(() => {
+    if (!ai || mode !== "offline" || !ai.offlineCatalog) { setBundledModels([]); return; }
+    let current = true;
+    const refresh = () => { void ai.offlineCatalog!().then(list => { if (current) setBundledModels(list); })
+      .catch(() => { if (current) setBundledModels([]); }); };
+    refresh();
+    return () => { current = false; };
+  }, [ai, mode, offline?.installed, (offline as { selectedModel?: string } | null)?.selectedModel]);
+
   useEffect(() => {
     if (!ai || mode !== "offline" || !ai.offlineStatus) { setOffline(null); return; }
     let current = true;
@@ -993,6 +1064,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       } else {
         studyRef.current = null;
         streamedText.current = "";
+        voiceStream.current = null;
+        voiceHandled.current = true;
         setMessages((list) => {
           const next = list.slice();
           const last = next[next.length - 1];
@@ -1013,18 +1086,22 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (event.type === "delta") {
         if (exam) examStreamRef.current += event.text ?? "";
         else if (study) streamedText.current += event.text ?? "";
-        else setMessages((list) => {
-          const next = list.slice();
-          const last = next[next.length - 1];
-          if (!last || last.role !== "assistant") return list;
-          next[next.length - 1] = { ...last, content: last.content + (event.text ?? "") };
-          return next;
-        });
+        else {
+          feedVoiceStream(event.id, event.text ?? "");
+          setMessages((list) => {
+            const next = list.slice();
+            const last = next[next.length - 1];
+            if (!last || last.role !== "assistant") return list;
+            next[next.length - 1] = { ...last, content: last.content + (event.text ?? "") };
+            return next;
+          });
+        }
         return;
       }
       let continued = false;
       if (event.type === "done" && exam) continued = finishExam(event.id);
       else if (event.type === "done" && study) continued = finishStudy(event.id);
+      else if (event.type === "done") flushVoiceStream(event.id);
       if (event.type === "error") {
         const tracked = lastAskRef.current;
         if (tracked?.id === event.id) {
@@ -1087,6 +1164,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     studyRef.current = null;
     lastAskRef.current = null;
     streamedText.current = "";
+    voiceStream.current = null;
+    voiceHandled.current = true;
     if (examRef.current) { examRef.current.resolve(null); examRef.current = null; examStreamRef.current = ""; }
     if (preparing.current !== busy) { void ai?.cancel(busy); return; }
     preparing.current = null;
@@ -1162,6 +1241,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const responseFormat = intent ? { kind: intent, count: studyQuestionCountFor(prompt) } : undefined;
     const id = crypto.randomUUID();
     streamedText.current = "";
+    voiceHandled.current = false;
+    voiceStream.current = voiceChatRef.current && !intent ? { id, splitter: new SentenceSplitter() } : null;
+    voiceStreamStarted.current = false;
     studyRef.current = null;
     preparing.current = id;
     busyRef.current = id;
@@ -1337,12 +1419,41 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const chooseOllamaRuntime = () => {
     setRuntimeChoice("ollama");
     writeSetting("studyguide:offline-runtime", "ollama");
+    clearChatForModel();
   };
 
   const chooseBundledRuntime = () => {
     setRuntimeChoice("bundled");
     writeSetting("studyguide:offline-runtime", "bundled");
+    clearChatForModel();
   };
+
+  const selectBundled = async (id: string) => {
+    if (!ai?.offlineSelect) return;
+    if (runtimeChoice === "bundled" && offline?.installed && (offline as { selectedModel?: string }).selectedModel === id) {
+      setModelDrawer(false);
+      return;
+    }
+    setOfflineBusy(true);
+    setOfflineError("");
+    try {
+      const result = await ai.offlineSelect(id);
+      if (!result.ok) {
+        setOfflineError(result.error || "That model couldn't be selected.");
+        return;
+      }
+      chooseBundledRuntime();
+      setModelDrawer(false);
+      await Promise.all([refreshOffline(), refreshCatalog()]);
+    } catch (error) {
+      setOfflineError(error instanceof Error ? error.message : "That model couldn't be selected.");
+    } finally { setOfflineBusy(false); }
+  };
+  const changeCloudModel = (name: string, value: string) => {
+    saveAiPreference(name, value);
+    clearChatForModel();
+  };
+
   const signIn = async () => {
     if (!ai) return;
     setSigningIn(true);
@@ -1377,12 +1488,136 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     }
     microphoneStream.current?.getTracks().forEach(track => track.stop());
     microphoneStream.current = null;
+    voiceFinalRef.current = "";
+    voiceInterimRef.current = "";
+    setVoiceInterim("");
     setVoiceListening(false);
     setVoiceLevel(0);
     setVoiceStatus("");
   };
 
+  const commitSpoken = (spoken: string) => {
+    const text = spoken.trim();
+    if (!text) return;
+    voiceTurn.current = true;
+    if (voiceChatRef.current) void send(text);
+    else appendSpoken(text);
+  };
+
+  const warmSpeech = async (kind: "asr" | "tts" | "both") => {
+    if (!ai?.speechWarm || speechWarmed.current) return;
+    speechWarmed.current = true;
+    try {
+      const result = await ai.speechWarm(kind);
+      if (!result?.ok) {
+        speechWarmed.current = false;
+        setVoiceNotice(result?.error || "Voice models couldn't be readied.");
+      }
+    } catch { speechWarmed.current = false; }
+  };
+
+  const playSpeech = async (text: string, token: number) => {
+    const clean = speakable(text);
+    if (!clean || token !== speechToken.current) return;
+    setVoiceStatus("Speaking…");
+    try {
+      const lowMemory = ((navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8) < 8;
+      const result = lowMemory ? undefined : await ai?.speakText?.(clean);
+      if (token !== speechToken.current) return;
+      if (result?.ok && result.audio) {
+        const audio = new Audio(`data:${result.mime ?? "audio/wav"};base64,${result.audio}`);
+        voiceAudio.current = audio;
+        await new Promise<void>(resolve => {
+          audio.onended = () => resolve();
+          audio.onerror = () => resolve();
+          void audio.play().catch(() => resolve());
+        });
+        if (voiceAudio.current === audio) voiceAudio.current = null;
+      } else {
+        await new Promise<void>(resolve => {
+          const utterance = new SpeechSynthesisUtterance(clean);
+          utterance.onend = () => resolve();
+          utterance.onerror = () => resolve();
+          speechSynthesis.speak(utterance);
+        });
+      }
+    } finally {
+      if (token === speechToken.current) setVoiceStatus("");
+    }
+  };
+
+  const enqueueSpeech = (text: string) => {
+    const clean = speakable(text);
+    if (!clean) return;
+    const token = speechToken.current;
+    speechQueue.current = speechQueue.current.then(() => playSpeech(clean, token)).catch(() => {});
+  };
+
+  const queueVoiceRestart = () => {
+    const token = speechToken.current;
+    speechQueue.current = speechQueue.current.then(async () => {
+      if (token === speechToken.current && voiceChatRef.current && !busyRef.current) await startVoice();
+    }).catch(() => {});
+  };
+
+  const feedVoiceStream = (id: string, delta: string) => {
+    const stream = voiceStream.current;
+    if (!stream || stream.id !== id || !voiceChatRef.current) return;
+    for (const sentence of stream.splitter.feed(delta)) {
+      if (speakable(sentence)) voiceStreamStarted.current = true;
+      enqueueSpeech(sentence);
+    }
+  };
+
+  const flushVoiceStream = (id: string) => {
+    const stream = voiceStream.current;
+    if (!stream || stream.id !== id) return;
+    voiceStream.current = null;
+    for (const sentence of stream.splitter.flush()) {
+      if (speakable(sentence)) voiceStreamStarted.current = true;
+      enqueueSpeech(sentence);
+    }
+    if (voiceStreamStarted.current) {
+      voiceHandled.current = true;
+      lastSpoken.current = [...messagesRef.current].reverse()
+        .find(message => message.role === "assistant" && message.content && !message.error)?.content ?? lastSpoken.current;
+      queueVoiceRestart();
+    }
+  };
+
+  const stopVoice = async () => {
+    speechToken.current += 1;
+    speechQueue.current = Promise.resolve();
+    voiceStream.current = null;
+    voiceStreamStarted.current = false;
+    voiceHandled.current = true;
+    releaseVoice();
+    voiceAudio.current?.pause();
+    voiceAudio.current = null;
+    speechSynthesis.cancel();
+    try { await ai?.speechStop?.(); } catch { /* The provider may already be stopped. */ }
+  };
+
   const finishVoice = async () => {
+    const recognition = voiceRecognition.current;
+    if (recognition) {
+      const spoken = (voiceFinalRef.current || voiceInterimRef.current).trim();
+      voiceFinalRef.current = "";
+      voiceInterimRef.current = "";
+      setVoiceInterim("");
+      voiceRecognition.current = null;
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      try { recognition.stop(); } catch { /* It may already have ended. */ }
+      microphoneStream.current?.getTracks().forEach(track => track.stop());
+      microphoneStream.current = null;
+      setVoiceListening(false);
+      setVoiceLevel(0);
+      setVoiceStatus("");
+      commitSpoken(spoken);
+      return;
+    }
     const recorder = voiceRecorder.current;
     if (!recorder) { setVoiceListening(false); return; }
     voiceRecorder.current = null;
@@ -1391,19 +1626,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     setVoiceStatus("Transcribing…");
     try {
       const blob = await recorder.stop();
+      if (blob.size <= 44) { setVoiceNotice("No speech was detected."); return; }
       const result = await ai?.transcribe?.(await blobToBase64(blob));
       if (!result?.ok || !result.text) {
         setVoiceNotice(result?.error || "No speech was detected.");
         return;
       }
-
-      if (voiceChatRef.current) {
-        voiceTurn.current = true;
-        void send(result.text);
-      } else {
-        voiceTurn.current = true;
-        appendSpoken(result.text);
-      }
+      commitSpoken(result.text);
     } catch (error) {
       setVoiceNotice(error instanceof Error ? error.message : "Voice input couldn't transcribe the audio.");
     } finally {
@@ -1448,14 +1677,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   };
 
   const startVoice = async (deviceId = microphoneId) => {
-    if (voiceStatus === "Transcribing…" || voiceStatus === "Speaking…") return;
+    if (voiceStatus === "Transcribing…") return;
     if (listeningRef.current) { void finishVoice(); return; }
     setVoiceNotice("");
+    void warmSpeech("asr");
     if (ai?.listen) {
       setVoiceListening(true);
       try {
         const result = await ai.listen({ model: "phone" });
-        if (result.ok && result.text) appendSpoken(result.text);
+        if (result.ok && result.text) commitSpoken(result.text);
         else if (result.error) setVoiceNotice(result.error);
       } catch (error) {
         setVoiceNotice(error instanceof Error && error.message
@@ -1490,15 +1720,26 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       })));
       const recognition = new Recognition();
       recognition.lang = navigator.language || "en-US";
-      recognition.continuous = false;
-      recognition.interimResults = false;
+      recognition.continuous = true;
+      recognition.interimResults = true;
       const finish = () => {
-        if (voiceRecognition.current === recognition) releaseVoice();
+        if (voiceRecognition.current === recognition) void finishVoice();
       };
       recognition.onresult = event => {
-        const spoken = event.results[0]?.[0]?.transcript ?? "";
-        if (spoken) appendSpoken(spoken);
-        finish();
+        let finalText = "";
+        let interimText = "";
+        for (let i = 0; i < event.results.length; i += 1) {
+          const result = event.results[i];
+          const text = result[0]?.transcript ?? "";
+          if (result.isFinal) finalText += `${text} `;
+          else if (text) interimText += `${text} `;
+        }
+        voiceInterimRef.current = interimText.trim();
+        setVoiceInterim(voiceInterimRef.current);
+        if (finalText.trim()) {
+          voiceFinalRef.current = finalText.trim();
+          finish();
+        }
       };
       recognition.onerror = event => {
         setVoiceNotice(event.error === "not-allowed"
@@ -1548,34 +1789,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     }
   };
 
-  const speakReply = async (text: string) => {
-    const clean = speakable(text);
-    if (!clean) return;
-    setVoiceStatus("Speaking…");
-    try {
-      const lowMemory = ((navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8) < 8;
-      const result = lowMemory ? undefined : await ai?.speakText?.(clean);
-      if (result?.ok && result.audio) {
-        const audio = new Audio(`data:${result.mime ?? "audio/wav"};base64,${result.audio}`);
-        voiceAudio.current = audio;
-        await new Promise<void>(resolve => {
-          audio.onended = () => resolve();
-          audio.onerror = () => resolve();
-          void audio.play().catch(() => resolve());
-        });
-        voiceAudio.current = null;
-      } else {
-        await new Promise<void>(resolve => {
-          const utterance = new SpeechSynthesisUtterance(clean);
-          utterance.onend = () => resolve();
-          utterance.onerror = () => resolve();
-          speechSynthesis.speak(utterance);
-        });
-      }
-    } finally {
-      setVoiceStatus("");
-    }
-    if (voiceChatRef.current) window.setTimeout(() => { void startVoice(); }, 400);
+  const speakReply = (text: string) => {
+    enqueueSpeech(text);
+    return speechQueue.current;
   };
 
   const toggleVoiceChat = async () => {
@@ -1584,10 +1800,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       voiceChatRef.current = false;
       voiceTurn.current = false;
       writeSetting(VOICE_CHAT_KEY, "");
-      releaseVoice();
-      voiceAudio.current?.pause();
-      voiceAudio.current = null;
-      speechSynthesis.cancel();
+      void stopVoice();
       return;
     }
     const status = await ai?.speechStatus?.();
@@ -1596,6 +1809,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       setVoiceNotice("Download the offline voice models for voice conversation.");
       return;
     }
+    await warmSpeech("both");
     setVoiceChat(true);
     voiceChatRef.current = true;
     voiceTurn.current = false;
@@ -1611,20 +1825,28 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   useEffect(() => {
     if (busy || !ready || !voiceTurn.current) return;
     const last = [...messages].reverse().find(message => message.role === "assistant" && message.content && !message.error);
+    if (voiceHandled.current) {
+      voiceHandled.current = false;
+      voiceTurn.current = false;
+      lastSpoken.current = last?.content ?? "";
+      return;
+    }
     if (last && last.content !== lastSpoken.current) {
       lastSpoken.current = last.content;
       voiceTurn.current = false;
-      void speakReply(last.content);
+      enqueueSpeech(last.content);
     }
   }, [busy, messages, voiceChat, ready]);
 
   useEffect(() => () => {
+    speechToken.current += 1;
     voiceRecorder.current?.cancel();
     voiceRecognition.current?.stop();
     microphoneStream.current?.getTracks().forEach(track => track.stop());
     voiceAudio.current?.pause();
     speechSynthesis.cancel();
-  }, []);
+    void ai?.speechStop?.().catch(() => {});
+  }, [ai]);
 
   const scanModels = async () => {
     if (!ai?.hfScan) return;
@@ -1632,12 +1854,14 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     setHfNotice("");
     try {
       const result = await ai.hfScan(hfQuery.trim() || "chat", 4_000_000_000);
-      if (result.ok) setHfResults(result.models ?? []);
-      else setHfNotice(result.error || "Couldn't check for models.");
+      if (result.ok) {
+        setHfResults((result.models ?? []) as HfSearchEntry[]);
+        setHfScannedAt(Date.now());
+      } else setHfNotice(result.error || "Couldn't check for models.");
     } finally { setHfBusy(false); }
   };
 
-  const pullModel = async (id: string) => {
+  const pullModel = async (id: string, ollama = true) => {
     if (!ai?.hfPull) return;
     setHfBusy(true);
     setHfNotice("");
@@ -1645,6 +1869,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       const result = await ai.hfPull(id);
       setHfNotice(result.ok ? `${id} is ready.` : result.error || "Couldn't download that model.");
       if (result.ok) {
+        if (ollama) { chooseOllamaRuntime(); clearChatForModel(); }
         const refreshed = await ai.localStatus(endpoints);
         setLocalStatuses(refreshed);
       }
@@ -1686,7 +1911,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       <header className="ai-head">
         <div className="ai-title"><Icon name="sparkle" size={16} /> Course AI Study Assistant</div>
         {ai && mode === "online" && <select className="ai-provider" aria-label="AI provider" value={provider} disabled={!!busy}
-          onChange={event => saveAiPreference("studyguide:ai-provider", event.target.value)}>
+          onChange={event => changeCloudModel("studyguide:ai-provider", event.target.value)}>
           {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>}
         <div className="ai-head-actions">
@@ -1903,8 +2128,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
                   {Array.from({ length: 7 }, (_, index) => <span key={index} style={{ animationDelay: `${index * 0.08}s` }} />)}
                 </div>
               )}
-              <span className="voice-status" role="status" aria-live="polite">
-                {voiceStatus || (listening ? "Listening…" : voiceChat ? "Voice chat" : "Voice input")}
+              <span className={`voice-status${voiceInterim ? " interim" : ""}`} role="status" aria-live="polite">
+                {voiceInterim || voiceStatus || (listening ? "Listening…" : voiceChat ? "Voice chat" : "Voice input")}
               </span>
               {voiceDownload ? (
                 <span className="voice-progress">
@@ -1978,7 +2203,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         {ready && mode === "online" && (
           <div className="ai-meta">
             {askProvider === "gemini" || askProvider === "openrouter" || askProvider === "custom" ? <button className="link small router-model-link" title={model} onClick={onSettings}>{model}</button> :
-            <select value={model} onChange={(e) => saveAiPreference(modelKey, e.target.value)} aria-label="Model">
+            <select value={model} onChange={(e) => changeCloudModel(modelKey, e.target.value)} aria-label="Model">
               {(askProvider === "chatgpt" ? models : askProvider === "agy" ? agyModels : CLAUDE_MODELS).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>}
             {askProvider === "chatgpt" ? (
@@ -2007,7 +2232,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }} />, document.body)}
       {modelDrawer && createPortal(<Modal title="Models" onClose={() => { setModelDrawer(false); setBrowseOpen(false); }}>
         <div className="model-drawer">
-          <p className="fine">Recommended for this device</p>
+          <p className="fine">Fixed suggestions · Ollama library IDs</p>
           <div className="model-grid">
             {recommended.map(entry => (
               <div key={entry.id} className="model-tile">
@@ -2016,17 +2241,24 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               </div>
             ))}
           </div>
-          <p className="fine">On this device</p>
+          <p className="fine">Built-in models</p>
           <div className="model-grid">
-            {mode === "offline" && offline?.model && (
-              <button className={`model-tile ${runtimeChoice === "bundled" && offline.installed ? "active" : ""}`}
-                onClick={() => { chooseBundledRuntime(); setModelDrawer(false); }}>
-                <strong>{offline.model.name}</strong>
-                <small>Built-in {offline.installed ? "� installed" : "� not installed"}</small>
+            {bundledModels.map(entry => (
+              <button key={entry.id} className={`model-tile ${entry.selected && runtimeChoice === "bundled" ? "active" : ""}`}
+                disabled={offlineBusy} onClick={() => void selectBundled(entry.id)}>
+                <strong>{entry.name}</strong>
+                <small>{entry.installed ? "Installed" : `${(entry.sizeBytes / 1_000_000_000).toFixed(1)} GB`}{entry.selected ? " · Selected" : ""}</small>
+                {entry.description && <small>{entry.description}</small>}
               </button>
-            )}            {availableLocal.map(entry => (
-              <button key={`${entry.baseUrl}:${entry.id}`} className={`model-tile ${localModel?.id === entry.id ? "active" : ""}`}
-                onClick={() => { setLocalChoice({ id: entry.id, name: entry.name, baseUrl: entry.baseUrl, bytes: entry.bytes }); setModelDrawer(false); }}>
+            ))}
+            {availableLocal.map(entry => (
+              <button key={`${entry.baseUrl}:${entry.id}`}
+                className={`model-tile ${runtimeChoice === "ollama" && localModel?.id === entry.id && localModel?.baseUrl === entry.baseUrl ? "active" : ""}`}
+                onClick={() => {
+                  saveLocalModel({ id: entry.id, name: entry.name, baseUrl: entry.baseUrl, bytes: entry.bytes });
+                  chooseOllamaRuntime();
+                  setModelDrawer(false);
+                }}>
                 <strong>{entry.name}</strong><small>{entry.source} · {(entry.bytes / 1_000_000_000).toFixed(1)} GB</small>
               </button>
             ))}
@@ -2037,19 +2269,22 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               <input aria-label="Search models" placeholder="Search models" value={hfQuery} onChange={event => setHfQuery(event.target.value)} />
               <button className="btn ghost" disabled={hfBusy} onClick={() => void scanModels()}>{hfBusy ? "Scanning…" : "Scan for models"}</button>
             </div>
+            {hfScannedAt && <p className="fine">live · {new Date(hfScannedAt).toLocaleTimeString()}</p>}
             <div className="model-results">
-              {hfResults.map(entry => (
-                <div key={entry.id} className="model-result">
+              {hfResults.map(entry => {
+                const reason = hfPullBlockReason(entry);
+                return <div key={entry.id} className="model-result">
                   <span>{entry.id}</span>
-                  <button className="link small" disabled={hfBusy} onClick={() => void pullModel(entry.id)}>Download</button>
-                </div>
-              ))}
+                  {reason && <small className="model-reason">{reason}</small>}
+                  <button className="link small" disabled={hfBusy || !!reason} title={reason || "Download"} onClick={() => void pullModel(entry.id, !reason)}>Download</button>
+                </div>;
+              })}
             </div>
           </>}
           {mode === "online" && <>
             <p className="fine">Cloud provider</p>
             <div className="model-search">
-              <select aria-label="Cloud provider" value={provider} onChange={event => saveAiPreference("studyguide:ai-provider", event.target.value)}>
+              <select aria-label="Cloud provider" value={provider} onChange={event => changeCloudModel("studyguide:ai-provider", event.target.value)}>
                 {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               </select>
               {(provider === "openrouter" || provider === "gemini" || provider === "custom") && <>
