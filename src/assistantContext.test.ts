@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   WIKI_QUESTION_CHARS,
   buildStudyInteraction,
+  clearDocumentIndexCache,
   clearDocumentWikiCache,
+  getCachedDocumentIndex,
   getDocumentWiki,
   isCorrectAnswer,
   isStudyInteractionKind,
   localStudyInteraction,
   parseStudyInteraction,
   retrieveDocumentContext,
+  retrieveIndexedContextOr,
+  retrieveIndexedDocumentContext,
   scrambleWord,
   studyInteractionSummary,
   studyInteractionTranscript,
@@ -23,7 +27,7 @@ const text = [
 
 const input = { docId: "bio", name: "Biology Notes", text, pageCount: 3 };
 
-beforeEach(() => clearDocumentWikiCache());
+beforeEach(() => { clearDocumentWikiCache(); clearDocumentIndexCache(); });
 
 describe("cached document wiki", () => {
   it("reuses one wiki for the same document text", () => {
@@ -53,6 +57,27 @@ describe("cached document wiki", () => {
     for (const citation of context.citations) {
       expect(context.text).toContain(`[Page ${citation.page}]\n${citation.snippet}`);
     }
+  });
+});
+
+describe("indexed document context", () => {
+  it("builds a bounded evidence pack and prefers the selected page", () => {
+    const context = retrieveIndexedDocumentContext(input, "chlorophyll photosynthesis glucose", { maxChars: 500, pages: [3] });
+    expect(context.text.length).toBeLessThanOrEqual(500);
+    expect(context.text).toMatch(/\[Page \d+\]\n/);
+    expect(context.pages).toContain(3);
+  });
+
+  it("caches the index the background build can hand to chat", () => {
+    expect(getCachedDocumentIndex(input)).toBeNull();
+    const context = retrieveIndexedDocumentContext(input, "mitochondria respiration", { maxChars: 200 });
+    expect(getCachedDocumentIndex(input)).not.toBeNull();
+    expect(context.tokens).toBeGreaterThan(0);
+    expect(context.chunks).toBeGreaterThan(0);
+  });
+
+  it("falls back to the wiki/text path when no index is available", () => {
+    expect(retrieveIndexedContextOr(null, "anything", { maxChars: 100 }, () => "fallback text")).toBe("fallback text");
   });
 });
 

@@ -109,6 +109,9 @@ check("chatRequest strips responseFormat and appends exam, score, web and image 
   assert.match(request.instructions, /examination paper/i);
   assert.match(request.instructions, /Return exactly 6 questions/);
   assert.match(request.instructions, /objective.*theory.*practical/i);
+  assert.match(request.instructions, /Omit the blueprint and section counts/);
+  assert.match(request.instructions, /app derives them from your questions/);
+  assert.doesNotMatch(request.instructions, /"blueprint"\s*:/);
   assert.match(request.instructions, /correctIndex/);
   assert.match(request.instructions, /banned MCQ phrases/i);
   assert.match(request.instructions, /Bloom mix/);
@@ -333,7 +336,12 @@ check("tolerates realistic model output and keeps warnings in review notes", () 
 check("enforces mode blueprints while deriving question counts and totals from the paper", () => {
   badPaper(paperFor([question("mcq", 1, 1), question("essay", 2, 50)], { mode: "quiz", examType: "standard", blueprint: { objective: 1, theory: 1, practical: 0 } }), { mode: "quiz", examType: "standard" }, /cannot include essay/, "quiz with essay");
   badPaper(paperFor(objectives(5), { mode: "exam", examType: "standard", blueprint: { objective: 5, theory: 0, practical: 0 } }), { mode: "exam", examType: "standard" }, /blend objective and theory/, "unblended standard");
-  badPaper(paperFor(objectives(3), { mode: "quiz", examType: "standard", blueprint: { objective: 2, theory: 0, practical: 0 } }), { mode: "quiz", examType: "standard" }, /blueprint count/, "blueprint mismatch");
+  const misdeclared = okPaper(paperFor(objectives(3), { mode: "quiz", examType: "standard", blueprint: { objective: 2, theory: 0, practical: 0 } }), { mode: "quiz", examType: "standard" }, "blueprint mismatch");
+  assert.deepEqual(misdeclared.blueprint, { objective: 3, theory: 0, practical: 0 });
+  assert.ok(misdeclared.reviewNotes.some(note => /blueprint/i.test(note)));
+  const missing = okPaper(paperFor([question("mcq", 1, 1), question("theory", 2, 10)], { mode: "exam", examType: "standard", blueprint: undefined, totalMarks: undefined }), { mode: "exam", examType: "standard" }, "missing blueprint");
+  assert.deepEqual(missing.blueprint, { objective: 1, theory: 1, practical: 0 });
+  assert.equal(missing.totalMarks, 11);
   assert.equal(okPaper(paperFor(objectives(3), { mode: "quiz", examType: "standard", totalMarks: 2 }), { mode: "quiz", examType: "standard" }, "total mismatch").totalMarks, 3);
   assert.equal(okPaper(paperFor(objectives(2), { mode: "exam", examType: "basic" }), { mode: "exam", examType: "basic" }, "basic below minimum").questions.length, 2);
   assert.match(evaluateBlueprint({ mode: "exam", examType: "basic", questions: objectives(16), blueprint: { objective: 16, theory: 0, practical: 0 } }).error ?? "", /5–15 questions/);

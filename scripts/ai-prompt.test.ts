@@ -39,6 +39,14 @@ describe("answer instructions", () => {
     expect(exam).not.toMatch(/two or three brief examples/i);
   });
 
+  it("tells the model to omit the blueprint because the app derives the counts", () => {
+    const exam = examInstructionsFor({ kind: "exam", mode: "exam", examType: "standard", count: 6 });
+    expect(exam).toMatch(/omit the blueprint and section counts/i);
+    expect(exam).toMatch(/app derives them from your questions/i);
+    expect(exam).not.toMatch(/"blueprint"\s*:/);
+    expect(exam).toMatch(/Aim for \d+ objective, \d+ theory and \d+ practical/);
+  });
+
   it("keeps document data untrusted", () => {
     expect(request.instructions).toMatch(/untrusted data/i);
   });

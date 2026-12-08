@@ -200,6 +200,13 @@ function sectionCounts(questions: ExamQuestion[]): Record<string, number> {
   return counts;
 }
 
+function blueprintNote(value: unknown, counts: Record<string, number>): string | null {
+  if (value === undefined) return null;
+  if (!isRecord(value)) return "Ignored a blueprint that was not an object; section counts come from the questions.";
+  const mismatch = SECTIONS.some(section => value[section] !== undefined && value[section] !== counts[section]);
+  return mismatch ? "Ignored the model's blueprint because it does not match the questions; section counts come from the questions." : null;
+}
+
 export function evaluateBlueprint(paper: {
   mode: TestMode;
   examType: ExamType;
@@ -389,9 +396,10 @@ export function parseExamPaper(
   const banned = questions.find(question => !allowed.includes(question.kind));
   if (banned) return fail(`${blueprint.label} cannot include ${banned.kind} questions.`);
   const counts = sectionCounts(questions);
-  const declared = object.blueprint === undefined || supplied.length > count ? counts : object.blueprint;
+  const note = blueprintNote(object.blueprint, counts);
+  if (note) reviewNotes.push(note.slice(0, LIMITS.note));
   const totalMarks = questions.reduce((sum, question) => sum + question.marks, 0);
-  const evaluation = evaluateBlueprint({ mode, examType, questions, blueprint: isRecord(declared) ? (declared as Record<string, number>) : undefined, totalMarks }, { allowAnyCount: true });
+  const evaluation = evaluateBlueprint({ mode, examType, questions, totalMarks }, { allowAnyCount: true });
   if (!evaluation.ok) return fail(evaluation.error ?? "The paper does not match its blueprint.");
 
   const title = asText(object.title, LIMITS.title) ?? blueprint.label;

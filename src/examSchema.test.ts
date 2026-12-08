@@ -180,12 +180,33 @@ describe("parseExamPaper", () => {
   it("enforces blueprint and mode rules", () => {
     expect(parseExamPaper(paper([question("mcq", 1, 1), question("essay", 2, 50)], { mode: "quiz" }), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/cannot include essay/) });
     expect(parseExamPaper(paper(objectives(5), { mode: "exam" }), expectedStandard)).toMatchObject({ ok: false, error: expect.stringMatching(/blend objective and theory/) });
-    expect(parseExamPaper(paper(objectives(3), { blueprint: { objective: 2, theory: 0, practical: 0 } }), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/blueprint count/) });
+    const misdeclared = parseValid(paper(objectives(3), { blueprint: { objective: 2, theory: 0, practical: 0 } }), expectedQuiz);
+    expect(misdeclared.blueprint).toEqual({ objective: 3, theory: 0, practical: 0 });
+    expect(misdeclared.reviewNotes.some(note => /blueprint/i.test(note))).toBe(true);
     expect(parseValid(paper(objectives(3), { totalMarks: 2 }), expectedQuiz).totalMarks).toBe(3);
     expect(parseValid(paper(objectives(2), { mode: "exam", examType: "basic" }), expectedBasic).questions).toHaveLength(2);
     expect(parseExamPaper(paper(objectives(2)), expectedStandard)).toMatchObject({ ok: false, error: expect.stringMatching(/Expected exam mode/) });
     expect(evaluateBlueprint({ mode: "exam", examType: "basic", questions: objectives(16) as never }).ok).toBe(false);
     expect(evaluateBlueprint({ mode: "quiz", examType: "standard", questions: [] as never })).toMatchObject({ ok: false });
+  });
+
+  it("derives section counts from the questions whether or not a blueprint is supplied", () => {
+    const missing = parseValid(paper([question("mcq", 1, 1), question("theory", 2, 10)], {
+      mode: "exam", examType: "standard", blueprint: undefined, totalMarks: undefined,
+    }), expectedStandard);
+    expect(missing.blueprint).toEqual({ objective: 1, theory: 1, practical: 0 });
+    expect(missing.totalMarks).toBe(11);
+
+    const wrong = parseValid(paper(objectives(3), { blueprint: { objective: 1, theory: 1, practical: 1 } }), expectedQuiz);
+    expect(wrong.blueprint).toEqual({ objective: 3, theory: 0, practical: 0 });
+    expect(wrong.reviewNotes.some(note => /blueprint/i.test(note))).toBe(true);
+
+    const unreadable = parseValid(paper(objectives(2), { blueprint: "not an object" }), expectedQuiz);
+    expect(unreadable.blueprint).toEqual({ objective: 2, theory: 0, practical: 0 });
+    expect(unreadable.reviewNotes.some(note => /blueprint/i.test(note))).toBe(true);
+
+    const matching = parseValid(paper(objectives(2)), expectedQuiz);
+    expect(matching.reviewNotes).toEqual([]);
   });
 
   it("caps long text fields", () => {

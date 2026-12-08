@@ -27,7 +27,16 @@ import { documentText, MAX_DOC_CHARS, pagesFromDocumentText } from "./documentTe
 import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
 import { useOutsideClose } from "./useOutsideClose";
 import { InteractiveStudyCard } from "./InteractiveStudyCard";
-import { retrieveDocumentContext, WIKI_QUESTION_CHARS } from "./assistantContext";
+import {
+  cacheDocumentIndex,
+  getCachedDocumentIndex,
+  getDocumentIndexFor,
+  retrieveDocumentContext,
+  retrieveIndexedContextOr,
+  WIKI_QUESTION_CHARS,
+} from "./assistantContext";
+import { documentIndexFingerprint, type DocumentIndex } from "./documentIndex";
+import { getDocumentIndex, saveDocumentIndex } from "./documentIndexStore";
 import { detectStudyIntent, questionCountFor } from "./studyIntent";
 import { parseStudyInteraction, studyInteractionSummary, studyInteractionTranscript, type StudyActivityState, type StudyInteraction, type StudyInteractionKind } from "./studyInteractionSchema";
 import { GEMINI_ID } from "./GeminiSettings";
@@ -437,6 +446,36 @@ export const MAX_HISTORY_TURNS = 12;
 export const MAX_HISTORY_TURN_CHARS = 2_000;
 export const MAX_TRANSCRIPT_CHARS = 2_000;
 export const MAX_HIGHLIGHT_CHARS = 12_000;
+/** Evidence packs for exam generation: cloud models get the wiki budget, local ones leave room for output. */
+export const EXAM_CONTEXT_CHARS = WIKI_QUESTION_CHARS;
+export const OFFLINE_EXAM_CONTEXT_CHARS = 16_000;
+export const OFFLINE_EXAM_CONTEXT_TOKENS = 8192;
+
+type IdleWindow = Window & {
+  requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number;
+  cancelIdleCallback?: (handle: number) => void;
+};
+
+/**
+ * Runs document-index work off the render path. Returns a cancel function so a document switch
+ * (or unmount) stops a queued build before it starts.
+ */
+export function scheduleBackground(work: () => void, delay = 0): () => void {
+  const view = typeof window === "undefined" ? null : window as IdleWindow;
+  if (view?.requestIdleCallback && delay <= 0) {
+    const handle = view.requestIdleCallback(work, { timeout: 2_000 });
+    return () => view.cancelIdleCallback?.(handle);
+  }
+  const handle: number | ReturnType<typeof setTimeout> = view ? view.setTimeout(work, delay) : setTimeout(work, delay);
+  return () => clearTimeout(handle);
+}
+
+/** Returns a usable index for a document version, or null when the background build has not landed. */
+function readyIndex(input: Parameters<typeof getCachedDocumentIndex>[0]): DocumentIndex | null {
+  return getCachedDocumentIndex(input);
+}
+
+interface StoredIndexRecord { index?: DocumentIndex | null; generation?: number }
 
 function cap(text: string, limit: number): string {
   return text.length > limit ? text.slice(0, limit) : text;
@@ -988,6 +1027,38 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     return () => { current = false; };
   }, [pdf, context]);
 
+  // Build or load the document index in the background. Rendering never waits for it.
+  useEffect(() => {
+    let cancelled = false;
+    const cancel = scheduleBackground(() => {
+      void (async () => {
+        try {
+          const extracted = await documentText(pdf);
+          if (cancelled || !extracted.text.trim()) return;
+          const input = { docId, name: docName, pageCount: pdf.numPages, text: extracted.text };
+          if (getCachedDocumentIndex(input)) return;
+          let stored: StoredIndexRecord | null = null;
+          try { stored = (await getDocumentIndex(docId)) as unknown as StoredIndexRecord | null; }
+          catch { stored = null; }
+          if (cancelled) return;
+          const saved = stored?.index ?? null;
+          const fingerprint = documentIndexFingerprint(extracted.text);
+          if (saved && saved.docId === docId && saved.pageCount === pdf.numPages
+            && saved.fingerprint === fingerprint
+            && Array.isArray(saved.chunks) && saved.chunks.length > 0) {
+            cacheDocumentIndex(input, saved);
+            return;
+          }
+          const built = getDocumentIndexFor(input);
+          if (!cancelled) await saveDocumentIndex(docId, built, stored?.generation ?? 0);
+        } catch {
+          /* Indexing is best effort: chat and exam generation fall back to the wiki/text path. */
+        }
+      })();
+    });
+    return () => { cancelled = true; cancel(); };
+  }, [docId, docName, pdf]);
+
   // ChatGPT's model list depends on the signed-in account.
   const chatgptConnected = !!status?.chatgpt.connected;
   const connected = {
@@ -1090,17 +1161,24 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const generateTestPaper = useCallback(async (request: TestGenerationRequest): Promise<ExamPaper> => {
     if (!ai || !ready) throw new Error("Ask AI isn't connected.");
     const extracted = await documentText(pdf);
-    const text = pagesFromDocumentText(extracted.text, request.pages);
+    const scope = request.pages?.length ? ` from pages ${request.pages.join(", ")}` : " from this document";
+    const prompt = `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Return a single JSON paper object and nothing else.`;
+    const wikiInput = { docId, name: docName, pageCount: pdf.numPages, text: extracted.text };
+    const examIndex = readyIndex(wikiInput);
+    const text = retrieveIndexedContextOr(examIndex, prompt, {
+      maxChars: mode === "offline" ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS,
+      pages: request.pages ?? undefined,
+      strictPages: !!request.pages?.length,
+    }, () => pagesFromDocumentText(extracted.text, request.pages));
     if (!text.trim()) throw new Error("No searchable text was found in the selected pages.");
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model,
+      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined,
       document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat },
       webSearch: { mode: effectiveWebModeValue, query: `${request.mode} ${request.examType} paper` },
     };
-    const scope = request.pages?.length ? ` from pages ${request.pages.join(", ")}` : " from this document";
-    const messages: AiMessage[] = [{ role: "user", content:
-      `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Return a single JSON paper object and nothing else.` }];
+    const messages: AiMessage[] = [{ role: "user", content: prompt }];
     examErrorRef.current = "";
     return new Promise<ExamPaper>((resolve, reject) => runExamAsk({
       id: crypto.randomUUID(), phase: "paper", attempts: 0,
@@ -1111,7 +1189,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         else reject(new Error(examErrorRef.current || "The model could not produce a usable paper."));
       },
     }));
-  }, [ai, ready, pdf, askProvider, model, docName, effectiveWebModeValue, runExamAsk]);
+  }, [ai, ready, pdf, askProvider, model, docId, docName, mode, effectiveWebModeValue, runExamAsk]);
 
   const scoreExamItem = useCallback(async (request: TestScoreRequest): Promise<ScoreResult | null> => {
     if (!ai || !ready) return null;
@@ -1121,13 +1199,21 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const extracted = await documentText(pdf);
     const typed = typeof request.answer === "string" ? request.answer
       : request.answer && typeof request.answer === "object" && "text" in request.answer ? request.answer.text ?? "" : "";
-    const messages: AiMessage[] = [{ role: "user", content:
-      `Mark this answer out of ${rubric.total} using these criteria: ${rubric.criteria.map(criterion => `${criterion.label} (${criterion.max}): ${criterion.description}`).join(" | ")}.\nQuestion: ${request.question.prompt}\nSource page: ${request.question.page}\nAnswer: ${typed || "(image only)"}\nReturn JSON with criteria, total, confidence, needsReview and a short note.` }];
+    const prompt = `Mark this answer out of ${rubric.total} using these criteria: ${rubric.criteria.map(criterion => `${criterion.label} (${criterion.max}): ${criterion.description}`).join(" | ")}.\nQuestion: ${request.question.prompt}\nSource page: ${request.question.page}\nAnswer: ${typed || "(image only)"}\nReturn JSON with criteria, total, confidence, needsReview and a short note.`;
+    const messages: AiMessage[] = [{ role: "user", content: prompt }];
+    const wikiInput = { docId, name: docName, pageCount: pdf.numPages, text: extracted.text };
+    const scoreIndex = readyIndex(wikiInput);
+    const text = retrieveIndexedContextOr(scoreIndex, prompt, {
+      maxChars: mode === "offline" ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS,
+      pages: [request.question.page],
+      strictPages: true,
+    }, () => extracted.text);
     const imageCapable = imageScoringSupportedFor(mode, askProvider);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model,
+      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined,
       image: imageCapable ? request.image : undefined,
-      document: { name: docName, ...extracted, responseFormat },
+      document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat },
       webSearch: { mode: effectiveWebModeValue, query: "" },
     };
     return new Promise<ScoreResult | null>(resolve => runExamAsk({
@@ -1136,7 +1222,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       options, messages, questionId: request.question.id, rubricId,
       resolve: value => resolve(value && "criterionScores" in value ? value : null),
     }));
-  }, [ai, ready, pdf, askProvider, model, docName, effectiveWebModeValue, mode, runExamAsk]);
+  }, [ai, ready, pdf, askProvider, model, docId, docName, effectiveWebModeValue, mode, runExamAsk]);
 
   const continueTestInAskAI = useCallback((handoff: TestHandoff) => {
     testHandoffRef.current = { seed: handoff.seed, transcript: handoff.transcript };
@@ -1382,12 +1468,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         docId, name: docName, pageCount: pdf.numPages,
         text: turnContext?.text?.trim() ? `[Page ${turnContext.page}]\n${turnContext.text}` : currentDocument.text,
       };
-      const retrieved = singleDocument && currentDocument.text.trim()
-        ? retrieveDocumentContext(wikiInput, prompt, WIKI_QUESTION_CHARS) : null;
+      const chatIndex = singleDocument && currentDocument.text.trim() ? readyIndex(wikiInput) : null;
+      const retrievedText = singleDocument && currentDocument.text.trim()
+        ? retrieveIndexedContextOr(chatIndex, prompt, { maxChars: WIKI_QUESTION_CHARS },
+            () => retrieveDocumentContext(wikiInput, prompt, WIKI_QUESTION_CHARS).text)
+        : "";
       setSuggestions(suggestionsFor(currentDocument.text, turnContext ?? null, prompt));
 
       let document = currentDocument;
-      if (singleDocument && retrieved && retrieved.text.trim()) document = { ...currentDocument, text: retrieved.text };
+      if (retrievedText.trim()) document = { ...currentDocument, text: retrievedText };
       if (others.length && mode === "offline" && ai?.localRoute && localModel) {
         const routed = await ai.localRoute({ baseUrl: localModel.baseUrl, model: localModel.id, question: prompt,
           documents: others.map(item => ({ id: item.id, name: item.name })) });

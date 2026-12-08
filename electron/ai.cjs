@@ -588,6 +588,7 @@ function validRequest(req) {
     && (req.provider !== "local" || (typeof req.baseUrl === "string" && isLoopback(req.baseUrl) && req.model.trim().length > 0))
     && (req.bytes === undefined || (Number.isFinite(req.bytes) && req.bytes >= 0))
     && (req.maxOutputTokens === undefined || validOutputTokens(req.maxOutputTokens))
+    && (req.contextTokens === undefined || (Number.isSafeInteger(req.contextTokens) && req.contextTokens >= 1024 && req.contextTokens <= 1_000_000))
     && (req.image === undefined || (typeof req.image === "string" && req.image.length < MAX_IMAGE_CHARS && IMAGE_DATA_URL.test(req.image)))
     && (req.webSearch === undefined || (req.webSearch && ["off", "endpoint", "native"].includes(req.webSearch.mode)
       && (req.webSearch.query === undefined || (typeof req.webSearch.query === "string" && req.webSearch.query.length <= 500))))
@@ -996,7 +997,7 @@ function register(handle, send, { confirmLocal } = {}) {
     const emit = (text) => send("studyguide:ai-event", { id: req.id, type: "delta", text });
     const selected = { chatgpt: askChatGPT, claude: askClaude, agy: agy.ask, gemini: gemini.ask, openrouter: openRouter.ask, custom: customEndpoint.ask,
       local: (input, emit, signal) => local.ask({ baseUrl: req.baseUrl, model: input.model, bytes: req.bytes, document: input.document,
-        messages: input.messages, contextTokens: req.contextTokens, maxOutputTokens: input.maxOutputTokens }, emit, signal),
+        messages: input.messages, contextTokens: input.contextTokens, maxOutputTokens: input.maxOutputTokens }, emit, signal),
       bundled: async (input, emit, signal) => {
         const runtime = await ensureOfflineRuntime(input.model);
         const model = runtime.source === "ollama" ? runtime.model : (input.model || runtime.model);
@@ -1035,7 +1036,7 @@ function register(handle, send, { confirmLocal } = {}) {
         + ` inputChars=${JSON.stringify({ document, messages }).length} maxOutputTokens=${req.maxOutputTokens ?? "default"}`);
       notice("Preparing context / loading model…");
       return guarded({ model: req.model, document, messages, image: req.image, webSearch: native,
-        maxOutputTokens: req.maxOutputTokens }, emit, controller.signal);
+        maxOutputTokens: req.maxOutputTokens, contextTokens: req.contextTokens }, emit, controller.signal);
     })()
       .then(() => send("studyguide:ai-event", { id: req.id, type: "done" }))
       .catch((e) => send("studyguide:ai-event", controller.signal.aborted ? { id: req.id, type: "done" }

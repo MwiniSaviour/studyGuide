@@ -6,6 +6,11 @@ import {
   type StudyWiki,
   type StudyWikiInput,
 } from "./studyWiki";
+import {
+  buildDocumentIndex,
+  retrieveIndexedContext,
+  type DocumentIndex,
+} from "./documentIndex";
 import type {
   DefinitionItem,
   FillQuestion,
@@ -61,6 +66,80 @@ export function getDocumentWiki(input: StudyWikiInput): StudyWiki {
 
 export function clearDocumentWikiCache() {
   wikiCache.clear();
+}
+
+const INDEX_CACHE_LIMIT = 4;
+const indexCache = new Map<string, DocumentIndex>();
+
+function touchIndex(key: string, index: DocumentIndex): DocumentIndex {
+  indexCache.delete(key);
+  indexCache.set(key, index);
+  while (indexCache.size > INDEX_CACHE_LIMIT) {
+    const oldest = indexCache.keys().next().value;
+    if (oldest === undefined) break;
+    indexCache.delete(oldest);
+  }
+  return index;
+}
+
+/** Returns the cached index for this document version, or null while the background build is pending. */
+export function getCachedDocumentIndex(input: StudyWikiInput): DocumentIndex | null {
+  const key = cacheKey(input);
+  const hit = indexCache.get(key);
+  return hit ? touchIndex(key, hit) : null;
+}
+
+/** Stores an index built elsewhere (for example loaded from IndexedDB) under this document version. */
+export function cacheDocumentIndex(input: StudyWikiInput, index: DocumentIndex): DocumentIndex {
+  return touchIndex(cacheKey(input), index);
+}
+
+/** Builds the deterministic index on demand; chat and exam paths use it when a background build is not ready. */
+export function getDocumentIndexFor(input: StudyWikiInput): DocumentIndex {
+  return getCachedDocumentIndex(input)
+    ?? cacheDocumentIndex(input, buildDocumentIndex({ docId: input.docId, text: input.text, pageCount: input.pageCount }));
+}
+
+export function clearDocumentIndexCache() {
+  indexCache.clear();
+}
+
+/** A token-bounded evidence pack from the index, with selected pages preferred. */
+export function retrieveIndexedDocumentContext(
+  input: StudyWikiInput,
+  query: string,
+  options: { maxChars?: number; pages?: number[]; strictPages?: boolean } = {},
+): ReturnType<typeof retrieveIndexedContext> {
+  return retrieveIndexedContext(getDocumentIndexFor(input), query, {
+    maxChars: options.maxChars ?? WIKI_QUESTION_CHARS,
+    ...(options.pages?.length ? { pages: options.pages } : {}),
+    ...(options.strictPages ? { strictPages: true } : {}),
+  });
+}
+
+/**
+ * Prefers an index evidence pack but keeps the existing wiki/text path when the index is missing,
+ * empty, or fails to build. Both paths return plain `[Page N]` text.
+ */
+export function retrieveIndexedContextOr(
+  index: DocumentIndex | null | undefined,
+  query: string,
+  options: { maxChars: number; pages?: number[]; strictPages?: boolean },
+  fallback: () => string,
+): string {
+  if (index) {
+    try {
+      const retrieved = retrieveIndexedContext(index, query, {
+        maxChars: options.maxChars,
+        ...(options.pages?.length ? { pages: options.pages } : {}),
+        ...(options.strictPages ? { strictPages: true } : {}),
+      });
+      if (retrieved.text.trim()) return retrieved.text;
+    } catch {
+      /* A damaged index must never take chat or exam generation down; use the fallback below. */
+    }
+  }
+  return fallback();
 }
 
 export function isCorrectAnswer(typed: string, answer: string): boolean {

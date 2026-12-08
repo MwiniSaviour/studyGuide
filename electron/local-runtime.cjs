@@ -115,8 +115,10 @@ function selectPassages(text, question, maxChars) {
 
 function buildRequest(model, document, messages, maxChars, maxOutputTokens) {
   const last = messages[messages.length - 1];
+  const marker = last?.context ? `[Page ${last.context.page}]\n` : "";
+  const passageChars = Math.max(0, maxChars - marker.length - 2);
   const selection = last?.context
-    ? [{ page: last.context.page, text: String(last.context.text).slice(0, 12_000) }]
+    ? [{ page: last.context.page, text: String(last.context.text).slice(0, passageChars) }]
     : selectPassages(document.text, last?.content, maxChars);
   const body = selection.map(p => `[Page ${p.page}]\n${p.text}`).join("\n\n");
   const source = { ...document, text: body + "\n\n", truncated: selection.length === 0,
@@ -172,8 +174,10 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       if (!isLoopback(baseUrl)) throw new Error("Local answers can only go to a loopback address.");
       if (typeof model !== "string" || !model.trim()) throw new Error("Choose a local model first.");
       await makeRoom(baseUrl, model);
-      const budget = Math.max(256, Math.min(outputTokensFor(document, maxOutputTokens), Math.floor(contextTokens / 2)));
-      const maxChars = Math.max(512, contextTokens - budget) * 4;
+      // Keep at least a third of the context for the answer, so a long document can't crowd out output.
+      const budget = Math.max(256, Math.min(outputTokensFor(document, maxOutputTokens), Math.floor(contextTokens / 3)));
+      // Keep headroom for the system instructions and message overhead as well as tokens.
+      const maxChars = Math.max(512, contextTokens - budget) * 3;
       const body = JSON.stringify(buildRequest(model, document, messages, maxChars, budget));
       const url = baseUrl.replace(/\/+$/, "") + "/v1/chat/completions";
       const response = await fetchImpl(url, {

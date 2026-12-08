@@ -22,10 +22,12 @@ import {
   MAX_HISTORY_TURNS,
   MicChip,
   nextConversationGeneration,
+  OFFLINE_EXAM_CONTEXT_TOKENS,
   outputBudgetForAsk,
   reviewNotesFrom,
   retryStaleModelOnce,
   rmsEnvelope,
+  scheduleBackground,
   scoreResponseFormat,
   speakingLevelAt,
   SPEECH_HOLD_MS,
@@ -535,6 +537,29 @@ describe("bounded provider context", () => {
     localStorage.setItem("studyguide:ai-max-output", "99999");
     expect(outputBudgetForAsk()).toEqual({ maxOutputTokens: 16_384 });
     localStorage.clear();
+  });
+});
+
+describe("background document indexing", () => {
+  it("defers index work off the render path and can be cancelled", () => {
+    vi.useFakeTimers();
+    try {
+      const work = vi.fn();
+      scheduleBackground(work, 5);
+      expect(work).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(4);
+      expect(work).not.toHaveBeenCalled();
+      const cancel = scheduleBackground(work, 5);
+      cancel();
+      vi.advanceTimersByTime(10);
+      expect(work).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks local exam requests for an 8192-token context window", () => {
+    expect(OFFLINE_EXAM_CONTEXT_TOKENS).toBe(8192);
   });
 });
 

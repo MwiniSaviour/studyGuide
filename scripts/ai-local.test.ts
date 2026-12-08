@@ -75,6 +75,60 @@ describe("local output budget", () => {
   });
 });
 
+describe("bundled model contexts", () => {
+  it("sizes each model's context window for its tier", () => {
+    expect(catalog.modelById("qwen3-1.7b-q4")?.contextTokens).toBe(8192);
+    expect(catalog.modelById("qwen3-4b-q4")?.contextTokens).toBe(12288);
+    expect(catalog.modelById("qwen3-8b-q4")?.contextTokens).toBe(16384);
+  });
+});
+
+describe("local context budgets", () => {
+  const reply = () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'));
+      controller.close();
+    },
+  }));
+  const sentence = "Photosynthesis converts sunlight into chemical energy inside chloroplasts. ";
+  const document = {
+    name: "two-pages.pdf", truncated: false, recognized: false,
+    text: `[Page 1]\n${sentence.repeat(40)}\n\n[Page 2]\n${sentence.repeat(40)}\n\n`,
+  };
+  const ask = (runtime: ReturnType<typeof local.createLocalRuntime>, overrides: Record<string, unknown> = {}) =>
+    runtime.ask({
+      baseUrl: "http://127.0.0.1:11434", model: "qwen3:1.7b", document,
+      messages: [{ role: "user", content: "Generate an exam" }], ...overrides,
+    }, () => {}, new AbortController().signal);
+
+  it("reserves a third of an 8192-token exam context for output", async () => {
+    const fetch = vi.fn(async () => reply());
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    await ask(runtime, {
+      contextTokens: 8192, maxOutputTokens: 4096,
+      document: { ...document, responseFormat: { kind: "exam", mode: "exam", examType: "standard", count: 6 } },
+    });
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    const expectedBudget = Math.min(4096, Math.floor(8192 / 3));
+    expect(body.max_tokens).toBe(expectedBudget);
+    const text = JSON.parse(body.messages[1].content).document.text;
+    expect(text.length).toBeLessThanOrEqual((8192 - expectedBudget) * 3 + 4);
+  });
+
+  it("caps an explicit selected passage to the same input budget", async () => {
+    const fetch = vi.fn(async () => reply());
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    await ask(runtime, {
+      contextTokens: 4096,
+      messages: [{ role: "user", content: "Explain this", context: { page: 1, text: "x".repeat(50_000) } }],
+    });
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    const text = JSON.parse(body.messages[1].content).document.text;
+    const budget = Math.min(4096, Math.floor(4096 / 3));
+    expect(text.length).toBeLessThanOrEqual((4096 - budget) * 3 + 4);
+  });
+});
+
 describe("vision requests", () => {
   const vision = (overrides: Record<string, unknown> = {}) => ({
     baseUrl: "http://127.0.0.1:8080", model: "SmolVLM2-500M", bytes: 800_000_000,
