@@ -26,6 +26,7 @@ import type { StudyCourse } from "./study";
 import { documentText, MAX_DOC_CHARS, pagesFromDocumentText } from "./documentText";
 import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
 import { useOutsideClose } from "./useOutsideClose";
+import { clipboardImages, droppedImages, imagesFromFiles } from "./noteImages";
 import { InteractiveStudyCard } from "./InteractiveStudyCard";
 import {
   cacheDocumentIndex,
@@ -2129,7 +2130,13 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     } finally { setHfBusy(false); }
   };
 
+  const attachPromptImages = async (files: File[]) => {
+    const images = await imagesFromFiles(files);
+    if (images.length) setImageData(images[0]);
+  };
+
   const pickAttachment = (files: FileList | null, image: boolean) => {
+
     if (!files?.length) return;
     const file = files[0];
     setAttachments(list => [...list, attachmentReference(file)].slice(-4));
@@ -2367,7 +2374,23 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
               setInput(value);
               if (testHandoffRef.current && value !== testHandoffRef.current.seed) testHandoffRef.current = null;
             }}
+            onPaste={(e) => {
+              const files = clipboardImages(e.clipboardData);
+              if (!files.length) return;
+              e.preventDefault();
+              e.stopPropagation();
+              void attachPromptImages(files);
+            }}
+            onDrop={(e) => {
+              const files = droppedImages(e.dataTransfer);
+              if (!files.length) return;
+              e.preventDefault();
+              e.stopPropagation();
+              void attachPromptImages(files);
+            }}
+            onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
             onKeyDown={(e) => {
+
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void send(input);

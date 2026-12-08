@@ -238,6 +238,8 @@ export interface DocNotes {
   bookmarkedPages?: number[]; // One-based, absent in older records.
   /** Saved passage/image chats, keyed by discussion id. */
   discussions?: Record<string, SavedDiscussion>;
+  standaloneNotes?: import("./markup").StandaloneNote[];
+  noteImages?: Record<string, string[]>;
   updatedAt: number;
 }
 
@@ -336,11 +338,12 @@ export function getNotes(id: string) {
 }
 
 export function saveNotes(notes: DocNotes, generation: number) {
-  const OWN_FIELDS = new Set(["id", "note", "marks", "bookmarkedPages", "discussions", "updatedAt"]);
+  const OWN_FIELDS = new Set(["id", "note", "marks", "bookmarkedPages", "discussions", "standaloneNotes", "noteImages", "updatedAt"]);
   // Unknown fields from older records (quiz or document data) are part of the note too.
   const extra = Object.keys(notes).some(key => !OWN_FIELDS.has(key));
   const keep = notes.note.trim() || notes.marks.length || notes.bookmarkedPages?.length
-    || Object.keys(notes.discussions ?? {}).length || extra;
+    || Object.keys(notes.discussions ?? {}).length || notes.standaloneNotes?.length
+    || Object.keys(notes.noteImages ?? {}).length || extra;
   return saveStored(NOTES, notes.id, keep ? notes : undefined, generation);
 }
 

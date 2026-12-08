@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { keys } from "./platform";
 import { MoreMenu } from "./MoreMenu";
-import type { Mark, MarkupState } from "./markup";
+import type { Mark, MarkupState, StandaloneNote } from "./markup";
 import { discussionPreview, type SavedDiscussion } from "./discussionNotes";
+import { clipboardImages, droppedImages, imagesFromFiles } from "./noteImages";
 
 interface Props {
   state: MarkupState;
@@ -14,6 +15,12 @@ interface Props {
   onRemove: (id: string) => void;
   onDocNote: (note: string) => void;
   onAsk: (mark: Mark) => void;
+  onDiscussNote: (text: string, page: number) => void;
+  onAskNote: (text: string, page: number) => void;
+  onNewNote: () => void;
+  onStandaloneNote: (id: string, note: string) => void;
+  onRemoveStandaloneNote: (id: string) => void;
+  onNoteImages: (key: string, images: string[]) => void;
   onContinueDiscussion: (discussion: SavedDiscussion) => void;
   onDeleteDiscussion: (id: string) => void;
   onGoToPage: (page: number) => void;
@@ -50,6 +57,46 @@ function fit(el: HTMLTextAreaElement | null) {
 }
 const autoGrow = (e: React.FormEvent<HTMLTextAreaElement>) => fit(e.currentTarget);
 
+function useImageInput(key: string, images: string[] | undefined, onNoteImages: Props["onNoteImages"]) {
+  const add = async (files: File[]) => {
+    const added = await imagesFromFiles(files);
+    if (added.length) onNoteImages(key, [...(images ?? []), ...added].slice(0, 4));
+  };
+  return {
+    onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const files = clipboardImages(event.clipboardData);
+      if (!files.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void add(files);
+    },
+    onDrop: (event: React.DragEvent<HTMLTextAreaElement>) => {
+      const files = droppedImages(event.dataTransfer);
+      if (!files.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void add(files);
+    },
+    onDragOver: (event: React.DragEvent<HTMLTextAreaElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+    },
+  };
+}
+
+export function NoteImages({ images, onChange }: { images: string[] | undefined; onChange: (images: string[]) => void }) {
+  if (!images?.length) return null;
+  return <div className="note-images">
+    {images.map((image, index) => (
+      <span className="note-image" key={`${image.slice(0, 40)}-${index}`}>
+        <img src={image} alt={`Pasted image ${index + 1}`} />
+        <button type="button" aria-label={`Remove pasted image ${index + 1}`}
+          onClick={() => onChange(images.filter((_, i) => i !== index))}><Icon name="close" size={11} /></button>
+      </span>
+    ))}
+  </div>;
+}
+
 /** A textarea that grows with its content, including content set from outside. */
 function GrowingTextarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -57,41 +104,62 @@ function GrowingTextarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement
   return <textarea ref={ref} {...props} onInput={autoGrow} />;
 }
 
+function NoteActions({ onDiscuss, onAsk, onDelete, labels }: {
+  onDiscuss: () => void; onAsk: () => void; onDelete: () => void; labels: { ask: string; delete: string };
+}) {
+  return <div className="mark-actions">
+    <button className="pill-btn" onClick={onDiscuss} title="Discuss" aria-label="Discuss"><Icon name="note" size={14} /></button>
+    <button className="pill-btn" onClick={onAsk} title="Ask AI" aria-label={labels.ask}><Icon name="sparkle" size={14} /></button>
+    <button className="pill-btn" onClick={onDelete} title="Delete" aria-label={labels.delete}><Icon name="trash" size={14} /></button>
+  </div>;
+}
+
 export function NotesPanel({ state, onExport, persisted, onReveal, onNote, onRemove, onDocNote, onAsk,
+  onDiscussNote, onAskNote, onNewNote, onStandaloneNote, onRemoveStandaloneNote, onNoteImages,
   onContinueDiscussion, onDeleteDiscussion, onGoToPage }: Props) {
   const docNote = useDebouncedField(state.note, onDocNote);
+  const docImages = useImageInput("doc", state.noteImages?.doc, onNoteImages);
   const highlights = state.marks.filter((m) => m.type === "highlight" || (m.type === "freetext" && m.text));
   const other = state.marks.length - highlights.length;
   const discussions = Object.values(state.discussions ?? {}).sort((a, b) => a.createdAt - b.createdAt);
+  const standalone = [...(state.standaloneNotes ?? [])].sort((a, b) => a.createdAt - b.createdAt);
+  const hasNotes = !!state.marks.length || !!docNote.value.trim() || !!state.bookmarkedPages?.length
+    || !!discussions.length || !!standalone.length || !!Object.keys(state.noteImages ?? {}).length;
 
   return (
     <div className="notes-panel">
       <div className="notes-head">
         <span>{highlights.length ? `${highlights.length} highlight${highlights.length === 1 ? "" : "s"}` : "Notes"}</span>
-        <MoreMenu label="Export" items={[
-          { kind: "action", icon: "copy", label: "Copy Markdown", disabled: !state.marks.length && !docNote.value.trim() && !state.bookmarkedPages?.length && !discussions.length,
-            onSelect: () => onExport("markdown") },
-          { kind: "action", icon: "download", label: "Save JSON…", disabled: state.bookmarkedPages === null, onSelect: () => onExport("json") },
-        ]} />
+        <div className="notes-head-actions">
+          <button className="pill-btn" onClick={onNewNote} title="New note" aria-label="New note"><Icon name="plus" size={14} /></button>
+          <MoreMenu label="Export" items={[
+            { kind: "action", icon: "copy", label: "Copy Markdown", disabled: !hasNotes, onSelect: () => onExport("markdown") },
+            { kind: "action", icon: "download", label: "Save JSON…", disabled: state.bookmarkedPages === null, onSelect: () => onExport("json") },
+          ]} />
+        </div>
       </div>
 
-      <GrowingTextarea
-        className="doc-note"
-        placeholder="Notes about this document…"
-        aria-label="Notes about this document"
-        rows={3}
-        {...docNote}
-      />
+      <GrowingTextarea className="doc-note" placeholder="Notes about this document…" aria-label="Notes about this document"
+        rows={3} {...docNote} {...docImages} />
+      <NoteImages images={state.noteImages?.doc} onChange={images => onNoteImages("doc", images)} />
 
-      {highlights.length === 0 ? (
+      {standalone.length > 0 && <ul className="mark-list">{standalone.map(note => (
+        <StandaloneCard key={note.id} note={note} images={state.noteImages?.[note.id]}
+          onNote={onStandaloneNote} onRemove={onRemoveStandaloneNote} onDiscuss={onDiscussNote}
+          onAsk={onAskNote} onNoteImages={onNoteImages} onGoToPage={onGoToPage} />
+      ))}</ul>}
+
+      {highlights.length === 0 && standalone.length === 0 ? (
         <div className="notes-empty">
           <Icon name="highlight" size={22} />
-          <p>Select text and click a color to highlight it. Highlights and their notes show up here.</p>
+          <p>Select text and click a color to highlight it, or use + to add a note.</p>
         </div>
-      ) : (
+      ) : highlights.length > 0 && (
         <ul className="mark-list">
           {highlights.map((mark) => (
-            <MarkCard key={mark.id} mark={mark} onReveal={onReveal} onNote={onNote} onRemove={onRemove} onAsk={onAsk} />
+            <MarkCard key={mark.id} mark={mark} images={state.noteImages?.[mark.id]}
+              onReveal={onReveal} onNote={onNote} onRemove={onRemove} onAsk={onAsk}
+              onDiscuss={onDiscussNote} onNoteImages={onNoteImages} />
           ))}
         </ul>
       )}
@@ -101,8 +169,9 @@ export function NotesPanel({ state, onExport, persisted, onReveal, onNote, onRem
         <div className="notes-head"><span>Discussions</span></div>
         <ul className="mark-list">
           {discussions.map(discussion => (
-            <DiscussionCard key={discussion.id} discussion={discussion}
-              onContinue={onContinueDiscussion} onDelete={onDeleteDiscussion} onGoToPage={onGoToPage} />
+            <DiscussionCard key={discussion.id} discussion={discussion} images={state.noteImages?.[discussion.id]}
+              onContinue={onContinueDiscussion} onDelete={onDeleteDiscussion} onGoToPage={onGoToPage}
+              onDiscuss={onDiscussNote} onAsk={onAskNote} onNoteImages={onNoteImages} />
           ))}
         </ul>
       </>}
@@ -115,59 +184,80 @@ export function NotesPanel({ state, onExport, persisted, onReveal, onNote, onRem
   );
 }
 
-function MarkCard({ mark, onReveal, onNote, onRemove, onAsk }: {
+function MarkCard({ mark, images, onReveal, onNote, onRemove, onAsk, onDiscuss, onNoteImages }: {
   mark: Mark;
+  images: string[] | undefined;
   onReveal: (id: string) => void;
   onNote: (id: string, note: string) => void;
   onRemove: (id: string) => void;
   onAsk: (mark: Mark) => void;
+  onDiscuss: (text: string, page: number) => void;
+  onNoteImages: Props["onNoteImages"];
 }) {
   const note = useDebouncedField(mark.note, (v) => onNote(mark.id, v.trim()));
+  const imageInput = useImageInput(mark.id, images, onNoteImages);
   return (
     <li className="mark-card" style={{ "--mark": mark.color } as React.CSSProperties}>
       <button className="mark-quote" onClick={() => onReveal(mark.id)} title="Show on page">
         <span className="mark-page">p. {mark.page + 1}</span>
         {mark.text || (mark.type === "freetext" ? "Text box" : "Highlight")}
       </button>
-      {mark.type === "highlight" && (
-        <GrowingTextarea className="mark-note" placeholder="Add a note…" aria-label="Note" rows={1} {...note} />
-      )}
-      <div className="mark-actions">
-        {mark.type === "highlight" && (
-          <button className="pill-btn" onClick={() => onAsk(mark)} title="Ask AI about this highlight" aria-label="Ask AI about this highlight">
-            <Icon name="sparkle" size={14} />
-          </button>
-        )}
-        <button className="pill-btn" onClick={() => onRemove(mark.id)} title="Delete" aria-label="Delete highlight">
-          <Icon name="trash" size={14} />
-        </button>
-      </div>
+      <GrowingTextarea className="mark-note" placeholder="Add a note…" aria-label="Note" rows={1} {...note} {...imageInput} />
+      <NoteImages images={images} onChange={next => onNoteImages(mark.id, next)} />
+      <NoteActions onDiscuss={() => onDiscuss(mark.text, mark.page + 1)} onAsk={() => onAsk(mark)}
+        onDelete={() => onRemove(mark.id)} labels={{ ask: "Ask AI about this highlight", delete: "Delete highlight" }} />
     </li>
   );
 }
 
-function DiscussionCard({ discussion, onContinue, onDelete, onGoToPage }: {
+function StandaloneCard({ note, images, onNote, onRemove, onDiscuss, onAsk, onNoteImages, onGoToPage }: {
+  note: StandaloneNote;
+  images: string[] | undefined;
+  onNote: (id: string, text: string) => void;
+  onRemove: (id: string) => void;
+  onDiscuss: (text: string, page: number) => void;
+  onAsk: (text: string, page: number) => void;
+  onNoteImages: Props["onNoteImages"];
+  onGoToPage: (page: number) => void;
+}) {
+  const text = useDebouncedField(note.text, (value) => onNote(note.id, value.trim()));
+  const imageInput = useImageInput(note.id, images, onNoteImages);
+  return (
+    <li className="mark-card standalone-note">
+      <button className="mark-quote" onClick={() => onGoToPage(note.page)} title="Show page">
+        <span className="mark-page">p. {note.page}</span> Note
+      </button>
+      <GrowingTextarea className="mark-note" placeholder="Write a note…" aria-label="Note" rows={2} {...text} {...imageInput} />
+      <NoteImages images={images} onChange={next => onNoteImages(note.id, next)} />
+      <NoteActions onDiscuss={() => onDiscuss(text.value, note.page)} onAsk={() => onAsk(text.value, note.page)}
+        onDelete={() => onRemove(note.id)} labels={{ ask: "Ask AI about this note", delete: "Delete note" }} />
+    </li>
+  );
+}
+
+function DiscussionCard({ discussion, images, onContinue, onDelete, onGoToPage, onDiscuss, onAsk, onNoteImages }: {
   discussion: SavedDiscussion;
+  images: string[] | undefined;
   onContinue: (discussion: SavedDiscussion) => void;
   onDelete: (id: string) => void;
   onGoToPage: (page: number) => void;
+  onDiscuss: (text: string, page: number) => void;
+  onAsk: (text: string, page: number) => void;
+  onNoteImages: Props["onNoteImages"];
 }) {
+  const text = discussionPreview(discussion);
   return (
     <li className="mark-card discussion-card" style={{ "--mark": "var(--accent)" } as React.CSSProperties}>
       <button className="mark-quote" onClick={() => onGoToPage(discussion.passage.page)} title="Show on page">
         <span className="mark-page">p. {discussion.passage.page}</span>
-        {discussionPreview(discussion)}
+        {text}
       </button>
-      <div className="mark-actions">
-        <button className="pill-btn" onClick={() => onContinue(discussion)} title="Continue this discussion"
-          aria-label="Continue discussion">
-          <Icon name="sparkle" size={14} />
-        </button>
-        <button className="pill-btn" onClick={() => onDelete(discussion.id)} title="Delete"
-          aria-label="Delete discussion">
-          <Icon name="trash" size={14} />
-        </button>
-      </div>
+      <NoteImages images={images} onChange={next => onNoteImages(discussion.id, next)} />
+      <NoteActions onDiscuss={() => onDiscuss(text, discussion.passage.page)}
+        onAsk={() => onAsk(text, discussion.passage.page)}
+        onDelete={() => onDelete(discussion.id)}
+        labels={{ ask: "Ask AI about this discussion", delete: "Delete discussion" }} />
+      <button className="link small" aria-label="Continue discussion" onClick={() => onContinue(discussion)}>Continue discussion</button>
     </li>
   );
 }

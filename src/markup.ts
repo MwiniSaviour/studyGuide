@@ -58,11 +58,20 @@ const toHex = (color: unknown) =>
 
 const newId = () => crypto.randomUUID();
 
+export interface StandaloneNote {
+  id: string;
+  page: number;
+  text: string;
+  createdAt: number;
+}
+
 export interface MarkupState {
   marks: Mark[];
   note: string;
   bookmarkedPages: number[] | null;
   discussions: Record<string, SavedDiscussion>;
+  standaloneNotes?: StandaloneNote[];
+  noteImages?: Record<string, string[]>;
 }
 
 export class MarkupController {
@@ -76,6 +85,8 @@ export class MarkupController {
   #note = "";
   #bookmarkedPages: number[] | null = null;
   #discussions = new Map<string, SavedDiscussion>();
+  #standaloneNotes: StandaloneNote[] = [];
+  #noteImages: Record<string, string[]> = {};
   /** Fields added by older versions (quiz or document data) that must survive a save. */
   #extras: Record<string, unknown> = {};
   /** Saved marks whose page hasn't rendered yet, keyed by page index. */
@@ -127,7 +138,8 @@ export class MarkupController {
 
   get state(): MarkupState {
     return { marks: this.#sorted(), note: this.#note, bookmarkedPages: this.#bookmarkedPages,
-      discussions: Object.fromEntries(this.#discussions) };
+      discussions: Object.fromEntries(this.#discussions), standaloneNotes: [...this.#standaloneNotes],
+      noteImages: { ...this.#noteImages } };
   }
 
   stampRects(pageIndex: number): number[][] {
@@ -158,7 +170,8 @@ export class MarkupController {
   }
 
   /** Loads saved markup for a newly opened document. Password-protected documents aren't persisted. */
-  async load(docId: string, persist: boolean, reading?: Pick<MarkupState, "note" | "bookmarkedPages" | "discussions">) {
+  async load(docId: string, persist: boolean,
+    reading?: Pick<MarkupState, "note" | "bookmarkedPages" | "discussions" | "standaloneNotes" | "noteImages">) {
     const readingGeneration = this.#storageGeneration;
     this.unload();
     const generation = this.#generation;
@@ -173,9 +186,12 @@ export class MarkupController {
     this.#note = reading?.note ?? saved?.note ?? "";
     this.#bookmarkedPages = reading?.bookmarkedPages ?? saved?.bookmarkedPages ?? [];
     const extras: Record<string, unknown> = { ...(saved ?? {}) };
-    for (const key of ["id", "note", "marks", "bookmarkedPages", "discussions", "updatedAt"]) delete extras[key];
+    for (const key of ["id", "note", "marks", "bookmarkedPages", "discussions", "standaloneNotes", "noteImages", "updatedAt"]) delete extras[key];
     this.#extras = extras;
     this.#discussions = new Map(Object.entries(validateSavedDiscussions(reading?.discussions ?? saved?.discussions)));
+    this.#standaloneNotes = (reading?.standaloneNotes ?? saved?.standaloneNotes ?? []).filter(note =>
+      !!note && typeof note.id === "string" && Number.isInteger(note.page) && note.page >= 1);
+    this.#noteImages = { ...(reading?.noteImages ?? saved?.noteImages ?? {}) };
     for (const mark of saved?.marks ?? []) {
       this.#known.set(mark.id, mark);
       const list = this.#pending.get(mark.page) ?? [];
@@ -205,6 +221,8 @@ export class MarkupController {
     this.#pending.clear();
     this.#known.clear();
     this.#discussions.clear();
+    this.#standaloneNotes = [];
+    this.#noteImages = {};
     this.#extras = {};
     this.#note = "";
     this.#bookmarkedPages = null;
@@ -222,6 +240,8 @@ export class MarkupController {
     this.#pending.clear();
     this.#known.clear();
     this.#discussions.clear();
+    this.#standaloneNotes = [];
+    this.#noteImages = {};
     this.#extras = {};
     this.#note = "";
     this.#bookmarkedPages = [];
@@ -411,7 +431,8 @@ export class MarkupController {
     window.clearTimeout(this.#saveTimer);
     if (!this.#persist || !this.#docId) return;
     const notes: DocNotes = { ...this.#extras, id: this.#docId, note: this.#note, marks: [...this.#known.values()],
-      bookmarkedPages: this.#bookmarkedPages ?? [], discussions: Object.fromEntries(this.#discussions), updatedAt: Date.now() };
+      bookmarkedPages: this.#bookmarkedPages ?? [], discussions: Object.fromEntries(this.#discussions),
+      standaloneNotes: [...this.#standaloneNotes], noteImages: { ...this.#noteImages }, updatedAt: Date.now() };
     return saveNotes(notes, this.#storageGeneration);
   }
 
@@ -428,6 +449,7 @@ export class MarkupController {
 
   removeDiscussion(id: string) {
     if (!this.#discussions.delete(id)) return;
+    delete this.#noteImages[id];
     this.#emit();
     this.#scheduleSave();
   }
@@ -570,6 +592,36 @@ export class MarkupController {
     this.#scheduleSave();
   }
 
+  addStandaloneNote(page: number) {
+    const note: StandaloneNote = { id: newId(), page: Math.max(1, Math.trunc(page) || 1), text: "", createdAt: Date.now() };
+    this.#standaloneNotes.push(note);
+    this.#emit();
+    this.#scheduleSave();
+    return note;
+  }
+
+  setStandaloneNote(id: string, text: string) {
+    const note = this.#standaloneNotes.find(item => item.id === id);
+    if (!note) return;
+    note.text = text;
+    this.#emit();
+    this.#scheduleSave();
+  }
+
+  removeStandaloneNote(id: string) {
+    this.#standaloneNotes = this.#standaloneNotes.filter(note => note.id !== id);
+    delete this.#noteImages[id];
+    this.#emit();
+    this.#scheduleSave();
+  }
+
+  setNoteImages(key: string, images: string[]) {
+    if (images.length) this.#noteImages[key] = images;
+    else delete this.#noteImages[key];
+    this.#emit();
+    this.#scheduleSave();
+  }
+
   toggleBookmark(page: number) {
     const pages = this.#bookmarkedPages;
     if (!pages || !Number.isInteger(page) || page < 1 || page > this.#viewer.pagesCount) return;
@@ -589,6 +641,7 @@ export class MarkupController {
       else this.#pending.delete(page);
     }
     this.#known.delete(markId);
+    delete this.#noteImages[markId];
     for (const [id, discussion] of this.#discussions) {
       if (discussion.passage.markId === markId) this.#discussions.delete(id);
     }

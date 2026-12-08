@@ -2,15 +2,22 @@ import type { Mark, MarkupState } from "./markup";
 import type { OutlineItem, PDFDocumentProxy } from "./pdf";
 import { validateSavedDiscussion } from "./discussionNotes";
 
-export function notesMarkdown(name: string, { note, marks, bookmarkedPages, discussions }: MarkupState) {
+const markdownImages = (images: string[] | undefined) =>
+  (images ?? []).filter(dataUrl => dataUrl.startsWith("data:image/")).map(dataUrl => `![Pasted image](${dataUrl})`);
+
+export function notesMarkdown(name: string, { note, marks, bookmarkedPages, discussions, standaloneNotes, noteImages }: MarkupState) {
   const lines = [`# Notes: ${name.replace(/\.pdf$/i, "")}`, ""];
   if (note.trim()) lines.push(note.trim(), "");
+  lines.push(...markdownImages(noteImages?.doc));
+  for (const note of standaloneNotes ?? []) {
+    lines.push(`- Note (p. ${note.page}): ${note.text.trim()}`, "", ...markdownImages(noteImages?.[note.id]), "");
+  }
   for (const mark of marks) {
     const page = `p. ${mark.page + 1}`;
     if (mark.type === "highlight") {
       lines.push(`> ${mark.text.replace(/\n+/g, " ")} (${page})`);
       if (mark.note) lines.push("", mark.note);
-      lines.push("");
+      lines.push(...markdownImages(noteImages?.[mark.id]), "");
     } else if (mark.type === "freetext" && mark.text) {
       lines.push(`- Text box (${page}): ${mark.text}`, "");
     } else if (mark.type === "ink") {
@@ -26,6 +33,7 @@ export function notesMarkdown(name: string, { note, marks, bookmarkedPages, disc
       for (const turn of discussion.turns) {
         lines.push(`**${turn.role === "user" ? "You" : "Assistant"}:** ${turn.content.trim()}`, "");
       }
+      lines.push(...markdownImages(noteImages?.[discussion.id]), "");
     }
   }
   if (bookmarkedPages?.length) lines.push("## Bookmarked pages", "", ...bookmarkedPages.map(n => `- p. ${n}`));
@@ -71,5 +79,6 @@ export async function notesJson(doc: { name: string; id: string; pdf: PDFDocumen
     coordinateSpace: "PDF user space on the unrotated page (x increases right, y increases up)",
     documentNote: state.note, annotations: state.marks.map(annotation), bookmarks, bookmarkedPages: state.bookmarkedPages ?? [],
     discussions: Object.values(state.discussions ?? {}).map(discussion => validateSavedDiscussion(discussion) ?? discussion),
+    standaloneNotes: state.standaloneNotes ?? [], noteImages: state.noteImages ?? {},
   }, null, 2) + "\n";
 }

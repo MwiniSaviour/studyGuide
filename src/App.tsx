@@ -353,7 +353,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   const signatureTargets = detection?.targets.length && detection.pdf === doc?.pdf && detection.page === page
     ? uncoveredTargets(detection.targets, stampRects(page - 1)) : [];
   const [dismissedSignaturePages, setDismissedSignaturePages] = useState<number[]>([]);
-  const [markup, setMarkup] = useState<MarkupState>({ marks: [], note: "", bookmarkedPages: null, discussions: {} });
+  const [markup, setMarkup] = useState<MarkupState>({ marks: [], note: "", bookmarkedPages: null, discussions: {}, standaloneNotes: [], noteImages: {} });
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("pages");
   const [studyCourse, setStudyCourse] = useState<StudyCourse | null>(null);
   const [noteBox, setNoteBox] = useState<{ markId: string; anchor: { x: number; top: number; bottom: number }; quote: string; initial: string } | null>(null);
@@ -1235,15 +1235,20 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     }
   };
 
-  const askImageInChat = (target: ImageTarget) => captureAndUseImage(target, selection => {
+  const openImageInChat = (selection: ImageSelection) => {
     setAiContext({ text: "", page: selection.pageNumber });
     setImageAskAttachment({ dataUrl: selection.dataUrl, page: selection.pageNumber, nonce: crypto.randomUUID() });
+    setImageView(null);
+    setImageAssistant(null);
+    setImageDiscussion(null);
     setAiOpen(true);
     setHistoryOpen(false);
     document.getSelection()?.removeAllRanges();
-  });
+  };
 
-  const discussImage = (target: ImageTarget) => captureAndUseImage(target, selection => openImageAssistant(selection));
+  const askImageInChat = (target: ImageTarget) => captureAndUseImage(target, openImageInChat);
+
+  const discussImage = (target: ImageTarget) => captureAndUseImage(target, openImageInChat);
 
   useEffect(() => setContainer(containerRef.current), []);
   // Panels and focus mode change the space the page has: re-fit "auto"/"fit" zoom once they finish sliding.
@@ -2049,10 +2054,20 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
                 onExport={exportNotes}
                 persisted={persistRef.current}
                 onReveal={(id) => markupRef.current!.reveal(id)}
-                onNote={(id, note) => markupRef.current!.setNote(id, note)}
-                onRemove={(id) => markupRef.current!.remove(id)}
-                onDocNote={(note) => markupRef.current!.setDocNote(note)}
-                onAsk={(mark: Mark) => askAbout(mark.text, mark.page + 1)}
+                  onNote={(id, note) => markupRef.current!.setNote(id, note)}
+                  onRemove={(id) => markupRef.current!.remove(id)}
+                  onDocNote={(note) => markupRef.current!.setDocNote(note)}
+                  onAsk={(mark: Mark) => askAbout(mark.text, mark.page + 1)}
+                  onDiscussNote={(text, notePage) => {
+                    setPinned(null);
+                    setQuickPassage({ text, page: notePage });
+                  }}
+                  onAskNote={(text, notePage) => askAbout(text, notePage)}
+                  onNewNote={() => markupRef.current!.addStandaloneNote(page)}
+                  onStandaloneNote={(id, note) => markupRef.current!.setStandaloneNote(id, note)}
+                  onRemoveStandaloneNote={(id) => markupRef.current!.removeStandaloneNote(id)}
+                  onNoteImages={(key, images) => markupRef.current!.setNoteImages(key, images)}
+
                 onContinueDiscussion={continueDiscussion}
                 onDeleteDiscussion={(id) => markupRef.current?.removeDiscussion(id)}
                 onGoToPage={goTo}
@@ -2238,7 +2253,9 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               stageWidth={stageWidth}
               quote={noteBox.quote}
               initial={noteBox.initial}
+              images={markup.noteImages?.[noteBox.markId]}
               onSave={(note) => markupRef.current!.setNote(noteBox.markId, note)}
+              onImages={(images) => markupRef.current!.setNoteImages(noteBox.markId, images)}
               onClose={() => setNoteBox(null)}
             />
           )}
@@ -2367,8 +2384,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       {doc && imageView && <ImageViewer pdf={doc.pdf} target={imageView}
         onClose={() => { setImageView(null); setImageAssistant(null); setImageDiscussion(null); }}
         assistantOpen={!!imageAssistant}
-        onAsk={selection => void openImageAssistant(selection)}
-        onDiscuss={selection => void openImageAssistant(selection)} />}
+        onAsk={openImageInChat}
+        onDiscuss={openImageInChat} />}
       {imageAssistant && createPortal(
         <div className="image-assistant-layer">
           <QuickDiscuss

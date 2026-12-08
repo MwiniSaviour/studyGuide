@@ -3,6 +3,8 @@ import { Icon } from "./icons";
 import { keys } from "./platform";
 import { copyText } from "./clipboard";
 import type { PDFDocumentProxy } from "./pdf";
+import { NoteImages } from "./NotesPanel";
+import { clipboardImages, droppedImages, imagesFromFiles } from "./noteImages";
 
 export interface SelectionInfo {
   text: string;
@@ -209,12 +211,14 @@ interface NoteBoxProps {
   stageWidth: number;
   quote: string;
   initial: string;
+  images: string[] | undefined;
   onSave: (note: string) => void;
+  onImages: (images: string[]) => void;
   onClose: () => void;
 }
 
 /** A small floating box for writing the note attached to a highlight. */
-export function NoteBox({ anchor, stageWidth, quote, initial, onSave, onClose }: NoteBoxProps) {
+export function NoteBox({ anchor, stageWidth, quote, initial, images, onSave, onImages, onClose }: NoteBoxProps) {
   const [value, setValue] = useState(initial);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -222,6 +226,10 @@ export function NoteBox({ anchor, stageWidth, quote, initial, onSave, onClose }:
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
   }, []);
+  const addImages = async (files: File[]) => {
+    const added = await imagesFromFiles(files);
+    if (added.length) onImages([...(images ?? []), ...added].slice(0, 4));
+  };
   const save = () => {
     onSave(value.trim());
     onClose();
@@ -235,11 +243,27 @@ export function NoteBox({ anchor, stageWidth, quote, initial, onSave, onClose }:
         placeholder="Add a note…"
         rows={3}
         onChange={(e) => setValue(e.target.value)}
+        onPaste={(e) => {
+          const files = clipboardImages(e.clipboardData);
+          if (!files.length) return;
+          e.preventDefault();
+          e.stopPropagation();
+          void addImages(files);
+        }}
+        onDrop={(e) => {
+          const files = droppedImages(e.dataTransfer);
+          if (!files.length) return;
+          e.preventDefault();
+          e.stopPropagation();
+          void addImages(files);
+        }}
+        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
         onKeyDown={(e) => {
           if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); }
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
         }}
       />
+      <NoteImages images={images} onChange={onImages} />
       <div className="note-actions">
         <span className="hint">{keys("Ctrl+Enter to save")}</span>
         <button className="btn ghost" onClick={onClose}>Cancel</button>

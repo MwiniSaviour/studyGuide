@@ -164,6 +164,14 @@
   color: var(--text-3);
 }
 .notes-head .menu.dropdown { min-width: 155px; text-transform: none; letter-spacing: normal; }
+.notes-head-actions { display: flex; align-items: center; gap: 4px; }
+.note-images { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.note-image { position: relative; display: block; width: 58px; height: 46px; }
+.note-image img { width: 100%; height: 100%; border-radius: 6px; border: 1px solid var(--line-strong); object-fit: cover; }
+.note-image button { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--surface); border: 1px solid var(--line-strong); color: var(--text-2); }
+.standalone-note { --mark: var(--accent); }
+.discussion-card > .link { margin-top: 5px; }
+
 .link.small {
   padding: 4px 6px;
   font-size: 12px;

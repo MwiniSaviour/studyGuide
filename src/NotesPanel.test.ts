@@ -27,9 +27,11 @@ const imagePassage: SavedPassage = {
 };
 const text = createSavedDiscussion({ text: "A cell has a nucleus.", page: 2 }, textTurns, { id: "text-disc", createdAt: 1000 });
 const image = createSavedDiscussion(imagePassage, textTurns.slice(0, 2), { id: "image-disc", createdAt: 2000 });
+const standalone = { id: "standalone-note", page: 3, text: "A note with no source", createdAt: 3000 };
 const state: MarkupState = {
   marks: [], note: "Document note", bookmarkedPages: [],
   discussions: { [text.id]: text, [image.id]: image },
+  standaloneNotes: [standalone], noteImages: { [standalone.id]: ["data:image/png;base64,AA"] },
 };
 
 let root: Root;
@@ -37,6 +39,9 @@ let container: HTMLElement;
 let onContinueDiscussion: ReturnType<typeof vi.fn<(discussion: SavedDiscussion) => void>>;
 let onDeleteDiscussion: ReturnType<typeof vi.fn<(id: string) => void>>;
 let onGoToPage: ReturnType<typeof vi.fn<(page: number) => void>>;
+let onNewNote: ReturnType<typeof vi.fn<() => void>>;
+let onDiscussNote: ReturnType<typeof vi.fn<(text: string, page: number) => void>>;
+let onAskNote: ReturnType<typeof vi.fn<(text: string, page: number) => void>>;
 
 beforeEach(() => {
   if (!globalThis.crypto.randomUUID) {
@@ -45,6 +50,9 @@ beforeEach(() => {
   onContinueDiscussion = vi.fn<(discussion: SavedDiscussion) => void>();
   onDeleteDiscussion = vi.fn<(id: string) => void>();
   onGoToPage = vi.fn<(page: number) => void>();
+  onNewNote = vi.fn();
+  onDiscussNote = vi.fn<(text: string, page: number) => void>();
+  onAskNote = vi.fn<(text: string, page: number) => void>();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -58,7 +66,9 @@ const mount = async () => {
   await act(async () => {
     root.render(createElement(NotesPanel, {
       state, persisted: true, onExport: vi.fn(), onReveal: vi.fn(), onNote: vi.fn(), onRemove: vi.fn(),
-      onDocNote: vi.fn(), onAsk: vi.fn(), onContinueDiscussion, onDeleteDiscussion, onGoToPage,
+      onDocNote: vi.fn(), onAsk: vi.fn(), onDiscussNote, onAskNote, onNewNote,
+      onStandaloneNote: vi.fn(), onRemoveStandaloneNote: vi.fn(), onNoteImages: vi.fn(),
+      onContinueDiscussion, onDeleteDiscussion, onGoToPage,
     }));
   });
 };
@@ -93,6 +103,24 @@ describe("saved discussions in the notes panel", () => {
     const card = container.querySelectorAll(".discussion-card")[1];
     await act(async () => { card.querySelector<HTMLButtonElement>(".mark-quote")!.click(); });
     expect(onGoToPage).toHaveBeenCalledWith(4);
+  });
+
+  it("shows unattached notes with images and three actions", async () => {
+    await mount();
+    const card = container.querySelector(".standalone-note")!;
+    expect(card.textContent).toContain("A note with no source");
+    expect(card.querySelector(".note-image img")).toBeTruthy();
+    expect(card.querySelectorAll(".mark-actions .pill-btn")).toHaveLength(3);
+    await act(async () => { card.querySelector<HTMLButtonElement>("[aria-label='Discuss']")!.click(); });
+    expect(onDiscussNote).toHaveBeenCalledWith("A note with no source", 3);
+  });
+
+  it("offers a new-note button beside Export", async () => {
+    await mount();
+    const button = container.querySelector<HTMLButtonElement>("[aria-label='New note']")!;
+    expect(button).toBeTruthy();
+    await act(async () => { button.click(); });
+    expect(onNewNote).toHaveBeenCalledTimes(1);
   });
 
   it("includes discussions in Markdown and JSON note exports", async () => {

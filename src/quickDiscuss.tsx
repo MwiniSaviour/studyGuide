@@ -6,6 +6,7 @@ import { buildImageDocumentText, type ImageSelection } from "./imageSelection";
 import { serializeRange, type SavedPassage, type SavedTurn } from "./discussionNotes";
 import "./imageAssistant.css";
 import { visionFailedMessage, visionUnavailableMessage } from "./visionSuggestion";
+import { clipboardImages, droppedImages, imagesFromFiles } from "./noteImages";
 
 export interface QuickPassage {
   text: string;
@@ -179,10 +180,34 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [imageNote, setImageNote] = useState("");
+  const [followUpImage, setFollowUpImage] = useState<ImageSelection | null>(null);
   const messagesRef = useRef<QuickTurn[]>([]);
   const busyRef = useRef<string | null>(null);
   const questionRef = useRef<HTMLTextAreaElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+
+  const attachImages = async (files: File[]) => {
+    const images = await imagesFromFiles(files);
+    if (!images.length) return;
+    setFollowUpImage({ dataUrl: images[0], mime: "image/png", pageNumber: passage.page, region: { left: 0, top: 0, right: 1, bottom: 1 } });
+  };
+  const imageEvents = {
+    onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const files = clipboardImages(event.clipboardData);
+      if (!files.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void attachImages(files);
+    },
+    onDrop: (event: React.DragEvent<HTMLTextAreaElement>) => {
+      const files = droppedImages(event.dataTransfer);
+      if (!files.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void attachImages(files);
+    },
+    onDragOver: (event: React.DragEvent<HTMLTextAreaElement>) => { event.preventDefault(); event.stopPropagation(); },
+  };
 
   const placement = placeQuickDiscuss(
     passage.anchor ?? {
@@ -261,6 +286,8 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
       ? [{ role: "user", content: question.trim() }, { role: "assistant", content: "" }]
       : [...list, { role: "user", content: question.trim() }, { role: "assistant", content: "" }]);
     setInput("");
+    const activeImage = passage.image ?? followUpImage;
+    setFollowUpImage(null);
     try {
       const mode = savedMode();
       let provider: "local" | "agy" | AiProvider;
@@ -280,14 +307,14 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
         provider = saved === "gemini" && savedGeminiMode() === "agy" ? "agy" : saved;
         model = readSetting(`studyguide:ai-model:${provider}`) ?? "";
       }
-      const imageTooLarge = !!passage.image && passage.image.dataUrl.length >= MAX_IMAGE_DATA_URL;
+      const imageTooLarge = !!activeImage && activeImage.dataUrl.length >= MAX_IMAGE_DATA_URL;
       const withImage = canAskWithImage(mode, provider) && !imageTooLarge;
       let image: string | undefined;
       let description: string | null = null;
       let requestDocument: { name: string; text: string; truncated: boolean; recognized: boolean };
-      if (passage.image) {
+      if (activeImage) {
         if (withImage) {
-          image = passage.image.dataUrl;
+          image = activeImage.dataUrl;
           setImageNote("The selected area is attached to the question.");
         } else {
           setImageNote(imageTooLarge
@@ -297,7 +324,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
           if (busyRef.current !== id) return;
           if (vlm) {
             try {
-              const seen = await ai.visionDescribe({ baseUrl: vlm.baseUrl, model: vlm.id, image: passage.image.dataUrl,
+              const seen = await ai.visionDescribe({ baseUrl: vlm.baseUrl, model: vlm.id, image: activeImage.dataUrl,
                 bytes: vlm.bytes, question: `Describe the selected region of page ${passage.page} in two or three sentences.` });
               if (busyRef.current !== id) return;
               if (seen.ok && seen.text?.trim()) {
@@ -314,7 +341,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
           }
         }
         requestDocument = { name: `Image region p. ${passage.page}`,
-          text: buildImageDocumentText({ pageNumber: passage.page, region: passage.image.region, pageText: passage.pageText,
+          text: buildImageDocumentText({ pageNumber: activeImage.pageNumber, region: activeImage.region, pageText: passage.pageText,
             surroundingText: passage.surroundingText, description, imageAttached: withImage }),
           truncated: passage.pageTruncated ?? false, recognized: passage.pageRecognized ?? false };
       } else {
@@ -332,7 +359,7 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
       busyRef.current = null;
       setBusy(false);
     }
-  }, [ai, passage]);
+  }, [ai, passage, followUpImage]);
 
   useEffect(() => { if (!initialTurns) void ask(passage.image ? IMAGE_INITIAL_PROMPT : QUICK_INITIAL_PROMPT, true); }, []);
 
@@ -391,8 +418,15 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
     </div>
     <form className="quick-discuss-form" onSubmit={event => { event.preventDefault(); void ask(input); }}>
       <div className="quick-composer">
+        {followUpImage && (
+          <div className="image-attachment-chip">
+            <Icon name="note" size={13} /> Image attached
+            <button type="button" aria-label="Remove attached image" title="Remove attached image" onClick={() => setFollowUpImage(null)}>×</button>
+          </div>
+        )}
         <textarea ref={questionRef} rows={1} value={input} aria-label="Ask a follow-up" placeholder="Ask a follow-up…"
           onChange={event => setInput(event.target.value)}
+          {...imageEvents}
           onKeyDown={event => {
             if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); onClose(); return; }
             if (sendsQuickMessage(event.key, event.shiftKey, event.nativeEvent.isComposing)) {
@@ -408,7 +442,8 @@ export function QuickDiscuss({ passage, stageWidth, stageHeight, onClose, onSave
         <span className="quick-hint"><kbd>Enter</kbd> to send <span aria-hidden="true">·</span> <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
         {(onSave || onSaveDiscussion) && <button className="quick-save" type="button" disabled={!savedAnswer}
           onClick={() => {
-            onSaveDiscussion?.({ answer: savedAnswer, turns: toSavedTurns(messages), passage: savedPassageFrom(passage) });
+            const savedPassage = savedPassageFrom({ ...passage, image: passage.image ?? followUpImage ?? undefined });
+            onSaveDiscussion?.({ answer: savedAnswer, turns: toSavedTurns(messages), passage: savedPassage });
             onSave?.(savedAnswer);
           }}>
           <Icon name="note" size={12} /> Save note
