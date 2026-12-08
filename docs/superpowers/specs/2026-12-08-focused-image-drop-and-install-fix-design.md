@@ -22,7 +22,7 @@ The user reports that none of the note/prompt image features appear in the runni
 
 ## Decisions
 
-1. **Install targets:** update both `.lnk` shortcuts to `...\studyGuideApp\studyGuide.exe`, and also copy the current exe/resources into the old `...\studyGuide` folder so stale shortcuts cannot resurrect an old build.
+1. **Install target:** use only `...\Programs\studyGuide\studyGuide.exe`. Do not create or use a `studyGuideApp` location. Update both `.lnk` shortcuts to the canonical `studyGuide` executable.
 2. **Focused drop registry:** add `src/imageDropTarget.ts` with a `WeakMap<HTMLElement, (files: File[]) => void>` and helpers to register/unregister a field and read the focused handler.
 3. **Field registration:** note textareas, the on-page NoteBox, Ask AI composer, and QuickDiscuss composer register their `addImages` handler via a ref and mark themselves `data-image-drop="true"`.
 4. **Global drop routing:** in `App.tsx`, before document import, check whether `document.activeElement` is a registered image-drop field. If so and the drop contains image files, call that field's handler, prevent default, suppress the overlay, and return. Otherwise keep the existing document/link import path.
