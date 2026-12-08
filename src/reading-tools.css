@@ -2208,6 +2208,8 @@
   color: var(--accent-text);
 }
 .study-tool-title h2 { margin: 0; font-size: 13px; font-weight: 620; }
+.study-test-title { margin-top: -6px; color: var(--text-2); font-size: 12px; font-weight: 600; }
+
 .study-tool-title p { margin: 3px 0 0; color: var(--text-3); font-size: 11px; }
 .study-tool-empty {
   padding: 13px;

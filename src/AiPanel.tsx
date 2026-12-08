@@ -396,23 +396,26 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
     onEdit(index, value);
   };
   const questionOf = (index: number) => index > 0 && messages[index - 1]?.role === "user" ? index - 1 : -1;
-  const editor = (target: number) => <div className="assistant-edit">
-    <textarea aria-label="Edit your question" value={draft} autoFocus rows={5}
-      onChange={event => setDraft(event.target.value)}
-      onKeyDown={event => {
-        if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); saveEdit(target); }
-        if (event.key === "Escape") { event.preventDefault(); cancelEdit(); }
-      }} />
-    <div className="assistant-edit-actions">
-      <button type="button" className="btn ghost" aria-label="Cancel editing question" onClick={cancelEdit}>Cancel</button>
-      <button type="button" className="btn primary" aria-label="Save edited question" disabled={!draft.trim()} onClick={() => saveEdit(target)}>Save</button>
-    </div>
-  </div>;
+  const editor = (target: number) => createPortal(
+    <Modal title="Edit question" onClose={cancelEdit}>
+      <div className="assistant-edit">
+        <textarea aria-label="Edit your question" value={draft} autoFocus rows={3}
+          onChange={event => setDraft(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); saveEdit(target); }
+            if (event.key === "Escape") { event.preventDefault(); cancelEdit(); }
+          }} />
+        <div className="assistant-edit-actions">
+          <button type="button" className="btn ghost" aria-label="Cancel editing question" onClick={cancelEdit}>Cancel</button>
+          <button type="button" className="btn primary" aria-label="Save edited question" disabled={!draft.trim()} onClick={() => saveEdit(target)}>Save</button>
+        </div>
+      </div>
+    </Modal>, document.body);
   const actions = (target: number) => <div className="assistant-actions">
     <button type="button" className="assistant-action" aria-label="Retry this question" title="Retry" disabled={!!busy}
-      onClick={() => onRetry(target)}><Icon name="rotateLeft" size={13} /> Retry</button>
+      onClick={() => onRetry(target)}><Icon name="rotateLeft" size={12} /> Retry</button>
     <button type="button" className="assistant-action" aria-label="Edit this question" title="Edit" disabled={!!busy}
-      onClick={() => { setEditing(target); setDraft(messages[target]?.content ?? ""); }}><Icon name="edit" size={13} /> Edit</button>
+      onClick={() => { setEditing(target); setDraft(messages[target]?.content ?? ""); }}><Icon name="edit" size={12} /> Edit</button>
   </div>;
   return <>
     {messages.length === 0 && (
@@ -444,7 +447,7 @@ function Conversation({ messages, busy, docName, context, onGoToPage, provider, 
             {m.error.code === "signed_out" && provider === "chatgpt" && (
               <button className="btn primary" onClick={onSignIn}>Continue with ChatGPT</button>
             )}
-            {questionOf(i) >= 0 && (editing === questionOf(i) ? editor(questionOf(i)) : actions(questionOf(i)))}
+            <div className="msg-actions"><CopyResponse text={m.error.message} /></div>
           </div>
         ) : m.content || m.interaction ? (
           <>

@@ -110,8 +110,8 @@ describe("Test mode labels", () => {
       start: "Start quiz",
       makeNew: "Make a new quiz",
       past: "Past quizzes",
-      end: "End quiz",
-      cancel: "Cancel quiz",
+      end: "End",
+      cancel: "Cancel",
     });
   });
 
@@ -121,8 +121,8 @@ describe("Test mode labels", () => {
       start: "Start examination",
       makeNew: "Make a new examination",
       past: "Past examinations",
-      end: "End examination",
-      cancel: "Cancel examination",
+      end: "End",
+      cancel: "Cancel",
     });
   });
 });
@@ -308,9 +308,9 @@ const settle = async () => {
 };
 
 describe("Test surface", () => {
-  it("shows the Test heading, a mode toggle on the same row and page controls", async () => {
+  it("shows a mode toggle on the same row and page controls", async () => {
     await mounting(null);
-    expect(container.querySelector("h2")?.textContent).toBe("Test");
+    expect(container.querySelector("h2")).toBeFalsy();
     expect(container.querySelector(".study-tool-title .study-mode-toggle")).toBeTruthy();
     expect(button("Practice quiz")).toBeTruthy();
     expect(button("Practice examination")).toBeTruthy();
@@ -430,24 +430,22 @@ describe("Test surface", () => {
     expect(container.textContent).not.toContain("Alpha is the term used on page 1.");
   });
 
-  it("shows mode-scoped End and Cancel controls with matching aria labels during a quiz", async () => {
+  it("shows short End and Cancel controls and the paper title during a quiz", async () => {
     await mounting({ tab: "quiz", id: 1 }, { docId: "doc-quiz-controls" });
     await click(button("Start quiz"));
-    expect(button("End quiz")?.getAttribute("aria-label")).toBe("End quiz");
-    expect(button("Cancel quiz")?.getAttribute("aria-label")).toBe("Cancel quiz");
-    expect(button("End examination")).toBeUndefined();
-    expect(button("Cancel examination")).toBeUndefined();
+    expect(button("End")?.getAttribute("aria-label")).toBe("End");
+    expect(button("Cancel")?.getAttribute("aria-label")).toBe("Cancel");
+    expect(container.querySelector(".study-test-title")?.textContent).toBe("Practice quiz");
   });
 
-  it("shows mode-scoped End and Cancel controls with matching aria labels during an examination", async () => {
+  it("shows short End and Cancel controls and the paper title during an examination", async () => {
     const examPaper = { ...paperFor([mcq]), mode: "exam" as const, examType: "standard" as const };
     await mounting({ tab: "exam", id: 1 }, { docId: "doc-exam-controls", paper: examPaper });
     await settle();
     await click(button("Start examination"));
-    expect(button("End examination")?.getAttribute("aria-label")).toBe("End examination");
-    expect(button("Cancel examination")?.getAttribute("aria-label")).toBe("Cancel examination");
-    expect(button("End quiz")).toBeUndefined();
-    expect(button("Cancel quiz")).toBeUndefined();
+    expect(button("End")?.getAttribute("aria-label")).toBe("End");
+    expect(button("Cancel")?.getAttribute("aria-label")).toBe("Cancel");
+    expect(container.querySelector(".study-test-title")?.textContent).toBeTruthy();
   });
 
   it("End scores and records the attempt, then opens review", async () => {
@@ -455,7 +453,7 @@ describe("Test surface", () => {
     await settle();
     await click(button("Start quiz"));
     await click(button("Alpha"));
-    await click(button("End quiz"));
+    await click(button("End"));
     await settle();
     expect(container.textContent).toContain("1 of 1 marks");
     expect(button("Retake")).toBeTruthy();
@@ -471,12 +469,12 @@ describe("Test surface", () => {
     await settle();
     await click(button("Start quiz"));
     await click(button("Alpha"));
-    await click(button("Cancel quiz"));
+    await click(button("Cancel"));
     expect(document.body.textContent).toContain("Your answers will be discarded and no result will be recorded.");
     await click(dialogButton("Keep working"));
     expect(container.textContent).toContain("Which term is named in the passage?");
-    await click(button("Cancel quiz"));
-    await click(dialogButton("Yes, Cancel quiz"));
+    await click(button("Cancel"));
+    await click(dialogButton("Yes, Cancel"));
     await settle();
     expect(container.textContent).not.toContain("Which term is named in the passage?");
     expect(button("Start quiz")).toBeTruthy();

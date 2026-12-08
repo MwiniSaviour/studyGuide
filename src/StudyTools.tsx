@@ -96,8 +96,8 @@ export function testLabels(mode: TestMode): TestLabels {
     start: "Start quiz",
     makeNew: "Make a new quiz",
     past: "Past quizzes",
-    end: "End quiz",
-    cancel: "Cancel quiz",
+    end: "End",
+    cancel: "Cancel",
     lastResult: "Last result",
     insights: "Performance & insights",
   } : {
@@ -105,8 +105,8 @@ export function testLabels(mode: TestMode): TestLabels {
     start: "Start examination",
     makeNew: "Make a new examination",
     past: "Past examinations",
-    end: "End examination",
-    cancel: "Cancel examination",
+    end: "End",
+    cancel: "Cancel",
     lastResult: "Last result",
     insights: "Performance & insights",
   };
@@ -934,8 +934,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       {tab === "quiz" && (
         <section className="study-tool-content">
           <div className="study-tool-title">
-            <span className="study-tool-icon"><Icon name="check" size={16} /></span>
-            <div><h2>Test</h2></div>
             {runningTest && !reviewing ? (
               <div className="study-test-timer" role="group" aria-label="Test timer">
                 <span className="study-timer-time" role="timer"
@@ -973,6 +971,9 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
               </>
             )}
           </div>
+          {runningTest && !reviewing && (
+            <div className="study-test-title" role="heading" aria-level={3}>{activePaper?.title ?? labels.mode}</div>
+          )}
           {mode === "exam" && (
             <div className="study-mode-row">
               <div className="study-mode-toggle" role="group" aria-label="Examination type">
