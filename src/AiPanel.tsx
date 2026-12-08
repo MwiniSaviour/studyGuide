@@ -188,11 +188,13 @@ export function finishExamResponse(
   examStreamRef: { current: string },
   id: string,
   ask: (request: ExamRequest) => void,
+  errorRef?: { current: string },
 ): boolean {
   const request = examRef.current;
   if (!request || request.id !== id) { examStreamRef.current = ""; return false; }
   const raw = examStreamRef.current;
   examStreamRef.current = "";
+  const noteError = (reason: string) => { if (errorRef) errorRef.current = reason.slice(0, 600); };
   const repair = (error: string, phase: ExamRequest["phase"]) => {
     if (request.attempts > 0) return false;
     ask({ ...request, id: crypto.randomUUID(), attempts: 1, phase,
@@ -200,6 +202,7 @@ export function finishExamResponse(
     return true;
   };
   const giveUp = () => {
+    noteError(errorRef?.current || "The model could not produce a usable paper.");
     request.resolve(null);
     examRef.current = null;
     return false;
@@ -209,6 +212,7 @@ export function finishExamResponse(
     const rubricId = request.rubricId ?? "theory-short";
     const parsed = parseExamScore(raw, { questionId, rubricId });
     if (!parsed.ok) {
+      noteError(parsed.error);
       const retried = repair(parsed.error, "score");
       if (!retried) {
         request.resolve({ questionId, rubricId, criterionScores: [], total: 0, max: rubricFor(rubricId).total,
@@ -228,7 +232,8 @@ export function finishExamResponse(
     const needsRepair = notes.length > 0 || /"ok"\s*:\s*false/i.test(raw);
     if (needsRepair && request.attempts === 0) {
       ask({ ...request, id: crypto.randomUUID(), attempts: 1, phase: "repair",
-        messages: [...request.messages, { role: "user", content: `Revise the paper to address: ${notes.join("; ") || "the review issues"}. Return the full corrected JSON paper and nothing else.` }] });
+        messages: [...request.messages, { role: "user", content:
+          `Revise the paper to address these review issues: ${notes.join("; ") || "the review issues"}.\nHere is the full paper to correct:\n${JSON.stringify(paper)}\nReturn one corrected JSON paper object and nothing else.` }] });
       return true;
     }
     request.resolve({ ...paper, reviewNotes: notes });
@@ -236,16 +241,23 @@ export function finishExamResponse(
     return false;
   }
   const parsed = parseExamPaper(raw, request.expected);
-  if (!parsed.ok) return repair(parsed.error, "repair") ? true : giveUp();
-  const blueprint = evaluateBlueprint(parsed.paper);
-  if (!blueprint.ok) return repair(blueprint.error ?? "The paper does not match its blueprint.", "repair") ? true : giveUp();
+  if (!parsed.ok) {
+    noteError(parsed.error);
+    return repair(parsed.error, "repair") ? true : giveUp();
+  }
+  const blueprint = evaluateBlueprint(parsed.paper, { allowAnyCount: true });
+  if (!blueprint.ok) {
+    const reason = blueprint.error ?? "The paper does not match its blueprint.";
+    noteError(reason);
+    return repair(reason, "repair") ? true : giveUp();
+  }
   if (request.phase === "repair") {
+    noteError("");
     request.resolve(parsed.paper);
     examRef.current = null;
     return false;
   }
   ask({ ...request, id: crypto.randomUUID(), phase: "critique", paper: parsed.paper,
-    options: critiqueAskOptions(request.options),
     messages: [{ role: "user", content: critiquePrompt(parsed.paper) }] });
   return true;
 }
@@ -645,6 +657,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const studyRef = useRef<StudyRequest | null>(null);
   const examRef = useRef<ExamRequest | null>(null);
   const examStreamRef = useRef("");
+  const examErrorRef = useRef("");
   const testHandoffRef = useRef<{ seed: string; transcript: string } | null>(null);
   const visionController = useRef<AbortController | null>(null);
   const visionPages = useRef(new Set<number>());
@@ -837,28 +850,31 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const runExamAsk = useCallback((request: ExamRequest) => {
     const failed = () => {
       if (examRef.current?.id !== request.id) return;
+      examErrorRef.current ||= "The provider couldn't finish the request.";
       examRef.current.resolve(null);
       examRef.current = null;
       examStreamRef.current = "";
       busyRef.current = null;
       setBusy(null);
     };
+    examErrorRef.current = "";
     examRef.current = request;
     examStreamRef.current = "";
     preparing.current = null;
     busyRef.current = request.id;
     setBusy(request.id);
-    void dispatchAsk({ id: request.id, ...request.options, messages: request.messages }, failed)?.catch(failed);
+    const options = request.phase === "critique" ? critiqueAskOptions(request.options) : request.options;
+    void dispatchAsk({ id: request.id, ...options, messages: request.messages }, failed)?.catch(failed);
   }, [dispatchAsk]);
 
   const finishExam = useCallback((id: string) =>
-    finishExamResponse(examRef, examStreamRef, id, runExamAsk), [runExamAsk]);
+    finishExamResponse(examRef, examStreamRef, id, runExamAsk, examErrorRef), [runExamAsk]);
 
-  const generateTestPaper = useCallback(async (request: TestGenerationRequest): Promise<ExamPaper | null> => {
-    if (!ai || !ready) return null;
+  const generateTestPaper = useCallback(async (request: TestGenerationRequest): Promise<ExamPaper> => {
+    if (!ai || !ready) throw new Error("Ask AI isn't connected.");
     const extracted = await documentText(pdf);
     const text = pagesFromDocumentText(extracted.text, request.pages);
-    if (!text.trim()) return null;
+    if (!text.trim()) throw new Error("No searchable text was found in the selected pages.");
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model,
@@ -868,11 +884,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const scope = request.pages?.length ? ` from pages ${request.pages.join(", ")}` : " from this document";
     const messages: AiMessage[] = [{ role: "user", content:
       `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Return a single JSON paper object and nothing else.` }];
-    return new Promise<ExamPaper | null>(resolve => runExamAsk({
+    examErrorRef.current = "";
+    return new Promise<ExamPaper>((resolve, reject) => runExamAsk({
       id: crypto.randomUUID(), phase: "paper", attempts: 0,
       expected: { mode: request.mode, examType: request.examType, count: request.count, pageCount: pdf.numPages },
       options, messages,
-      resolve: value => resolve(value && "questions" in value ? value : null),
+      resolve: value => {
+        if (value && "questions" in value) resolve(value);
+        else reject(new Error(examErrorRef.current || "The model could not produce a usable paper."));
+      },
     }));
   }, [ai, ready, pdf, askProvider, model, docName, effectiveWebModeValue, runExamAsk]);
 
@@ -929,6 +949,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (exam) {
         const request = examRef.current;
         if (request && request.id === event.id) {
+          examErrorRef.current = event.message ?? "The provider couldn't generate a paper.";
           request.resolve(request.phase === "score" ? {
             questionId: request.questionId ?? "", rubricId: request.rubricId ?? "theory-short",
             criterionScores: [], total: 0, max: rubricFor(request.rubricId ?? "theory-short").total,

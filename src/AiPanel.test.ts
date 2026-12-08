@@ -156,6 +156,30 @@ function examRequest(phase: ExamRequest["phase"], attempts: number, resolve: (va
   };
 }
 
+function validPaper(): ExamPaper {
+  return {
+    id: "paper-1", mode: "quiz", examType: "basic", title: "Practice quiz", instructions: "Answer all.",
+    questions: [{
+      id: "question-1", kind: "objective", section: "objective", prompt: "Name the process?",
+      page: 1, source: "Page text", marks: 1, answer: "Mitosis", explanation: "The text names mitosis.",
+    }],
+    totalMarks: 1, blueprint: { objective: 1, theory: 0, practical: 0 },
+    generatedAt: 1, model: "test", reviewNotes: [],
+  };
+}
+
+function examOptions() {
+  return {
+    provider: "gemini" as const,
+    model: "test",
+    document: {
+      name: "Notes", text: "text", truncated: false, recognized: false,
+      responseFormat: examResponseFormat({ mode: "quiz", examType: "basic", count: 1 }),
+    },
+    webSearch: { mode: "off" as const },
+  };
+}
+
 describe("exam generation response handling", () => {
   it("resolves a second invalid paper and clears the pending request", () => {
     const resolve = vi.fn();
@@ -196,6 +220,42 @@ describe("exam generation response handling", () => {
       questionId: "", rubricId: "theory-short", confidence: "low", needsReview: true,
     }));
     expect(ref.current).toBeNull();
+  });
+
+  it("records the validation reason when a paper cannot be resolved", () => {
+    const errorRef = { current: "" };
+    const ref = { current: examRequest("paper", 1, vi.fn()) };
+    const stream = { current: "not a paper" };
+    expect(finishExamResponse(ref, stream, "request-1", vi.fn(), errorRef)).toBe(false);
+    expect(errorRef.current).toMatch(/JSON object/);
+  });
+
+  it("hands the paper to the critique without replacing the exam response format", () => {
+    const ref = { current: { ...examRequest("paper", 0, vi.fn()), options: examOptions() as never,
+      messages: [{ role: "user" as const, content: "Generate" }] } };
+    const stream = { current: JSON.stringify(validPaper()) };
+    const ask = vi.fn();
+    expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(true);
+    const critique = ask.mock.calls[0][0] as ExamRequest;
+    expect(critique.phase).toBe("critique");
+    expect(critique.options.document.responseFormat).toEqual({ kind: "exam", mode: "quiz", examType: "basic", count: 1 });
+    expect(critique.paper?.questions[0].prompt).toBe("Name the process?");
+  });
+
+  it("repairs a critiqued paper with the exam response format, full paper JSON and the issues", () => {
+    const paper = validPaper();
+    const ref = { current: { ...examRequest("critique", 0, vi.fn()), options: examOptions() as never,
+      paper, messages: [{ role: "user" as const, content: critiquePrompt(paper) }] } };
+    const stream = { current: '{"ok":false,"issues":["Wrong key"]}' };
+    const ask = vi.fn();
+    expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(true);
+    const repair = ask.mock.calls[0][0] as ExamRequest;
+    expect(repair.phase).toBe("repair");
+    expect(repair.attempts).toBe(1);
+    expect(repair.options.document.responseFormat).toEqual({ kind: "exam", mode: "quiz", examType: "basic", count: 1 });
+    const message = repair.messages[repair.messages.length - 1].content;
+    expect(message).toContain("Wrong key");
+    expect(message).toContain(JSON.stringify(paper));
   });
 
   it("sends the critique with its own response format and asks for a deterministic review", () => {

@@ -340,6 +340,26 @@ describe("Test surface", () => {
     expect(onGenerateTest.mock.calls[0][0].pages).toEqual([2, 3]);
   });
 
+  it("shows the real generation reason and restarts on Retry", async () => {
+    await mounting(null);
+    onGenerateTest.mockImplementationOnce(async () => { throw new Error("Expected 5 questions, got 2"); });
+    await click(button("Make a new quiz"));
+    await settle();
+    expect(container.textContent).toContain("Expected 5 questions, got 2");
+    const retry = button("Retry");
+    expect(retry?.hasAttribute("disabled")).toBe(false);
+    let finish!: (value: ExamPaper) => void;
+    onGenerateTest.mockImplementationOnce(() => new Promise<ExamPaper>(resolve => { finish = resolve; }));
+    await click(retry);
+    expect(onGenerateTest).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("Generating your quiz");
+    expect(button("Retry")?.hasAttribute("disabled")).toBe(true);
+    await act(async () => { finish(paperFor([mcq])); });
+    await settle();
+    expect(container.textContent).not.toContain("Expected 5 questions, got 2");
+    expect(button("Start quiz")).toBeTruthy();
+  });
+
   it("replaces the mode toggle with an adjustable timer while the test runs", async () => {
     await mounting({ tab: "quiz", id: 1 });
     await click(button("Start quiz"));

@@ -136,14 +136,15 @@ function asText(value: unknown, limit: number): string | null {
 }
 
 function asPage(value: unknown, pageCount?: number): number | null {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) return null;
-  if (Number.isSafeInteger(pageCount) && (pageCount as number) >= 1 && value > (pageCount as number)) return null;
-  return value;
+  let page = value;
+  if (typeof page === "string" && /^\d+$/.test(page.trim())) page = Number(page.trim());
+  if (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1) return null;
+  if (Number.isSafeInteger(pageCount) && (pageCount as number) >= 1 && page > (pageCount as number)) return null;
+  return page;
 }
 
-function asMarks(value: unknown, fallback?: number): number | null {
-  if (value === undefined && fallback !== undefined) return fallback;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 50) return null;
+function asMarks(value: unknown, fallback = 1): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 50) return fallback;
   return value;
 }
 
@@ -205,12 +206,12 @@ export function evaluateBlueprint(paper: {
   questions: ExamQuestion[];
   blueprint?: Record<string, number>;
   totalMarks?: number;
-}): { ok: boolean; error?: string } {
+}, options?: { allowAnyCount?: boolean }): { ok: boolean; error?: string } {
   if (!isTestMode(paper?.mode) || !isExamType(paper?.examType)) return { ok: false, error: "Unknown test mode or exam type." };
   const key: BlueprintKey = blueprintKeyFor(paper.mode, paper.examType);
   const blueprint = blueprints[key];
   const questions = Array.isArray(paper.questions) ? paper.questions : [];
-  if (questions.length < blueprint.minQuestions || questions.length > blueprint.maxQuestions) {
+  if (!options?.allowAnyCount && (questions.length < blueprint.minQuestions || questions.length > blueprint.maxQuestions)) {
     return { ok: false, error: `${blueprint.label} needs ${blueprint.minQuestions}–${blueprint.maxQuestions} questions.` };
   }
   const counts = sectionCounts(questions);
@@ -249,10 +250,13 @@ export function rubricFor(id: RubricId): { id: RubricId; label: string; total: n
 interface QuestionParse {
   ok: true;
   question: Omit<ExamQuestion, "id">;
+  warnings: string[];
 }
 
 function parseQuestion(raw: unknown, index: number, pageCount?: number): QuestionParse | { ok: false; error: string } {
   const label = `Question ${index + 1}`;
+  const warnings: string[] = [];
+  const warn = (message: string) => warnings.push(`${label}: ${message}`.slice(0, LIMITS.note));
   if (!isRecord(raw)) return fail(`${label} is not an object.`);
   if (!isExamQuestionKind(raw.kind)) return fail(`${label} has an unknown question kind.`);
   const kind = raw.kind;
@@ -260,42 +264,51 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
   if (raw.section !== undefined && raw.section !== section) return fail(`${label} has a section that does not match its kind.`);
   const prompt = asText(raw.prompt, LIMITS.prompt);
   if (prompt === null) return fail(`${label} has no prompt.`);
-  const source = asText(raw.source, LIMITS.source);
+  const source = asText(raw.source, LIMITS.source)
+    ?? asText(raw.prompt, LIMITS.source)
+    ?? asText(raw.explanation, LIMITS.source)
+    ?? asText(raw.definition, LIMITS.source)
+    ?? asText(raw.snippet, LIMITS.source);
   if (source === null) return fail(`${label} has no source.`);
   const page = asPage(raw.page, pageCount);
   if (page === null) return fail(`${label} has an invalid page number.`);
-  const explanation = asText(raw.explanation, LIMITS.explanation);
-  if (explanation === null) return fail(`${label} has no explanation.`);
-  const marks = asMarks(raw.marks, section === "objective" ? 1 : undefined);
-  if (marks === null) return fail(`${label} has invalid marks.`);
+  const explanation = asText(raw.explanation, LIMITS.explanation)
+    ?? asText(raw.answer, LIMITS.explanation)
+    ?? asText(raw.definition, LIMITS.explanation)
+    ?? asText(raw.source, LIMITS.explanation)
+    ?? prompt;
+  const marks = asMarks(raw.marks, 1);
   const question: Omit<ExamQuestion, "id"> = { kind, section, prompt, page, source, marks, explanation };
 
   if (raw.bloom !== undefined) {
-    if (!isBloomLevel(raw.bloom)) return fail(`${label} has an unknown Bloom level.`);
-    question.bloom = raw.bloom;
+    const bloom = typeof raw.bloom === "string" ? raw.bloom.trim().toLowerCase() : "";
+    if (isBloomLevel(bloom)) question.bloom = bloom;
+    else warn(`ignored an unknown Bloom level (${String(raw.bloom).slice(0, 40)}).`);
   }
 
   if (kind === "mcq") {
     const options = raw.options;
-    if (!Array.isArray(options) || options.length < mcqRules.optionCount.min || options.length > mcqRules.optionCount.max) {
-      return fail(`${label} needs ${mcqRules.optionCount.min}–${mcqRules.optionCount.max} options.`);
+    if (!Array.isArray(options) || options.length < 2 || options.length > 6) {
+      return fail(`${label} needs 2–6 options.`);
     }
     const cleaned: string[] = [];
     for (const value of options) {
       const option = asText(value, LIMITS.option);
       if (option === null) return fail(`${label} has an empty option.`);
-      if (mcqRules.bannedPhrases.some(phrase => normalize(option).includes(phrase))) return fail(`${label} uses a banned option phrase.`);
+      const phrase = mcqRules.bannedPhrases.find(item => normalize(option).includes(item));
+      if (phrase) warn(`uses a banned option phrase ("${phrase}"); review the key.`);
       if (cleaned.some(prior => normalize(prior) === normalize(option))) return fail(`${label} repeats an option.`);
-      if (cleaned.some(prior => normalize(option).includes(normalize(prior)) || normalize(prior).includes(normalize(option)))) {
-        return fail(`${label} has overlapping options.`);
-      }
       cleaned.push(option);
     }
-    if (typeof raw.correctIndex !== "number" || !Number.isSafeInteger(raw.correctIndex) || raw.correctIndex < 0 || raw.correctIndex >= cleaned.length) {
+    const supplied = raw.correctIndex;
+    const index = typeof supplied === "string" && /^\d+$/.test(supplied.trim()) ? Number(supplied.trim()) : supplied;
+    if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) {
       return fail(`${label} has an invalid correctIndex.`);
     }
+    const zeroBased = index === cleaned.length && index > 0 ? index - 1 : index;
+    if (zeroBased < 0 || zeroBased >= cleaned.length) return fail(`${label} has an invalid correctIndex.`);
     question.options = cleaned;
-    question.correctIndex = raw.correctIndex;
+    question.correctIndex = zeroBased;
   } else if (kind === "truefalse") {
     if (typeof raw.correctBoolean !== "boolean") return fail(`${label} has no boolean key.`);
     question.correctBoolean = raw.correctBoolean;
@@ -327,7 +340,7 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
     question.rubricId = rubricId;
     question.imageAnswer = true;
   }
-  return { ok: true, question };
+  return { ok: true, question, warnings };
 }
 
 function answerKey(question: Omit<ExamQuestion, "id">): string {
@@ -351,20 +364,21 @@ export function parseExamPaper(
   let count = questionCountForExam(mode, Number.isSafeInteger(expected.count) ? expected.count as number : defaultCount(mode, examType));
   if (key === "entrance-basic") count = Math.min(blueprint.maxQuestions, Math.max(blueprint.minQuestions, count));
   if (!Array.isArray(object.questions) || object.questions.length === 0) return fail("No questions in the response.");
-  if (Number.isSafeInteger(expected.count) && object.questions.length !== count) {
-    return fail(`Expected ${count} question${count === 1 ? "" : "s"}, got ${object.questions.length}.`);
-  }
+  const reviewNotes: string[] = [];
+  const supplied = object.questions as unknown[];
+  if (supplied.length > count) reviewNotes.push(`The response had ${supplied.length} questions; kept the first ${count}.`.slice(0, LIMITS.note));
 
   const questions: ExamQuestion[] = [];
   const prompts = new Set<string>();
   const keys = new Set<string>();
-  for (const [index, rawQuestion] of object.questions.entries()) {
+  for (const [index, rawQuestion] of supplied.slice(0, count).entries()) {
     const parsed = parseQuestion(rawQuestion, index, expected.pageCount);
     if (!parsed.ok) return fail(parsed.error);
+    reviewNotes.push(...parsed.warnings);
     const prompt = normalize(parsed.question.prompt);
-    if (prompts.has(prompt)) return fail(`Question ${index + 1} repeats an earlier prompt.`);
+    if (prompts.has(prompt)) reviewNotes.push(`Question ${index + 1} repeats an earlier prompt.`.slice(0, LIMITS.note));
     const keyText = answerKey(parsed.question);
-    if (keyText && keys.has(keyText)) return fail(`Question ${index + 1} repeats an earlier answer.`);
+    if (keyText && keys.has(keyText)) reviewNotes.push(`Question ${index + 1} repeats an earlier answer.`.slice(0, LIMITS.note));
     prompts.add(prompt);
     if (keyText) keys.add(keyText);
     questions.push({ id: `question-${questions.length + 1}`, ...parsed.question });
@@ -375,9 +389,9 @@ export function parseExamPaper(
   const banned = questions.find(question => !allowed.includes(question.kind));
   if (banned) return fail(`${blueprint.label} cannot include ${banned.kind} questions.`);
   const counts = sectionCounts(questions);
-  const declared = object.blueprint === undefined ? counts : object.blueprint;
+  const declared = object.blueprint === undefined || supplied.length > count ? counts : object.blueprint;
   const totalMarks = questions.reduce((sum, question) => sum + question.marks, 0);
-  const evaluation = evaluateBlueprint({ mode, examType, questions, blueprint: isRecord(declared) ? (declared as Record<string, number>) : undefined, totalMarks: object.totalMarks as number | undefined });
+  const evaluation = evaluateBlueprint({ mode, examType, questions, blueprint: isRecord(declared) ? (declared as Record<string, number>) : undefined, totalMarks }, { allowAnyCount: true });
   if (!evaluation.ok) return fail(evaluation.error ?? "The paper does not match its blueprint.");
 
   const title = asText(object.title, LIMITS.title) ?? blueprint.label;
@@ -395,7 +409,7 @@ export function parseExamPaper(
     blueprint: counts,
     generatedAt: Date.now(),
     model: asText(object.model, LIMITS.model) ?? "",
-    reviewNotes: [],
+    reviewNotes,
   };
   return { ok: true, paper };
 }

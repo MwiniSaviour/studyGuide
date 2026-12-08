@@ -65,7 +65,7 @@ describe("exam schema guards and count rules", () => {
     expect(isExamQuestionKind("flashcard")).toBe(false);
   });
 
-  it("clamps counts by mode and enforces the requested count exactly", () => {
+  it("clamps counts by mode and caps the question list at the limit", () => {
     expect(questionCountForExam("quiz", 0)).toBe(1);
     expect(questionCountForExam("quiz", 99)).toBe(30);
     expect(questionCountForExam("exam", 4)).toBe(4);
@@ -74,9 +74,8 @@ describe("exam schema guards and count rules", () => {
     expect(parseValid(paper(objectives(15), { mode: "exam", examType: "basic", blueprint: undefined, totalMarks: undefined }), { ...expectedBasic, count: 99 }).questions).toHaveLength(15);
     expect(parseValid(paper(objectives(5), { mode: "exam", examType: "basic", blueprint: undefined, totalMarks: undefined }), { ...expectedBasic, count: 2 }).questions).toHaveLength(5);
     expect(parseValid(paper(objectives(3), { blueprint: undefined, totalMarks: undefined }), { ...expectedQuiz, count: 3 }).questions).toHaveLength(3);
-    expect(parseExamPaper(paper(objectives(2), { blueprint: undefined, totalMarks: undefined }), { ...expectedQuiz, count: 3 })).toMatchObject({ ok: false, error: expect.stringMatching(/Expected 3 questions/) });
-    expect(parseExamPaper(paper(objectives(4), { blueprint: undefined, totalMarks: undefined }), { ...expectedQuiz, count: 3 })).toMatchObject({ ok: false, error: expect.stringMatching(/Expected 3 questions/) });
-    expect(parseExamPaper(paper([question("objective", 1, 1)], { mode: "exam", examType: "standard", blueprint: undefined, totalMarks: undefined }), expectedStandard)).toMatchObject({ ok: false, error: expect.stringMatching(/2–30 questions/) });
+    expect(parseValid(paper(objectives(2), { blueprint: undefined, totalMarks: undefined }), { ...expectedQuiz, count: 3 }).questions).toHaveLength(2);
+    expect(parseValid(paper(objectives(4), { blueprint: undefined, totalMarks: undefined }), { ...expectedQuiz, count: 3 }).questions).toHaveLength(3);
   });
 });
 
@@ -121,40 +120,69 @@ describe("parseExamPaper", () => {
     expect(parseExamPaper("no JSON", expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/JSON object/) });
   });
 
-  it("rejects invalid question fields", () => {
+  it("still rejects malformed question kinds, pages, keys and rubrics", () => {
     const invalid = [
       [paper([{ ...question("objective", 1, 1), kind: "flashcard" }]), expectedQuiz, /question kind/],
       [paper([{ ...question("objective", 1, 1), section: "theory" }]), expectedQuiz, /section/],
       [paper([{ ...question("objective", 1, 1), page: 0 }]), expectedQuiz, /page number/],
       [paper([{ ...question("objective", 1, 1), page: 9 }]), { ...expectedQuiz, pageCount: 3 }, /page number/],
-      [paper([{ ...question("objective", 1, 1), source: "" }]), expectedQuiz, /no source/],
-      [paper([{ ...question("objective", 1, 1), explanation: "" }]), expectedQuiz, /no explanation/],
-      [paper([{ ...question("objective", 1, 1), marks: 0 }]), expectedQuiz, /invalid marks/],
-      [paper([{ ...question("mcq", 1, 1), options: ["One", "Two"] }]), expectedQuiz, /3–5 options/],
+      [paper([{ ...question("mcq", 1, 1), options: ["One"] }]), expectedQuiz, /2–6 options/],
+      [paper([{ ...question("mcq", 1, 1), options: ["One", "Two", "Three", "Four", "Five", "Six", "Seven"] }]), expectedQuiz, /2–6 options/],
       [paper([{ ...question("mcq", 1, 1), options: ["One", "One", "Three", "Four"] }]), expectedQuiz, /repeats an option/],
-      [paper([{ ...question("mcq", 1, 1), options: ["Cell", "Cell wall", "Nucleus", "Root"] }]), expectedQuiz, /overlapping options/],
-      [paper([{ ...question("mcq", 1, 1), options: ["One", "Two", "Three", "All of the above"] }]), expectedQuiz, /banned option phrase/],
       [paper([{ ...question("mcq", 1, 1), correctIndex: 9 }]), expectedQuiz, /correctIndex/],
       [paper([{ ...question("truefalse", 1, 1), correctBoolean: "true" }]), expectedQuiz, /boolean key/],
       [paper([{ ...question("objective", 1, 1), answer: "" }]), expectedQuiz, /no answer/],
       [paper([{ ...question("theory", 1, 10), criteria: [] }], { mode: "exam", examType: "standard" }), expectedStandard, /criteria list/],
       [paper([{ ...question("drawing", 1, 20), rubricId: "coem" }], { mode: "exam", examType: "standard" }), expectedStandard, /drawing rubric/],
       [paper([{ ...question("drawing", 1, 20), imageAnswer: false }], { mode: "exam", examType: "standard" }), expectedStandard, /image answer/],
-      [paper([{ ...question("mcq", 1, 1), bloom: "imagine" }]), expectedQuiz, /Bloom level/],
-      [paper([question("objective", 1, 1), { ...question("objective", 2, 1), prompt: "Question 1?" }]), expectedQuiz, /repeats an earlier prompt/],
-      [paper([question("objective", 1, 1), { ...question("objective", 2, 1), answer: "Answer 1" }]), expectedQuiz, /repeats an earlier answer/],
     ] as const;
     for (const [raw, expected, pattern] of invalid) {
       expect(parseExamPaper(raw, expected)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
     }
   });
 
+  it("tolerates realistic model output and records review notes instead of failing", () => {
+    const loose = parseValid(paper([{
+      ...question("objective", 1, 1), page: "2", marks: 0, source: "", explanation: "", answer: "Mitosis",
+    }]), expectedQuiz);
+    expect(loose.questions[0].page).toBe(2);
+    expect(loose.questions[0].marks).toBe(1);
+    expect(loose.questions[0].source).toBe("Question 1?");
+    expect(loose.questions[0].explanation).toBe("Mitosis");
+
+    const defined = parseValid(paper([{
+      ...question("objective", 1, 1), source: undefined, explanation: undefined, definition: "A definition from the page",
+    }]), expectedQuiz);
+    expect(defined.questions[0].source).toBe("Question 1?");
+    expect(defined.questions[0].explanation).toBe("Answer 1");
+
+    const mcq = parseValid(paper([{
+      ...question("mcq", 1, 1), options: ["Cell", "Cell wall", "Nucleus", "Root", "Stem", "Leaf"],
+      correctIndex: "2", bloom: "IMAGINE",
+    }]), expectedQuiz);
+    expect(mcq.questions[0].options).toHaveLength(6);
+    expect(mcq.questions[0].correctIndex).toBe(2);
+    expect(mcq.questions[0].bloom).toBeUndefined();
+
+    const warned = parseValid(paper([
+      question("objective", 1, 1),
+      { ...question("objective", 2, 1), prompt: "Question 1?", answer: "Answer 1" },
+      { ...question("mcq", 3, 1), options: ["One", "Two", "All of the above"] },
+    ]), expectedQuiz);
+    expect(warned.reviewNotes.some(note => /repeats an earlier prompt/.test(note))).toBe(true);
+    expect(warned.reviewNotes.some(note => /repeats an earlier answer/.test(note))).toBe(true);
+    expect(warned.reviewNotes.some(note => /banned option phrase/.test(note))).toBe(true);
+
+    expect(parseValid(paper(objectives(3), { totalMarks: 99 }), expectedQuiz).totalMarks).toBe(3);
+    expect(parseValid(paper(objectives(2), { mode: "exam", examType: "basic" }), expectedBasic).questions).toHaveLength(2);
+  });
+
   it("enforces blueprint and mode rules", () => {
     expect(parseExamPaper(paper([question("mcq", 1, 1), question("essay", 2, 50)], { mode: "quiz" }), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/cannot include essay/) });
     expect(parseExamPaper(paper(objectives(5), { mode: "exam" }), expectedStandard)).toMatchObject({ ok: false, error: expect.stringMatching(/blend objective and theory/) });
     expect(parseExamPaper(paper(objectives(3), { blueprint: { objective: 2, theory: 0, practical: 0 } }), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/blueprint count/) });
-    expect(parseExamPaper(paper(objectives(3), { totalMarks: 2 }), expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/total marks/) });
-    expect(parseExamPaper(paper(objectives(2), { mode: "exam", examType: "basic" }), expectedBasic)).toMatchObject({ ok: false, error: expect.stringMatching(/5–15 questions/) });
+    expect(parseValid(paper(objectives(3), { totalMarks: 2 }), expectedQuiz).totalMarks).toBe(3);
+    expect(parseValid(paper(objectives(2), { mode: "exam", examType: "basic" }), expectedBasic).questions).toHaveLength(2);
     expect(parseExamPaper(paper(objectives(2)), expectedStandard)).toMatchObject({ ok: false, error: expect.stringMatching(/Expected exam mode/) });
     expect(evaluateBlueprint({ mode: "exam", examType: "basic", questions: objectives(16) as never }).ok).toBe(false);
     expect(evaluateBlueprint({ mode: "quiz", examType: "standard", questions: [] as never })).toMatchObject({ ok: false });

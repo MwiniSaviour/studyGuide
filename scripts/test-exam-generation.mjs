@@ -264,7 +264,7 @@ check("extracts fenced and plain JSON, ignoring model ids and metadata", () => {
   badPaper("No JSON here", { mode: "quiz", examType: "standard" }, /JSON object/, "no JSON");
 });
 
-check("clamps counts by mode and exam type and enforces the requested count", () => {
+check("clamps counts by mode and exam type and caps the question list at the limit", () => {
   assert.equal(questionCountForExam("quiz", 99), 30);
   assert.equal(questionCountForExam("quiz", 0), 1);
   assert.equal(questionCountForExam("exam", 4), 4);
@@ -274,47 +274,68 @@ check("clamps counts by mode and exam type and enforces the requested count", ()
   assert.equal(okPaper(paperFor(objectives(15), { mode: "exam", examType: "basic", blueprint: undefined, totalMarks: undefined }), { mode: "exam", examType: "basic", count: 99 }, "basic max").questions.length, 15);
   assert.equal(okPaper(paperFor(objectives(5), { mode: "exam", examType: "basic", blueprint: undefined, totalMarks: undefined }), { mode: "exam", examType: "basic", count: 2 }, "basic min").questions.length, 5);
   assert.equal(okPaper(paperFor(objectives(3), { blueprint: undefined, totalMarks: undefined }), { mode: "quiz", examType: "standard", count: 3 }, "quiz cap").questions.length, 3);
-  badPaper(paperFor(objectives(2), { blueprint: undefined, totalMarks: undefined }), { mode: "quiz", examType: "standard", count: 3 }, /Expected 3 questions/, "too few");
-  badPaper(paperFor(objectives(4), { blueprint: undefined, totalMarks: undefined }), { mode: "quiz", examType: "standard", count: 3 }, /Expected 3 questions/, "too many");
-  badPaper(paperFor([question("objective", 1, 1)], { mode: "exam", examType: "standard", blueprint: undefined, totalMarks: undefined }), { mode: "exam", examType: "standard" }, /2–30 questions/, "single standard question");
+  assert.equal(okPaper(paperFor(objectives(2), { blueprint: undefined, totalMarks: undefined }), { mode: "quiz", examType: "standard", count: 3 }, "too few").questions.length, 2);
+  assert.equal(okPaper(paperFor(objectives(4), { blueprint: undefined, totalMarks: undefined }), { mode: "quiz", examType: "standard", count: 3 }, "too many").questions.length, 3);
+  assert.equal(okPaper(paperFor(objectives(2), { mode: "exam", examType: "basic" }), { mode: "exam", examType: "basic", count: 5 }, "below blueprint minimum").questions.length, 2);
 });
 
-check("rejects repeated prompts and repeated answer keys", () => {
+check("records repeated prompts and repeated answer keys as review notes", () => {
   const duplicatePrompt = paperFor([question("objective", 1, 1), question("objective", 2, 1, { prompt: "Question 1?" })]);
-  badPaper(duplicatePrompt, { mode: "quiz", examType: "standard" }, /repeats an earlier prompt/, "duplicate prompt");
+  const promptPaper = okPaper(duplicatePrompt, { mode: "quiz", examType: "standard" }, "duplicate prompt");
+  assert.ok(promptPaper.reviewNotes.some(note => /repeats an earlier prompt/.test(note)));
   const duplicateAnswer = paperFor([question("objective", 1, 1), question("objective", 2, 1, { answer: "Answer 1" })]);
-  badPaper(duplicateAnswer, { mode: "quiz", examType: "standard" }, /repeats an earlier answer/, "duplicate answer");
+  const answerPaper = okPaper(duplicateAnswer, { mode: "quiz", examType: "standard" }, "duplicate answer");
+  assert.ok(answerPaper.reviewNotes.some(note => /repeats an earlier answer/.test(note)));
 });
 
-check("validates kinds, sections, options, keys, pages and sources", () => {
+check("validates kinds, sections, option shapes, keys, pages and rubrics", () => {
   const expected = { mode: "quiz", examType: "standard" };
   badPaper(paperFor([{ ...question("objective", 1, 1), kind: "flashcard" }]), expected, /unknown question kind/, "unknown kind");
   badPaper(paperFor([{ ...question("objective", 1, 1), section: "theory" }]), expected, /section/, "wrong section");
   badPaper(paperFor([{ ...question("objective", 1, 1), page: 0 }]), expected, /page number/, "bad page");
   badPaper(paperFor([{ ...question("objective", 1, 1), page: 9 }]), { ...expected, pageCount: 3 }, /page number/, "page past end");
-  badPaper(paperFor([{ ...question("objective", 1, 1), source: "" }]), expected, /no source/, "no source");
-  badPaper(paperFor([{ ...question("objective", 1, 1), explanation: "" }]), expected, /no explanation/, "no explanation");
-  badPaper(paperFor([{ ...question("objective", 1, 1), marks: 0 }]), expected, /invalid marks/, "zero marks");
-  badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One", "Two"] }]), expected, /3–5 options/, "few options");
-  badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One", "Two", "Three", "Four", "Five", "Six"] }]), expected, /3–5 options/, "many options");
+  badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One"] }]), expected, /2–6 options/, "too few options");
+  badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One", "Two", "Three", "Four", "Five", "Six", "Seven"] }]), expected, /2–6 options/, "too many options");
   badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One", "One", "Three", "Four"] }]), expected, /repeats an option/, "duplicate option");
-  badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["Cell", "Cell wall", "Nucleus", "Root"] }]), expected, /overlapping options/, "overlapping options");
-  badPaper(paperFor([{ ...question("mcq", 1, 1), options: ["One", "Two", "Three", "All of the above"] }]), expected, /banned option phrase/, "banned phrase");
   badPaper(paperFor([{ ...question("mcq", 1, 1), correctIndex: 9 }]), expected, /correctIndex/, "bad correctIndex");
   badPaper(paperFor([{ ...question("truefalse", 1, 1), correctBoolean: "true" }]), expected, /boolean key/, "missing boolean");
   badPaper(paperFor([{ ...question("objective", 1, 1), answer: "   " }]), expected, /no answer/, "missing short answer");
   badPaper(paperFor([{ ...question("theory", 1, 10), criteria: [] }], { mode: "exam", examType: "standard" }), { mode: "exam", examType: "standard" }, /criteria list/, "missing criteria");
   badPaper(paperFor([{ ...question("drawing", 1, 20), rubricId: "coem" }], { mode: "exam", examType: "standard" }), { mode: "exam", examType: "standard" }, /drawing rubric/, "wrong drawing rubric");
   badPaper(paperFor([{ ...question("drawing", 1, 20), imageAnswer: false }], { mode: "exam", examType: "standard" }), { mode: "exam", examType: "standard" }, /image answer/, "drawing without image");
-  badPaper(paperFor([{ ...question("mcq", 1, 1), bloom: "imagine" }]), expected, /Bloom level/, "bad bloom");
 });
 
-check("enforces mode blueprints and question count ranges", () => {
+check("tolerates realistic model output and keeps warnings in review notes", () => {
+  const expected = { mode: "quiz", examType: "standard" };
+  const loose = okPaper(paperFor([{
+    ...question("objective", 1, 1), page: "2", marks: 0, source: "", explanation: "", answer: "Mitosis",
+  }]), expected, "coerced fields");
+  assert.equal(loose.questions[0].page, 2);
+  assert.equal(loose.questions[0].marks, 1);
+  assert.equal(loose.questions[0].source, "Question 1?");
+  assert.equal(loose.questions[0].explanation, "Mitosis");
+
+  const mcq = okPaper(paperFor([{
+    ...question("mcq", 1, 1), options: ["Cell", "Cell wall", "Nucleus", "Root", "Stem", "Leaf"],
+    correctIndex: "2", bloom: "IMAGINE",
+  }]), expected, "six options and string key");
+  assert.equal(mcq.questions[0].options.length, 6);
+  assert.equal(mcq.questions[0].correctIndex, 2);
+  assert.equal(mcq.questions[0].bloom, undefined);
+
+  const warned = okPaper(paperFor([{
+    ...question("mcq", 1, 1), options: ["One", "Two", "All of the above"],
+  }]), expected, "banned option phrase");
+  assert.ok(warned.reviewNotes.some(note => /banned option phrase/.test(note)));
+  assert.equal(okPaper(paperFor(objectives(3), { totalMarks: 99 }), expected, "model total").totalMarks, 3);
+});
+
+check("enforces mode blueprints while deriving question counts and totals from the paper", () => {
   badPaper(paperFor([question("mcq", 1, 1), question("essay", 2, 50)], { mode: "quiz", examType: "standard", blueprint: { objective: 1, theory: 1, practical: 0 } }), { mode: "quiz", examType: "standard" }, /cannot include essay/, "quiz with essay");
   badPaper(paperFor(objectives(5), { mode: "exam", examType: "standard", blueprint: { objective: 5, theory: 0, practical: 0 } }), { mode: "exam", examType: "standard" }, /blend objective and theory/, "unblended standard");
   badPaper(paperFor(objectives(3), { mode: "quiz", examType: "standard", blueprint: { objective: 2, theory: 0, practical: 0 } }), { mode: "quiz", examType: "standard" }, /blueprint count/, "blueprint mismatch");
-  badPaper(paperFor(objectives(3), { mode: "quiz", examType: "standard", totalMarks: 2 }), { mode: "quiz", examType: "standard" }, /total marks/, "total mismatch");
-  badPaper(paperFor(objectives(2), { mode: "exam", examType: "basic" }), { mode: "exam", examType: "basic" }, /5–15 questions/, "basic too short");
+  assert.equal(okPaper(paperFor(objectives(3), { mode: "quiz", examType: "standard", totalMarks: 2 }), { mode: "quiz", examType: "standard" }, "total mismatch").totalMarks, 3);
+  assert.equal(okPaper(paperFor(objectives(2), { mode: "exam", examType: "basic" }), { mode: "exam", examType: "basic" }, "basic below minimum").questions.length, 2);
   assert.match(evaluateBlueprint({ mode: "exam", examType: "basic", questions: objectives(16), blueprint: { objective: 16, theory: 0, practical: 0 } }).error ?? "", /5–15 questions/);
   badPaper({ ...paperFor(objectives(2)), mode: "exam" }, { mode: "quiz", examType: "standard" }, /Expected quiz mode/, "wrong mode");
   const standard = standardPaper();
