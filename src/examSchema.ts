@@ -138,9 +138,9 @@ function asText(value: unknown, limit: number): string | null {
 function asPage(value: unknown, pageCount?: number): number | null {
   let page = value;
   if (typeof page === "string" && /^\d+$/.test(page.trim())) page = Number(page.trim());
-  if (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1) return null;
-  if (Number.isSafeInteger(pageCount) && (pageCount as number) >= 1 && page > (pageCount as number)) return null;
-  return page;
+  if (typeof page !== "number" || !Number.isSafeInteger(page)) return null;
+  const count = Number.isSafeInteger(pageCount) && (pageCount as number) >= 1 ? (pageCount as number) : 1;
+  return Math.min(count, Math.max(1, page));
 }
 
 function asMarks(value: unknown, fallback = 1): number {
@@ -191,7 +191,10 @@ function extractObject(raw: unknown): Record<string, unknown> | null {
         depth--;
         if (depth !== 0) continue;
         try {
-          const parsed: unknown = JSON.parse(raw.slice(start, index + 1));
+          const candidate = raw.slice(start, index + 1)
+            .replace(/\]\s*"([A-Za-z_]\w*)"/g, '], "$1"')
+            .replace(/}\s*"([A-Za-z_]\w*)"/g, '}, "$1"');
+          const parsed: unknown = JSON.parse(candidate);
           if (isRecord(parsed)) return parsed;
         } catch {}
         break;
@@ -334,31 +337,28 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
     question.options = cleaned;
     question.correctIndex = zeroBased;
   } else if (kind === "truefalse") {
-    const keys: boolean[] = [];
+    let key: boolean | null = null;
     if (raw.correctBoolean !== undefined) {
-      const value = trueFalseFromBoolean(raw.correctBoolean);
-      if (value === null) return fail(`${label} has an invalid boolean key.`);
-      keys.push(value);
-    }
-    if (raw.answer !== undefined) {
-      const value = trueFalseFromBoolean(raw.answer);
-      if (value !== null) keys.push(value);
-    }
-    if (raw.correctIndex !== undefined) {
-      const value = trueFalseFromIndex(raw.correctIndex);
-      if (value !== null) keys.push(value);
-    }
-    if (keys.length === 0) return fail(`${label} has no boolean key.`);
-    if (keys.some(value => value !== keys[0])) return fail(`${label} has conflicting boolean keys.`);
-    question.correctBoolean = keys[0];
+      key = trueFalseFromBoolean(raw.correctBoolean);
+      if (key === null) return fail(`${label} has an invalid boolean key.`);
+    } else if (raw.answer !== undefined) key = trueFalseFromBoolean(raw.answer);
+    else if (raw.correctIndex !== undefined) key = trueFalseFromIndex(raw.correctIndex);
+    if (key === null) return fail(`${label} has no boolean key.`);
+    question.correctBoolean = key;
   } else if (kind === "objective") {
-    const answer = asText(raw.answer, LIMITS.answer);
+    const answer = asText(raw.answer, LIMITS.answer)
+      ?? asText(raw.correctAnswer, LIMITS.answer)
+      ?? asText(raw.key, LIMITS.answer)
+      ?? asText(raw.explanation, LIMITS.answer);
     if (answer === null) return fail(`${label} has no answer.`);
     question.answer = answer;
   } else if (kind === "theory" || kind === "essay") {
-    if (!Array.isArray(raw.criteria) || raw.criteria.length === 0 || raw.criteria.length > 6) return fail(`${label} needs a short criteria list.`);
+    const supplied = Array.isArray(raw.criteria) ? raw.criteria
+      : kind === "essay" ? ["Content", "Organisation", "Expression", "Mechanical accuracy"]
+        : ["Understanding", "Explanation", "Application"];
+    if (!Array.isArray(supplied) || supplied.length === 0 || supplied.length > 6) return fail(`${label} needs a short criteria list.`);
     const criteria: string[] = [];
-    for (const value of raw.criteria) {
+    for (const value of supplied) {
       const criterion = asText(value, LIMITS.criterion);
       if (criterion === null) return fail(`${label} has an empty criterion.`);
       if (criteria.some(prior => normalize(prior) === normalize(criterion))) return fail(`${label} repeats a criterion.`);

@@ -28,6 +28,7 @@ import {
   documentText,
   documentTextForTurn,
   examEvidenceContext,
+  examOutputTokens,
   examResponseFormat,
   finishExamResponse,
   handoffContextFor,
@@ -35,6 +36,7 @@ import {
   hfPullBlockReason,
   imageScoringSupportedFor,
   LocalSetup,
+  localAskRoute,
   MAX_HISTORY_TURN_CHARS,
   MAX_HISTORY_TURNS,
   MicChip,
@@ -168,6 +170,18 @@ describe("test generation request", () => {
     expect(studyQuestionCountFor("Start a 5-question test")).toBe(5);
     expect(studyQuestionCountFor("Start a 30-question test")).toBe(10);
     expect(studyQuestionCountFor("Start a quiz")).toBe(5);
+  });
+
+  it("gives exam generation enough output tokens for a full paper", () => {
+    expect(examOutputTokens()).toBeGreaterThanOrEqual(8192);
+  });
+
+  it("sends the Ollama address and model bytes on local asks", () => {
+    expect(localAskRoute({
+      mode: "offline", runtimeChoice: "ollama",
+      localModel: { id: "qwen2.5:1.5b", name: "Qwen", baseUrl: "http://127.0.0.1:11434", bytes: 986_000_000 } as never,
+      offline: null as never,
+    })).toEqual({ baseUrl: "http://127.0.0.1:11434", bytes: 986_000_000 });
   });
 
   it("asks the provider for a rubric score tied to one question", () => {
@@ -593,8 +607,8 @@ describe("background document indexing", () => {
     }
   });
 
-  it("asks local exam requests for an 8192-token context window", () => {
-    expect(OFFLINE_EXAM_CONTEXT_TOKENS).toBe(8192);
+  it("asks local exam requests for a context window that leaves room for a full paper", () => {
+    expect(OFFLINE_EXAM_CONTEXT_TOKENS).toBe(16384);
   });
 });
 

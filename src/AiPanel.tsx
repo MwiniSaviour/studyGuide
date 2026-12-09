@@ -451,7 +451,7 @@ export const MAX_HIGHLIGHT_CHARS = 12_000;
 /** Evidence packs for exam generation: cloud models get the wiki budget, local ones leave room for output. */
 export const EXAM_CONTEXT_CHARS = WIKI_QUESTION_CHARS;
 export const OFFLINE_EXAM_CONTEXT_CHARS = 16_000;
-export const OFFLINE_EXAM_CONTEXT_TOKENS = 8192;
+export const OFFLINE_EXAM_CONTEXT_TOKENS = 16384;
 
 type IdleWindow = Window & {
   requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number;
@@ -487,6 +487,18 @@ export function examEvidenceContext(
   return retrieveIndexedContextOr(getDocumentIndexFor(input), prompt, options, fallback);
 }
 
+export function localAskRoute({ mode, runtimeChoice, localModel, offline }: {
+  mode: "offline" | "online";
+  runtimeChoice: "ollama" | "bundled";
+  localModel: { baseUrl?: string; bytes?: number } | null;
+  offline: { model?: { sizeBytes?: number } | null } | null;
+}) {
+  return {
+    baseUrl: mode === "offline" && runtimeChoice === "ollama" ? localModel?.baseUrl : undefined,
+    bytes: mode === "offline" ? (runtimeChoice === "bundled" ? offline?.model?.sizeBytes : localModel?.bytes) : undefined,
+  };
+}
+
 interface StoredIndexRecord { index?: DocumentIndex | null; generation?: number }
 
 function cap(text: string, limit: number): string {
@@ -499,6 +511,10 @@ export function clampHighlight(text: string): string {
 
 export function outputBudgetForAsk(): { maxOutputTokens: number } {
   return { maxOutputTokens: savedMaxOutputTokens() };
+}
+
+export function examOutputTokens(): number {
+  return Math.max(8192, savedMaxOutputTokens());
 }
 
 // The model sees the generated questions, answers and recorded results as plain text appended to the assistant turn.
@@ -1244,8 +1260,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     if (!text.trim()) throw new Error("No searchable text was found in the selected pages.");
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
-      provider: askProvider, model,
-      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined,
+      provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
+      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined, maxOutputTokens: examOutputTokens(),
       document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true },
       webSearch: { mode: effectiveWebModeValue, query: `${request.mode} ${request.examType} paper` },
     };
@@ -1260,7 +1276,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
         else reject(new Error(examErrorRef.current || "The model could not produce a usable paper."));
       },
     }));
-  }, [ai, ready, pdf, askProvider, model, docId, docName, mode, effectiveWebModeValue, runExamAsk]);
+  }, [ai, ready, pdf, askProvider, model, docId, docName, mode, runtimeChoice, localModel, offline,
+    effectiveWebModeValue, runExamAsk]);
 
   const scoreExamItem = useCallback(async (request: TestScoreRequest): Promise<ScoreResult | null> => {
     if (!ai || !ready) return null;
@@ -1280,8 +1297,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     }, () => extracted.text);
     const imageCapable = imageScoringSupportedFor(mode, askProvider);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
-      provider: askProvider, model,
-      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined,
+      provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
+      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined, maxOutputTokens: examOutputTokens(),
       image: imageCapable ? request.image : undefined,
       document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true },
       webSearch: { mode: effectiveWebModeValue, query: "" },
@@ -1292,7 +1309,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       options, messages, questionId: request.question.id, rubricId,
       resolve: value => resolve(value && "criterionScores" in value ? value : null),
     }));
-  }, [ai, ready, pdf, askProvider, model, docId, docName, effectiveWebModeValue, mode, runExamAsk]);
+  }, [ai, ready, pdf, askProvider, model, docId, docName, effectiveWebModeValue, mode,
+    runtimeChoice, localModel, offline, runExamAsk]);
 
   const continueTestInAskAI = useCallback((handoff: TestHandoff) => {
     testHandoffRef.current = { seed: handoff.seed, transcript: handoff.transcript };
@@ -1609,10 +1627,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       if (preparing.current !== id) return;
       preparing.current = null;
       const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> & { maxOutputTokens?: number } = {
-        provider: askProvider, model,
+        provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
         image: imageData || undefined,
-        baseUrl: mode === "offline" && runtimeChoice === "ollama" ? localModel?.baseUrl : undefined,
-        bytes: mode === "offline" ? (runtimeChoice === "bundled" ? offline?.model?.sizeBytes : localModel?.bytes) : undefined,
         contextTokens: mode === "offline" ? offlineContextTokensForAsk(offline) : undefined,
         maxOutputTokens: outputBudgetForAsk().maxOutputTokens,
         document: { name: docName, ...document, ...(responseFormat ? { responseFormat } : {}) },

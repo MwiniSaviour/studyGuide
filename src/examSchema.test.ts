@@ -108,6 +108,12 @@ describe("parseExamPaper", () => {
     expect(theory.questions[1].rubricId).toBe("theory-short");
   });
 
+  it("repairs a missing comma before an answer key", () => {
+    const malformed = JSON.stringify(paper([question("mcq", 1, 1)]))
+      .replace('],"correctIndex"', ']"correctIndex"');
+    expect(parseValid(malformed, expectedQuiz).questions[0].correctIndex).toBe(0);
+  });
+
   it("accepts fenced and plain JSON and ignores model ids", () => {
     const raw = paper(objectives(2));
     const fenced = `Here:\n\`\`\`json\n${JSON.stringify(raw)}\n\`\`\`\nDone.`;
@@ -124,14 +130,13 @@ describe("parseExamPaper", () => {
     const invalid = [
       [paper([{ ...question("objective", 1, 1), kind: "flashcard" }]), expectedQuiz, /question kind/],
       [paper([{ ...question("objective", 1, 1), section: "theory" }]), expectedQuiz, /section/],
-      [paper([{ ...question("objective", 1, 1), page: 0 }]), expectedQuiz, /page number/],
-      [paper([{ ...question("objective", 1, 1), page: 9 }]), { ...expectedQuiz, pageCount: 3 }, /page number/],
+      [paper([{ ...question("objective", 1, 1), page: "many" }]), expectedQuiz, /page number/],
       [paper([{ ...question("mcq", 1, 1), options: ["One"] }]), expectedQuiz, /2–6 options/],
       [paper([{ ...question("mcq", 1, 1), options: ["One", "Two", "Three", "Four", "Five", "Six", "Seven"] }]), expectedQuiz, /2–6 options/],
       [paper([{ ...question("mcq", 1, 1), options: ["One", "One", "Three", "Four"] }]), expectedQuiz, /repeats an option/],
       [paper([{ ...question("mcq", 1, 1), correctIndex: 9 }]), expectedQuiz, /correctIndex/],
       [paper([{ ...question("truefalse", 1, 1), correctBoolean: undefined }]), expectedQuiz, /boolean key/],
-      [paper([{ ...question("objective", 1, 1), answer: "" }]), expectedQuiz, /no answer/],
+      [paper([{ ...question("objective", 1, 1), answer: "", explanation: undefined }]), expectedQuiz, /no answer/],
       [paper([{ ...question("theory", 1, 10), criteria: [] }], { mode: "exam", examType: "standard" }), expectedStandard, /criteria list/],
       [paper([{ ...question("drawing", 1, 20), rubricId: "coem" }], { mode: "exam", examType: "standard" }), expectedStandard, /drawing rubric/],
       [paper([{ ...question("drawing", 1, 20), imageAnswer: false }], { mode: "exam", examType: "standard" }), expectedStandard, /image answer/],
@@ -139,6 +144,27 @@ describe("parseExamPaper", () => {
     for (const [raw, expected, pattern] of invalid) {
       expect(parseExamPaper(raw, expected)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
     }
+  });
+
+  it("derives an objective answer from the explanation when the model omits it", () => {
+    const parsed = parseValid(paper([{
+      ...question("objective", 1, 1), answer: undefined, explanation: "The field deflects charged particles from the sun.",
+    }]), expectedQuiz);
+    expect(parsed.questions[0].answer).toBe("The field deflects charged particles from the sun.");
+  });
+
+  it("clamps impossible page numbers into the document range", () => {
+    const parsed = parseValid(paper([question("objective", 1, 1, { page: 99 })]), { ...expectedQuiz, pageCount: 3 });
+    expect(parsed.questions[0].page).toBe(3);
+  });
+
+  it("derives theory criteria when the model omits them", () => {
+    const parsed = parseValid(paper([
+      question("objective", 1, 1),
+      { ...question("theory", 2, 10), criteria: undefined },
+    ], { mode: "exam" }), expectedStandard);
+    expect(parsed.questions[1].kind).toBe("theory");
+    expect(parsed.questions[1].criteria?.length).toBeGreaterThan(0);
   });
 
   it("accepts explicit true/false keys in boolean, string, answer and correctIndex forms", () => {
@@ -173,14 +199,14 @@ describe("parseExamPaper", () => {
       expect(parseExamPaper(paper([question("truefalse", 1, 1, { correctBoolean: undefined, ...extra })]), expectedQuiz))
         .toMatchObject({ ok: false, error: expect.stringMatching(/boolean key/) });
     }
-    expect(parseExamPaper(paper([question("truefalse", 1, 1, { correctBoolean: true, answer: "false" })]), expectedQuiz))
-      .toMatchObject({ ok: false, error: expect.stringMatching(/conflicting boolean keys/) });
+    expect(parseValid(paper([question("truefalse", 1, 1, { correctBoolean: true, answer: "false", correctIndex: 1 })]), expectedQuiz)
+      .questions[0].correctBoolean).toBe(true);
   });
 
   it("tolerates realistic model output and records review notes instead of failing", () => {
     const loose = parseValid(paper([{
       ...question("objective", 1, 1), page: "2", marks: 0, source: "", explanation: "", answer: "Mitosis",
-    }]), expectedQuiz);
+    }]), { ...expectedQuiz, pageCount: 2 });
     expect(loose.questions[0].page).toBe(2);
     expect(loose.questions[0].marks).toBe(1);
     expect(loose.questions[0].source).toBe("Question 1?");
@@ -335,7 +361,7 @@ describe("examPaperTranscript", () => {
   it("gives a compact plain-text review with keys, sources and a hard limit", () => {
     const parsed = parseValid(paper([
       question("mcq", 1, 1), question("essay", 2, 50),
-    ], { mode: "exam", examType: "standard", blueprint: { objective: 1, theory: 1, practical: 0 } }), expectedStandard);
+    ], { mode: "exam", examType: "standard", blueprint: { objective: 1, theory: 1, practical: 0 } }), { ...expectedStandard, pageCount: 3 });
     const text = examPaperTranscript(parsed);
     expect(text.startsWith("[Test paper: Standard examination (exam/standard)]")).toBe(true);
     expect(text).toMatch(/1\. \[mcq\/objective, 1 mark\] Question 1\? \.\.\. \(p\. 2\)/);
