@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import { MoreMenu } from "./MoreMenu";
 import type { Mark, MarkupState, StandaloneNote } from "./markup";
@@ -63,30 +64,32 @@ type RichEditorProps = {
   placeholder: string;
   ariaLabel: string;
   onChange: (text: string, html: string) => void;
+  onOpenImage?: (src: string, remove: () => void) => void;
   className?: string;
 };
 
-function RichNoteEditor({ html, placeholder, ariaLabel, onChange, className = "" }: RichEditorProps) {
+function RichNoteEditor({ html, placeholder, ariaLabel, onChange, onOpenImage, className = "" }: RichEditorProps) {
   const ref = useRef<HTMLDivElement>(null);
   const timer = useRef(0);
   const changeRef = useRef(onChange);
   const htmlRef = useRef(html);
+  const emittedRef = useRef<string | null>(null);
   const emitRef = useRef<() => void>(() => {});
   changeRef.current = onChange;
 
   useEffect(() => {
-    htmlRef.current = html;
+    if (html === emittedRef.current) return;
     if (ref.current && ref.current.innerHTML !== html) ref.current.innerHTML = html;
+    emittedRef.current = html;
+    htmlRef.current = html;
   }, [html]);
 
-  useEffect(() => () => {
-    window.clearTimeout(timer.current);
-    emitRef.current();
-  }, []);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const emit = () => {
     const clean = sanitizeNoteHtml(ref.current?.innerHTML ?? htmlRef.current);
     htmlRef.current = clean;
+    emittedRef.current = clean;
     changeRef.current(htmlToPlain(clean), clean);
   };
   emitRef.current = emit;
@@ -189,6 +192,13 @@ function RichNoteEditor({ html, placeholder, ariaLabel, onChange, className = ""
       aria-multiline="true"
       aria-label={ariaLabel}
       data-placeholder={placeholder}
+      onClick={event => {
+        const target = event.target;
+        if (!(target instanceof HTMLImageElement) || !target.classList.contains("note-inline-image") || !onOpenImage) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenImage(target.src, () => { target.remove(); emit(); });
+      }}
       onInput={schedule}
       onBlur={() => { window.clearTimeout(timer.current); emit(); }}
       onKeyDown={onKeyDown}
@@ -209,6 +219,29 @@ function RichNoteEditor({ html, placeholder, ariaLabel, onChange, className = ""
       onDragOver={event => { event.preventDefault(); event.stopPropagation(); }}
     />
   </div>;
+}
+
+type LargeNoteImage = { src: string; remove: () => void };
+
+function NoteImageLightbox({ image, onClose }: { image: LargeNoteImage; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); onClose(); }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  return createPortal(
+    <div className="note-image-lightbox" role="dialog" aria-modal="true" aria-label="Note image"
+      onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="note-image-lightbox-body">
+        <img src={image.src} alt="Note image enlarged" />
+        <div className="note-image-lightbox-actions">
+          <button type="button" className="btn ghost" onClick={() => { image.remove(); onClose(); }}>Remove image</button>
+          <button type="button" className="btn primary" autoFocus onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>, document.body);
 }
 
 function CardHeader({ page, title, editableTitle, expanded, onToggle, onReveal, onTitle }: {
@@ -243,6 +276,7 @@ function NoteActions({ onDiscuss, onAsk, onDelete, labels }: {
 export function NotesPanel({ state, onExport, persisted: _persisted, onReveal, onNote, onRemove, onDocNote, onAsk,
   onDiscussNote, onAskNote, onNewNote, onStandaloneNote, onStandaloneTitle, onRemoveStandaloneNote,
   onContinueDiscussion, onDeleteDiscussion, onGoToPage }: Props) {
+  const [largeImage, setLargeImage] = useState<LargeNoteImage | null>(null);
   const documentText = htmlToPlain(state.noteHtml) || state.note;
   const defaultNote: StandaloneNote = {
     id: "doc", page: 1, text: documentText, html: state.noteHtml || "",
@@ -275,14 +309,16 @@ export function NotesPanel({ state, onExport, persisted: _persisted, onReveal, o
               : (id, text, html) => onStandaloneNote(id, text, html)}
             onTitle={note.id === "doc" ? undefined : onStandaloneTitle}
             onRemove={note.id === "doc" ? () => onDocNote("", "") : onRemoveStandaloneNote}
-            onDiscuss={onDiscussNote} onAsk={onAskNote} onGoToPage={onGoToPage} />
+            onDiscuss={onDiscussNote} onAsk={onAskNote} onGoToPage={onGoToPage}
+            onOpenImage={(src, remove) => setLargeImage({ src, remove })} />
         ))}
       </ul>
 
       {highlights.length > 0 && <ul className="mark-list">
         {highlights.map(mark => (
           <MarkCard key={mark.id} mark={mark} onReveal={onReveal} onNote={onNote}
-            onRemove={onRemove} onAsk={onAsk} onDiscuss={onDiscussNote} />
+            onRemove={onRemove} onAsk={onAsk} onDiscuss={onDiscussNote}
+            onOpenImage={(src, remove) => setLargeImage({ src, remove })} />
         ))}
       </ul>}
       {other > 0 && <p className="notes-foot">Plus {other} drawing{other === 1 ? "" : "s"} on the pages.</p>}
@@ -297,17 +333,19 @@ export function NotesPanel({ state, onExport, persisted: _persisted, onReveal, o
           ))}
         </ul>
       </>}
+      {largeImage && <NoteImageLightbox image={largeImage} onClose={() => setLargeImage(null)} />}
     </div>
   );
 }
 
-function MarkCard({ mark, onReveal, onNote, onRemove, onAsk, onDiscuss }: {
+function MarkCard({ mark, onReveal, onNote, onRemove, onAsk, onDiscuss, onOpenImage }: {
   mark: Mark;
   onReveal: (id: string) => void;
   onNote: (id: string, text: string, html: string) => void;
   onRemove: (id: string) => void;
   onAsk: (mark: Mark) => void;
   onDiscuss: (text: string, page: number) => void;
+  onOpenImage: (src: string, remove: () => void) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const html = mark.noteHtml || (mark.note ? `<p>${mark.note}</p>` : "");
@@ -318,7 +356,7 @@ function MarkCard({ mark, onReveal, onNote, onRemove, onAsk, onDiscuss }: {
         onReveal={() => onReveal(mark.id)} />
       {expanded && <>
         <RichNoteEditor html={html} placeholder="Add a note…" ariaLabel="Note" className="mark-note"
-          onChange={(text, next) => onNote(mark.id, text, next)} />
+          onChange={(text, next) => onNote(mark.id, text, next)} onOpenImage={onOpenImage} />
         <NoteActions onDiscuss={() => onDiscuss(mark.text, mark.page + 1)} onAsk={() => onAsk(mark)}
           onDelete={() => onRemove(mark.id)} labels={{ ask: "Ask AI about this highlight", delete: "Delete highlight" }} />
       </>}
@@ -326,7 +364,7 @@ function MarkCard({ mark, onReveal, onNote, onRemove, onAsk, onDiscuss }: {
   );
 }
 
-function StandaloneCard({ note, isDefault, onNote, onTitle, onRemove, onDiscuss, onAsk, onGoToPage }: {
+function StandaloneCard({ note, isDefault, onNote, onTitle, onRemove, onDiscuss, onAsk, onGoToPage, onOpenImage }: {
   note: StandaloneNote;
   isDefault: boolean;
   onNote: (id: string, text: string, html: string) => void;
@@ -335,6 +373,7 @@ function StandaloneCard({ note, isDefault, onNote, onTitle, onRemove, onDiscuss,
   onDiscuss: (text: string, page: number) => void;
   onAsk: (text: string, page: number) => void;
   onGoToPage: (page: number) => void;
+  onOpenImage: (src: string, remove: () => void) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const text = note.text || htmlToPlain(note.html);
@@ -345,7 +384,7 @@ function StandaloneCard({ note, isDefault, onNote, onTitle, onRemove, onDiscuss,
         onTitle={onTitle ? value => onTitle(note.id, value) : undefined} />
       {expanded && <>
         <RichNoteEditor html={note.html || ""} placeholder="Write a note…" ariaLabel="Note" className="mark-note"
-          onChange={(nextText, html) => onNote(note.id, nextText, html)} />
+          onChange={(nextText, html) => onNote(note.id, nextText, html)} onOpenImage={onOpenImage} />
         <NoteActions onDiscuss={() => onDiscuss(text, note.page)} onAsk={() => onAsk(text, note.page)}
           onDelete={() => onRemove(note.id)} labels={{ ask: "Ask AI about this note", delete: isDefault ? "Clear note" : "Delete note" }} />
       </>}

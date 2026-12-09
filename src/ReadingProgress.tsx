@@ -14,23 +14,23 @@ export function ReadingProgress({ page, numPages, estimatedMinutes, avgMinutesPe
   const mins = (value: number | null) => value === null ? "—" : String(Math.round(value));
   return (
     <div className="reading-progress" role="group" aria-label="Document reading progress">
-      <span className="reading-progress-position">Page <strong>{page}</strong> of {numPages}</span>
-      <span className="reading-progress-divider" aria-hidden="true" />
-      <span className="reading-progress-estimate" title={pending}>
+      <span className="reading-progress-position" data-progress="position">Page <strong>{page}</strong> of {numPages}</span>
+      <span className="reading-progress-divider" aria-hidden="true" data-progress-divider="estimate" />
+      <span className="reading-progress-estimate" data-progress="estimate" title={pending}>
         <span className="estimate-long">Est. {estimatedMinutes === 0 ? "0" : mins(estimatedMinutes)} min left</span>
         <span className="estimate-short">Est. {estimatedMinutes === 0 ? "0" : mins(estimatedMinutes)} min</span>
       </span>
-      <span className="reading-progress-divider" aria-hidden="true" />
-      <span className="reading-progress-average" title={pending}>Avg. {avgMinutesPerPage === null ? "—" : avgMinutesPerPage.toFixed(1)} min/page</span>
-      <span className="reading-progress-divider" aria-hidden="true" />
-      <span className="reading-progress-rate" title={readingWpm === null ? "Start reading to measure your rate." : undefined}>
+      <span className="reading-progress-divider" aria-hidden="true" data-progress-divider="average" />
+      <span className="reading-progress-average" data-progress="average" title={pending}>Avg. {avgMinutesPerPage === null ? "—" : avgMinutesPerPage.toFixed(1)} min/page</span>
+      <span className="reading-progress-divider" aria-hidden="true" data-progress-divider="rate" />
+      <span className="reading-progress-rate" data-progress="rate" title={readingWpm === null ? "Start reading to measure your rate." : undefined}>
         Your rate {readingWpm === null ? "—" : `~${readingWpm} wpm`}
       </span>
-      <span className="reading-progress-divider" aria-hidden="true" />
-      <span className="reading-progress-target">Target {targetWpm} wpm</span>
-      <span className="reading-progress-divider" aria-hidden="true" />
-      <span className="reading-progress-standard">Standard {mins(standardMinutes)} min left</span>
-      <span className="reading-progress-help">
+      <span className="reading-progress-divider" aria-hidden="true" data-progress-divider="target" />
+      <span className="reading-progress-target" data-progress="target">Target {targetWpm} wpm</span>
+      <span className="reading-progress-divider" aria-hidden="true" data-progress-divider="standard" />
+      <span className="reading-progress-standard" data-progress="standard">Standard {mins(standardMinutes)} min left</span>
+      <span className="reading-progress-help" data-progress="help">
         <button type="button" aria-label="How these reading estimates work" title="How these reading estimates work">?</button>
         <span className="reading-progress-help-popover" role="tooltip">
           <strong>How these numbers work</strong>

@@ -263,6 +263,14 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const value = Number(readSetting("studyguide:ai-width"));
     return Number.isFinite(value) && value > 0 ? Math.min(720, Math.max(300, value)) : 380;
   });
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const effectiveSidebarWidth = Math.min(sidebarWidth, Math.min(480, Math.max(210, Math.round(windowWidth * 0.3))));
+  const effectiveAiWidth = Math.min(aiWidth, Math.min(720, Math.max(300, windowWidth - effectiveSidebarWidth - 360)));
   const [searchOpen, setSearchOpen] = useState(false);
   const [find, setFind] = useState<FindResult>({ current: 0, total: 0, state: null });
   const [theme, setTheme] = useState(document.documentElement.dataset.theme || "midnight");
@@ -1956,7 +1964,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       data-night={night || undefined}
       data-content-edit={contentEditing || undefined}
       data-tool={tool}
-      style={{ "--sidebar-w": `${sidebarWidth}px`, "--ai-w": `${aiWidth}px` } as CSSProperties}
+      style={{ "--sidebar-w": `${effectiveSidebarWidth}px`, "--ai-w": `${effectiveAiWidth}px` } as CSSProperties}
     >
       <header className="topbar" ref={headerRef}>
         <div className="topbar-left">

@@ -43,6 +43,7 @@ let onNewNote: ReturnType<typeof vi.fn<() => void>>;
 let onDiscussNote: ReturnType<typeof vi.fn<(text: string, page: number) => void>>;
 let onAskNote: ReturnType<typeof vi.fn<(text: string, page: number) => void>>;
 let onDocNote: ReturnType<typeof vi.fn<(note: string) => void>>;
+let onStandaloneNote: ReturnType<typeof vi.fn<(id: string, text: string, html: string) => void>>;
 
 beforeEach(() => {
   if (!globalThis.crypto.randomUUID) {
@@ -55,6 +56,7 @@ beforeEach(() => {
   onDiscussNote = vi.fn<(text: string, page: number) => void>();
   onAskNote = vi.fn<(text: string, page: number) => void>();
   onDocNote = vi.fn<(note: string) => void>();
+  onStandaloneNote = vi.fn<(id: string, text: string, html: string) => void>();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -69,7 +71,7 @@ const mount = async () => {
     root.render(createElement(NotesPanel, {
       state, persisted: true, onExport: vi.fn(), onReveal: vi.fn(), onNote: vi.fn(), onRemove: vi.fn(),
       onDocNote, onAsk: vi.fn(), onDiscussNote, onAskNote, onNewNote,
-      onStandaloneNote: vi.fn(), onStandaloneTitle: vi.fn(), onRemoveStandaloneNote: vi.fn(),
+      onStandaloneNote, onStandaloneTitle: vi.fn(), onRemoveStandaloneNote: vi.fn(),
       onContinueDiscussion, onDeleteDiscussion, onGoToPage,
     }));
   });
@@ -121,6 +123,19 @@ describe("saved discussions in the notes panel", () => {
     expect(onDiscussNote).toHaveBeenCalledWith("A note with no source", 3);
   });
 
+  it("opens a note image enlarged and removes it from the note", async () => {
+    await mount();
+    const card = container.querySelectorAll(".standalone-note")[1];
+    await act(async () => { card.querySelector<HTMLButtonElement>(".card-toggle")!.click(); });
+    await act(async () => { card.querySelector<HTMLImageElement>(".note-inline-image")!.click(); });
+    const dialog = document.body.querySelector<HTMLElement>('[aria-label="Note image"]')!;
+    expect(dialog).toBeTruthy();
+    await act(async () => {
+      [...dialog.querySelectorAll("button")].find(button => button.textContent === "Remove image")!.click();
+    });
+    expect(onStandaloneNote).toHaveBeenCalledWith("standalone-note", "A note with no source", "<p>A note with no source</p>");
+  });
+
   it("offers a new-note button beside Export", async () => {
     await mount();
     const button = container.querySelector<HTMLButtonElement>("[aria-label='New note']")!;
@@ -129,7 +144,7 @@ describe("saved discussions in the notes panel", () => {
     expect(onNewNote).toHaveBeenCalledTimes(1);
   });
 
-  it("commits a pending document note when the panel unmounts", async () => {
+  it("does not resurrect a pending document note when the panel unmounts after a clear", async () => {
     await mount();
     await act(async () => { container.querySelector<HTMLButtonElement>(".standalone-note .card-toggle")!.click(); });
     const editor = container.querySelector<HTMLDivElement>(".standalone-note .note-editor")!;
@@ -138,7 +153,7 @@ describe("saved discussions in the notes panel", () => {
       editor.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => { root.unmount(); });
-    expect(onDocNote).toHaveBeenCalledWith("Unsaved draft", "<p>Unsaved draft</p>");
+    expect(onDocNote).not.toHaveBeenCalledWith("Unsaved draft", "<p>Unsaved draft</p>");
   });
 
   it("includes discussions in Markdown and JSON note exports", async () => {

@@ -628,6 +628,8 @@ kbd {
   flex: 1;
   position: relative;
   min-width: 0;
+  container-type: inline-size;
+  container-name: reader;
   background: var(--stage);
 }
 
@@ -3173,6 +3175,20 @@ body:has(.signature-field-picker) .signature-suggestion { display: none; }
   font-size: 12px;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
+}
+.reading-progress > span:not(.reading-progress-help) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container reader (max-width: 1080px) {
+  .reading-progress [data-progress="standard"], .reading-progress [data-progress-divider="standard"] { display: none; }
+}
+@container reader (max-width: 900px) {
+  .reading-progress [data-progress="target"], .reading-progress [data-progress-divider="target"] { display: none; }
+}
+@container reader (max-width: 760px) {
+  .reading-progress [data-progress="average"], .reading-progress [data-progress-divider="average"],
+  .reading-progress [data-progress="rate"], .reading-progress [data-progress-divider="rate"] { display: none; }
+}
+@container reader (max-width: 520px) {
+  .reading-progress [data-progress="help"] { display: none; }
 }
 .reading-progress strong {
   color: var(--text);
