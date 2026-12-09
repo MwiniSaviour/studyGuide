@@ -18,8 +18,12 @@ export async function checkImageInsertion(app, page, folder, shots) {
   const open = (name, bytes) => app.evaluate(({ BrowserWindow }, { name, bytes }) =>
     BrowserWindow.getAllWindows()[0].webContents.send("studyguide:open-file", { name, data: Buffer.from(bytes) }),
     { name, bytes: Array.from(bytes) });
+  const previousFrame = await page.window.locator("iframe.document-reader.active").getAttribute("name");
   await open("Field notes.pdf", await imagePlacementPdf());
-  await page.window.waitForFunction(() => document.title.startsWith("Field notes.pdf"));
+  await page.window.waitForFunction(previous => {
+    const frame = document.querySelector("iframe.document-reader.active");
+    return !!frame && frame.name !== previous && frame.title?.startsWith("Field notes.pdf");
+  }, previousFrame, { timeout: 30_000 });
   const edit = page.getByRole("button", { name: "Edit mode", exact: true });
   await edit.click();
   const images = await page.evaluate(() => {

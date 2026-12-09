@@ -267,7 +267,7 @@ function outputLimitError(name, error, options) {
 }
 
 function chatRequest(model, document, messages, image, maxOutputTokens) {
-  const { webSources, responseFormat, passageIncluded, ...documentData } = document;
+  const { webSources, responseFormat, passageIncluded, contextPack, ...documentData } = document;
   const sources = webSourcesFor(document);
   const input = [
     { role: "user", content: JSON.stringify({ document: documentData }) },

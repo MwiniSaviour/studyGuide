@@ -24,6 +24,14 @@ const require = createRequire(import.meta.url);
 const shots = path.join(root, "release", "smoke");
 mkdirSync(shots, { recursive: true });
 
+/** The window title changes before the new reader iframe is active; wait for the frame itself. */
+async function waitForReader(page, name) {
+  await page.window.waitForFunction(title => {
+    const frame = document.querySelector("iframe.document-reader.active");
+    return !!frame && frame.title?.startsWith(title);
+  }, name, { timeout: 30_000 });
+}
+
 // The window stays hidden so a local run doesn't pop up over other work; STUDYGUIDE_SMOKE_SHOW=1 shows it.
 const env = { ...process.env, STUDYGUIDE_TEST_USER_DATA: mkdtempSync(path.join(tmpdir(), "studyguide-smoke-")),
   STUDYGUIDE_TEST_HIDDEN: process.env.STUDYGUIDE_SMOKE_SHOW === "1" ? "0" : "1" };
@@ -858,7 +866,7 @@ try {
   assert.equal(readFileSync(scannedCopy).subarray(0, 5).toString("latin1"), "%PDF-");
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "scanned-copy.pdf", data: Buffer.from(data) }), Array.from(readFileSync(scannedCopy)));
-  await page.window.waitForFunction(() => document.title.startsWith("scanned-copy.pdf"), null, { timeout: 30_000 });
+  await waitForReader(page, "scanned-copy.pdf");
   await page.waitForFunction(() => document.querySelectorAll(".textLayer span:not(.markedContent)").length > 60, null, { timeout: 30_000 });
   assert.match(await page.locator(".textLayer").first().innerText(), /Scanned\s+pages\s+become\s+searchable/);
   await page.waitForTimeout(2000); // a scan is looked for after the page is shown
@@ -877,7 +885,7 @@ try {
   const mixed = pdfWithPageSizes([[612, 792], [792, 612], [1224, 792]]);
   await app.evaluate(({ BrowserWindow }, data) =>
     BrowserWindow.getAllWindows()[0].webContents.send("studyguide:open-file", { name: "Mixed sizes.pdf", data: Buffer.from(data) }), [...mixed]);
-  await page.window.waitForFunction(() => document.title.startsWith("Mixed sizes.pdf"), null, { timeout: 15_000 });
+  await waitForReader(page, "Mixed sizes.pdf");
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Print\b/ }).click();
   const recordPrint = process.env.STUDYGUIDE_PRINT_VIDEO === "1";
@@ -955,7 +963,9 @@ try {
   const neighbor = path.join(folder, "Quarterly report.pdf");
   writeFileSync(neighbor, Buffer.from(sample));
   const openWordDocument = async (expectedName) => {
-    await page.getByTitle("Back to library").click();
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: /New tab/ }).click();
+    await docs.getByRole("tab", { name: "Library", selected: true }).waitFor();
     const wordChoosing = page.waitForEvent("filechooser");
     await page.keyboard.press("ControlOrMeta+o");
     await (await wordChoosing).setFiles(docx);
@@ -1171,12 +1181,12 @@ try {
   await aiPanel.getByText("First question").waitFor();
   if (await sidebarToggle.getAttribute("aria-pressed") !== "true") await sidebarToggle.click();
   await page.getByRole("tab", { name: /^Notes/ }).click();
-  const documentNote = page.getByLabel("Notes about this document");
+  const noteCard = page.locator(".standalone-note").first();
+  await noteCard.locator(".card-header").click();
+  const documentNote = noteCard.getByRole("textbox", { name: "Note", exact: true });
   await documentNote.fill("Note in the other tab");
   const readerName = await page.evaluate(() => document.title.replace(/ — studyGuide$/, ""));
-  await page.keyboard.press("ControlOrMeta+t");
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name: /^Settings/ }).click();
+  await page.keyboard.press("ControlOrMeta+Comma");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Storage", exact: true }).click();
   const stored = settings.locator(".stored-data");
@@ -1198,15 +1208,21 @@ try {
   }
   await clearNotes.click();
   await confirmation.getByRole("button", { name: "Clear annotations", exact: true }).click();
-  await stored.getByText("0 documents", { exact: true }).waitFor();
+  const storedRow = name => stored.getByText(name, { exact: true }).locator("..");
+  await storedRow("Saved annotations").getByText("0 documents", { exact: true }).waitFor();
   assert.ok(await clearNotes.isDisabled() && await clearChats.isEnabled());
   await clearChats.click();
   await confirmation.getByRole("button", { name: "Clear chats", exact: true }).click();
   await confirmation.waitFor({ state: "detached" });
+  await storedRow("Ask AI conversations").getByText("0 documents", { exact: true }).waitFor();
   assert.ok(await clearChats.isDisabled());
   await settings.getByRole("button", { name: "Close" }).click();
   await docs.getByRole("tab", { name: readerName, exact: true }).click();
-  assert.equal(await documentNote.inputValue(), "");
+  await page.getByRole("tab", { name: /^AI Chat/ }).click();
+  await page.getByRole("tab", { name: /^Notes/ }).click();
+  const clearedCard = page.locator(".standalone-note").first();
+  await clearedCard.locator(".card-header").click();
+  assert.equal((await clearedCard.getByRole("textbox", { name: "Note", exact: true }).innerText()).trim(), "");
   assert.equal(await aiPanel.getByText("First question").count(), 0);
   await aiPanel.getByRole("button", { name: "Close Ask AI" }).click();
   console.log("ok  Stored data counts, cancellation, separate confirmations and open readers");
@@ -1214,7 +1230,7 @@ try {
   const longPdf = pdfWithPageSizes(Array.from({ length: 101 }, () => [612, 792]));
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Print 101 pages.pdf", data: Buffer.from(data) }), [...longPdf]);
-  await page.window.waitForFunction(() => document.title.startsWith("Print 101 pages.pdf"));
+  await waitForReader(page, "Print 101 pages.pdf");
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Print\b/ }).click();
   await printDialog.getByRole("img", { name: "Preview of page 1" }).waitFor();
@@ -1278,7 +1294,7 @@ try {
   // the same way, or the words it marks drift to the left of the match.
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Ligatures.pdf", data: Buffer.from(data) }), [...pdfWithLigatures()]);
-  await page.window.waitForFunction(() => document.title.startsWith("Ligatures.pdf"));
+  await waitForReader(page, "Ligatures.pdf");
   await page.locator(".textLayer span:not(.markedContent)").first().waitFor();
   await page.getByRole("button", { name: /^Search/ }).click();
   await page.getByLabel("Find in document").fill("zebra");

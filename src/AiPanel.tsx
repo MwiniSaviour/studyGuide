@@ -23,7 +23,7 @@ import {
 } from "./examSchema";
 
 import type { StudyCourse } from "./study";
-import { documentText, MAX_DOC_CHARS, pagesFromDocumentText } from "./documentText";
+import { documentText, MAX_DOC_CHARS, pagesFromDocumentText, type DocText } from "./documentText";
 import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
 import { useOutsideClose } from "./useOutsideClose";
 import { clipboardImages, imagesFromFiles } from "./noteImages";
@@ -475,6 +475,16 @@ export function scheduleBackground(work: () => void, delay = 0): () => void {
 /** Returns a usable index for a document version, or null when the background build has not landed. */
 function readyIndex(input: Parameters<typeof getCachedDocumentIndex>[0]): DocumentIndex | null {
   return getCachedDocumentIndex(input);
+}
+
+/** Exam papers and grading must not depend on the background index having finished. */
+export function examEvidenceContext(
+  input: Parameters<typeof getDocumentIndexFor>[0],
+  prompt: string,
+  options: { maxChars: number; pages?: number[]; strictPages?: boolean },
+  fallback: () => string,
+): string {
+  return retrieveIndexedContextOr(getDocumentIndexFor(input), prompt, options, fallback);
 }
 
 interface StoredIndexRecord { index?: DocumentIndex | null; generation?: number }
@@ -1226,8 +1236,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const scope = request.pages?.length ? ` from pages ${request.pages.join(", ")}` : " from this document";
     const prompt = `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Return a single JSON paper object and nothing else.`;
     const wikiInput = { docId, name: docName, pageCount: pdf.numPages, text: extracted.text };
-    const examIndex = readyIndex(wikiInput);
-    const text = retrieveIndexedContextOr(examIndex, prompt, {
+    const text = examEvidenceContext(wikiInput, prompt, {
       maxChars: mode === "offline" ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS,
       pages: request.pages ?? undefined,
       strictPages: !!request.pages?.length,
@@ -1237,7 +1246,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model,
       contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined,
-      document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat },
+      document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true },
       webSearch: { mode: effectiveWebModeValue, query: `${request.mode} ${request.examType} paper` },
     };
     const messages: AiMessage[] = [{ role: "user", content: prompt }];
@@ -1264,8 +1273,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const prompt = `Mark this answer out of ${rubric.total} using these criteria: ${rubric.criteria.map(criterion => `${criterion.label} (${criterion.max}): ${criterion.description}`).join(" | ")}.\nQuestion: ${request.question.prompt}\nSource page: ${request.question.page}\nAnswer: ${typed || "(image only)"}\nReturn JSON with criteria, total, confidence, needsReview and a short note.`;
     const messages: AiMessage[] = [{ role: "user", content: prompt }];
     const wikiInput = { docId, name: docName, pageCount: pdf.numPages, text: extracted.text };
-    const scoreIndex = readyIndex(wikiInput);
-    const text = retrieveIndexedContextOr(scoreIndex, prompt, {
+    const text = examEvidenceContext(wikiInput, prompt, {
       maxChars: mode === "offline" ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS,
       pages: [request.question.page],
       strictPages: true,
@@ -1275,7 +1283,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       provider: askProvider, model,
       contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined,
       image: imageCapable ? request.image : undefined,
-      document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat },
+      document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true },
       webSearch: { mode: effectiveWebModeValue, query: "" },
     };
     return new Promise<ScoreResult | null>(resolve => runExamAsk({
@@ -1537,15 +1545,14 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       const wikiInput = {
         docId, name: docName, pageCount: pdf.numPages, text: currentDocument.text,
       };
-      const chatIndex = singleDocument && currentDocument.text.trim() ? readyIndex(wikiInput) : null;
       const retrievedText = singleDocument && currentDocument.text.trim()
-        ? retrieveIndexedContextOr(chatIndex, prompt, { maxChars: WIKI_QUESTION_CHARS },
+        ? retrieveIndexedContextOr(getDocumentIndexFor(wikiInput), prompt, { maxChars: WIKI_QUESTION_CHARS },
             () => retrieveDocumentContext(wikiInput, prompt, WIKI_QUESTION_CHARS).text)
         : "";
       setSuggestions(suggestionsFor(currentDocument.text, turnContext ?? null, prompt));
 
-      let document = currentDocument;
-      if (retrievedText.trim()) document = { ...currentDocument, text: retrievedText };
+      let document: DocText = currentDocument;
+      if (retrievedText.trim()) document = { ...currentDocument, text: retrievedText, contextPack: true };
       if (others.length && mode === "offline" && ai?.localRoute && localModel) {
         const routed = await ai.localRoute({ baseUrl: localModel.baseUrl, model: localModel.id, question: prompt,
           documents: others.map(item => ({ id: item.id, name: item.name })) });

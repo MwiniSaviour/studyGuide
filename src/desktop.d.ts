@@ -14,13 +14,16 @@ interface StudyGuideDesktop {
   printSheets(job: { images: string[]; paper: "Letter" | "A4" | "Legal"; landscape: boolean; dpi: 150 | 300 | 600;
     copies: number; printer: string; booklet: boolean }): Promise<{ ok: boolean; error?: string }>;
   /** `note` says where a converted Word document's PDF was saved. */
-  onOpenFile(callback: (name: string, data: Uint8Array, note?: string, token?: string, notes?: SlideNote[]) => void): () => void;
+  onOpenFile(callback: (name: string, data: Uint8Array, note?: string, token?: string, notes?: SlideNote[], pathToken?: string) => void): () => void;
+
   onConverting(callback: (name: string, token: string) => void): () => void;
   onOpenFailed(callback: (message: string, token: string) => void): () => void;
   onTabCommand(callback: (command: "new" | "close" | "next" | "previous") => void): () => void;
   onMenuCommand(callback: (command: "print") => void): () => void;
   setCanPrint(enabled: boolean): void;
   openDocument(file: File): Promise<{ name: string; data: Uint8Array; note?: string; notes?: SlideNote[] }>;
+  saveDocument(pathToken: string, data: Uint8Array): Promise<{ ok: boolean; error?: string }>;
+
   pickCourseFolder(): Promise<{ name: string; files: { name: string; path: string; data: Uint8Array }[] } | null>;
   ready(): Promise<boolean>;
   /** Null when the user declines to open an address on their computer or local network, or the request is stopped. */
@@ -174,6 +177,8 @@ interface StudyGuideAi {
   ask(request: { id: string; provider: "chatgpt" | "claude" | "agy" | "gemini" | "openrouter" | "custom" | "local" | "bundled"; model: string; baseUrl?: string; bytes?: number; contextTokens?: number; maxOutputTokens?: number;
     /** Data URL of the selected image region (data:image/...;base64). Only Gemini, OpenRouter and custom endpoints can inspect it. */
     image?: string; document: { name: string; text: string; truncated: boolean; recognized: boolean;
+      /** A bounded, already-ranked evidence pack: providers must not discard or reselect its passages. */
+      contextPack?: boolean;
       /** Study activity requested by the renderer; removed from the reference text by the prompt builder. */
       responseFormat?:
         | { kind: "test" | "fill" | "definitions" | "mindmap" | "puzzle"; count: number }

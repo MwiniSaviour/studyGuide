@@ -24,6 +24,7 @@ try {
     const bytes = new Uint8Array(await (await fetch("/sample.pdf")).arrayBuffer());
     const controller = new AbortController();
     const pdf = await loadPdf(bytes, controller.signal);
+    const sourceWidth = (await (await pdf.getPage(1)).getViewport({ scale: 1 })).width;
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const settings = { ...DEFAULT_PRINT, mode: "poster", scale: 150, overlapPoints: .24 * 72 };
     const sheets = planSheets([1], [{ width: 612, height: 792 }], settings);
@@ -46,7 +47,7 @@ try {
         const call = calls.at(-1);
         check(Math.abs(call.scale - 1.5 * dpi / 72) < 1e-10, "Effective source DPI was reduced");
         check(call.width <= first.width && call.height <= first.height, "Source canvas is not cropped to sheet");
-        if (dpi === 600) check(call.viewportWidth === 7650, "The old source viewport cap is still applied");
+        if (dpi === 600) check(Math.abs(call.viewportWidth - sourceWidth * 1.5 * dpi / 72) < 1e-6, "The old source viewport cap is still applied");
         const second = await renderPrintSheet(observed, sheets[1], settings, dpi, controller.signal);
         const factor = dpi / 72, margin = Math.ceil(18 * factor), shift = Math.round((576 - settings.overlapPoints) * factor);
         const overlapWidth = Math.floor(settings.overlapPoints * factor) - 2;

@@ -13,6 +13,7 @@ function cloudDocument(document, messages, maxChars = CLOUD_PASSAGE_CHARS) {
   const selected = String(passage?.text ?? "");
   const original = String(document.text ?? "");
   const limit = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : CLOUD_PASSAGE_CHARS;
+  if (document.contextPack) return document;
   if (passage && selected.trim()) {
     const block = `[Page ${passage.page}]\n${selected.slice(0, HIGHLIGHT_CHARS)}`;
     const room = Math.max(0, limit - block.length - 2);

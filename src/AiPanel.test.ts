@@ -27,6 +27,7 @@ import {
   critiquePrompt,
   documentText,
   documentTextForTurn,
+  examEvidenceContext,
   examResponseFormat,
   finishExamResponse,
   handoffContextFor,
@@ -146,6 +147,21 @@ describe("test generation request", () => {
     expect(examResponseFormat({ mode: "exam", examType: "standard", count: 12 }))
       .toEqual({ kind: "exam", mode: "exam", examType: "standard", count: 12 });
     expect(examResponseFormat({ mode: "quiz", examType: "basic", count: 5 }).kind).toBe("exam");
+  });
+
+  it("builds exam context on demand when the background index has not landed", async () => {
+    const pdf = makePdf([[{ str: "Photosynthesis occurs in chloroplasts", hasEOL: true }]]);
+    const extracted = await documentText(pdf);
+    const fallback = vi.fn(() => "fallback");
+    const text = examEvidenceContext(
+      { docId: "fresh", name: "Biology", pageCount: 1, text: extracted.text },
+      "Generate one quiz from this document",
+      { maxChars: 2000, pages: [1], strictPages: true },
+      fallback,
+    );
+    expect(text).toContain("Photosynthesis occurs in chloroplasts");
+    expect(text).not.toBe("fallback");
+    expect(fallback).not.toHaveBeenCalled();
   });
 
   it("caps chat quick-test counts at the study-activity limit of ten", () => {

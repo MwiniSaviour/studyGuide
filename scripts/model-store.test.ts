@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const store = require("../electron/model-store.cjs");
 
 const bytes = Buffer.from("fake gguf model bytes");
+const ampleSpace = 1024 * 1024 * 1024;
 const model = {
   id: "tiny-test",
   name: "Tiny test",
@@ -37,7 +38,7 @@ describe("bundled model store", () => {
     expect(await store.modelStatus(dir, model)).toMatchObject({ state: "missing" });
     const progress = [];
     const result = await store.downloadModel({
-      dir, model,
+      dir, model, availableBytes: ampleSpace,
       fetch: async () => response(bytes, { status: 200, headers: { "content-length": String(bytes.length) } }),
       onProgress: value => progress.push(value.at),
     });
@@ -51,7 +52,7 @@ describe("bundled model store", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
     const wrong = Buffer.alloc(bytes.length, 7);
     await expect(store.downloadModel({
-      dir, model,
+      dir, model, availableBytes: ampleSpace,
       fetch: async () => response(wrong, { status: 200, headers: { "content-length": String(wrong.length) } }),
     })).rejects.toThrow(/checksum/i);
     expect(existsSync(store.modelPath(dir, model))).toBe(false);
@@ -70,7 +71,7 @@ describe("bundled model store", () => {
   it("removes downloaded and partial files", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
     await store.downloadModel({
-      dir, model,
+      dir, model, availableBytes: ampleSpace,
       fetch: async () => response(bytes, { status: 200 }),
     });
     await store.removeModel(dir, model);
@@ -94,7 +95,7 @@ describe("bundled model download recovery", () => {
       return streamResponse([bytes.subarray(cut)], { status: 206,
         headers: { "content-range": `bytes ${cut}-${bytes.length - 1}/${bytes.length}` } });
     });
-    const result = await store.downloadModel({ dir, model, fetch, backoffMs: 1 });
+    const result = await store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch, backoffMs: 1 });
     expect(readFileSync(result.path)).toEqual(bytes);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(existsSync(partPath(dir))).toBe(false);
@@ -108,7 +109,7 @@ describe("bundled model download recovery", () => {
       expect(options?.headers?.Range).toBe("bytes=5-");
       return streamResponse([bytes], { status: 200 });
     });
-    await store.downloadModel({ dir, model, fetch, backoffMs: 1, onProgress: (p: any) => progress.push(p) });
+    await store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch, backoffMs: 1, onProgress: (p: any) => progress.push(p) });
     expect(readFileSync(store.modelPath(dir, model))).toEqual(bytes);
     expect(progress[0]).toMatchObject({ at: 0, phase: "download" });
   });
@@ -126,7 +127,7 @@ describe("bundled model download recovery", () => {
       expect(options?.headers?.Range).toBeUndefined();
       return streamResponse([bytes], { status: 200 });
     });
-    await store.downloadModel({ dir, model, fetch, backoffMs: 1 });
+    await store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch, backoffMs: 1 });
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(readFileSync(store.modelPath(dir, model))).toEqual(bytes);
   });
@@ -140,7 +141,7 @@ describe("bundled model download recovery", () => {
       expect(options?.headers?.Range).toBeUndefined();
       return streamResponse([bytes], { status: 200 });
     });
-    await store.downloadModel({ dir, model, fetch: fetch416, backoffMs: 1 });
+    await store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch: fetch416, backoffMs: 1 });
     expect(readFileSync(store.modelPath(dir, model))).toEqual(bytes);
 
     const other = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
@@ -149,7 +150,7 @@ describe("bundled model download recovery", () => {
       expect(options?.headers?.Range).toBeUndefined();
       return streamResponse([bytes], { status: 200 });
     });
-    await store.downloadModel({ dir: other, model, fetch: fetchBig, backoffMs: 1 });
+    await store.downloadModel({ dir: other, model, availableBytes: ampleSpace, fetch: fetchBig, backoffMs: 1 });
     expect(readFileSync(store.modelPath(other, model))).toEqual(bytes);
   });
 
@@ -166,7 +167,7 @@ describe("bundled model download recovery", () => {
       return streamResponse([bytes.subarray(cut)], { status: 206,
         headers: { "content-range": `bytes ${cut}-${bytes.length - 1}/${bytes.length}` } });
     });
-    await store.downloadModel({ dir, model, fetch, backoffMs: 1, onProgress: (p: any) => progress.push(p) });
+    await store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch, backoffMs: 1, onProgress: (p: any) => progress.push(p) });
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(readFileSync(store.modelPath(dir, model))).toEqual(bytes);
     expect(progress.some(p => p.phase === "resume" && p.error)).toBe(true);
@@ -182,7 +183,7 @@ describe("bundled model download recovery", () => {
       return streamResponse([bytes.subarray(cut)], { status: 206,
         headers: { "content-range": `bytes ${cut}-${bytes.length - 1}/${bytes.length}` } });
     });
-    await store.downloadModel({ dir, model, fetch, backoffMs: 1, idleMs: 20 });
+    await store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch, backoffMs: 1, idleMs: 20 });
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(readFileSync(store.modelPath(dir, model))).toEqual(bytes);
   });
@@ -191,7 +192,7 @@ describe("bundled model download recovery", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
     partial(dir, 5);
     const fetch = vi.fn(async () => streamResponse([], { status: 500 }));
-    await expect(store.downloadModel({ dir, model, fetch, backoffMs: 1 })).rejects.toThrow(/HTTP 500/);
+    await expect(store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch, backoffMs: 1 })).rejects.toThrow(/HTTP 500/);
     expect(existsSync(partPath(dir))).toBe(false);
   });
 
@@ -199,7 +200,7 @@ describe("bundled model download recovery", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "studyguide-model-"));
     const controller = new AbortController();
     const fetch = vi.fn(async () => streamResponse([bytes.subarray(0, 9)], { stall: true }));
-    const pending = store.downloadModel({ dir, model, fetch, signal: controller.signal, idleMs: 1000, backoffMs: 1 });
+    const pending = store.downloadModel({ dir, model, availableBytes: ampleSpace, fetch, signal: controller.signal, idleMs: 1000, backoffMs: 1 });
     setTimeout(() => controller.abort(), 10);
     await expect(pending).rejects.toThrow(/cancel/i);
     expect(existsSync(partPath(dir))).toBe(false);

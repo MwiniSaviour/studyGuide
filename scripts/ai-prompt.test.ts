@@ -8,6 +8,7 @@ const { cloudDocument } = require("../electron/cloud-context.cjs");
 
 const doc = { name: "notes.pdf", text: "[Page 1]\nA cell is the smallest unit of life.\n\n", truncated: false, recognized: false };
 const turn = { role: "user", content: "What is a cell?" };
+const requestDocument = input => JSON.parse(chatRequest("m", input, [{ role: "user", content: "q" }]).input[0].content).document;
 
 describe("answer instructions", () => {
   const request = chatRequest("qwen2.5:1.5b", { name: "notes.pdf", text: "[Page 1]\nA cell is the smallest unit of life.\n\n", truncated: false, recognized: false },
@@ -125,6 +126,15 @@ describe("bounded cloud context", () => {
     const context = { text: "An outside excerpt", page: 7 };
     const request = chatRequest("m", doc, [{ ...turn, context }]);
     expect(JSON.parse(request.input[1].content)).toEqual({ question: turn.content, selectedPassage: context });
+  });
+
+  it("preserves a bounded evidence pack instead of reselecting from the raw document", () => {
+    const pack = "[Page 2]\nTerns nest along the coast.\n\n[Page 5]\nMigration follows the shoreline.";
+    const document = { ...doc, text: pack, contextPack: true };
+    const scoped = cloudDocument(document, [{ ...turn, content: "Generate a quiz" }]);
+    expect(scoped.text).toBe(pack);
+    expect(requestDocument(scoped).text).toBe(pack);
+    expect(requestDocument(scoped).contextPack).toBeUndefined();
   });
 
   it("caps explicit highlights and full documents before they reach the request", () => {

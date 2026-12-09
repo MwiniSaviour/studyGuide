@@ -18,7 +18,7 @@ export async function checkOpenRouter(app, page) {
     if (process.platform === "linux") safeStorage.getSelectedStorageBackend = () => "gnome_libsecret";
     safeStorage.encryptStringAsync = async value => Buffer.from(value).map(b => b ^ 128);
     safeStorage.decryptStringAsync = async bytes => ({ result: Buffer.from(bytes).map(b => b ^ 128).toString() });
-    const state = globalThis.routerTest = { calls: [], cancelled: false, hold: false };
+    const state = globalThis.routerTest = { calls: [], cancelled: false, hold: false, paperCalls: 0 };
     net.fetch = async (url, options) => {
       if (!String(url).startsWith("https://openrouter.ai/")) return fetch.call(net, url, options);
       const endpoint = new URL(url).pathname;
@@ -34,6 +34,14 @@ export async function checkOpenRouter(app, page) {
       if (state.hold) return new Response(new ReadableStream({ start(controller) {
         options.signal.addEventListener("abort", () => { state.cancelled = true; controller.error(new Error("Stopped")); }, { once: true });
       } }));
+      if (state.paper) {
+        state.paperCalls += 1;
+        state.paperRequest ||= state.request;
+        const payload = state.paperCalls === 1 ? state.paper : { ok: true, issues: [] };
+        const chunk = JSON.stringify({ choices: [{ delta: { content: JSON.stringify(payload) } }] });
+        return new Response(`data: ${chunk}\n\n`
+          + 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+      }
       return new Response('data: {"choices":[{"delta":{"content":"Terns nest along the coast "}}]}\n\n'
         + 'data: {"choices":[{"delta":{"content":"(p. 2)."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
     };
@@ -72,10 +80,55 @@ export async function checkOpenRouter(app, page) {
     const request = await app.evaluate(() => globalThis.routerTest.request);
     assert.equal(request.model, "sample/reader");
     assert.match(JSON.parse(request.messages[1].content).document.text, /\[Page 2\]/);
+    const quizPaper = {
+      mode: "quiz", examType: "basic", title: "Practice quiz", instructions: "Answer all.",
+      blueprint: { objective: 3, theory: 0, practical: 0 }, totalMarks: 3,
+      questions: [1, 2, 3].map(n => ({
+        kind: "objective", section: "objective", prompt: `Question ${n}?`, page: 2,
+        source: "Terns nest along the coast.", marks: 1, explanation: "The document says so.", answer: "Along the coast",
+      })),
+    };
+    const setPaper = paper => app.evaluate((_electron, value) => {
+      globalThis.routerTest.paper = value;
+      globalThis.routerTest.paperCalls = 0;
+      globalThis.routerTest.paperRequest = null;
+    }, paper);
+    await setPaper(quizPaper);
+    await panel.getByRole("tab", { name: "Test", exact: true }).click();
+    await panel.getByRole("spinbutton", { name: "Number of questions" }).fill("3");
+    await panel.getByRole("button", { name: "Make a new quiz" }).click();
+    await panel.getByText("3 questions").waitFor({ timeout: 30_000 });
+    const quizRequest = await app.evaluate(() => globalThis.routerTest.paperRequest);
+    assert.match(JSON.stringify(quizRequest), /Terns nest along the coast/);
+    assert.match(JSON.stringify(quizRequest), /Generate one practice quiz/);
+    await setPaper({
+      mode: "exam", examType: "standard", title: "Practice examination", instructions: "Answer all.",
+      blueprint: { objective: 1, theory: 1, practical: 0 }, totalMarks: 11,
+      questions: [
+        { kind: "objective", section: "objective", prompt: "Where do terns nest?", page: 2,
+          source: "Terns nest along the coast.", marks: 1, explanation: "The document says so.", answer: "Along the coast" },
+        { kind: "theory", section: "theory", prompt: "Explain the nesting habit?", page: 2,
+          source: "Terns nest along the coast.", marks: 10, explanation: "Use the document.", criteria: ["Knowledge", "Expression"] },
+      ],
+    });
+    await panel.getByRole("button", { name: "Practice examination" }).click();
+    await panel.getByRole("button", { name: "Standard", exact: true }).click();
+    await panel.getByRole("spinbutton", { name: "Number of questions" }).fill("2");
+    await panel.getByRole("button", { name: "Make a new examination" }).click();
+    await panel.getByText("2 questions").waitFor({ timeout: 30_000 });
+    const examRequest = await app.evaluate(() => globalThis.routerTest.paperRequest);
+    assert.match(JSON.stringify(examRequest), /Terns nest along the coast/);
+    assert.match(JSON.stringify(examRequest), /Generate one standard examination/);
+    await panel.getByRole("tab", { name: "AI Chat", exact: true }).click();
+    const before = await app.evaluate(() => globalThis.routerTest.calls.filter(c => c.endsWith("completions")).length);
     await app.evaluate(() => { globalThis.routerTest.hold = true; });
     await panel.getByRole("textbox").fill("Continue");
     await panel.getByRole("button", { name: "Send", exact: true }).click();
-    for (let i = 0; i < 100 && !(await app.evaluate(() => globalThis.routerTest.calls.filter(c => c.endsWith("completions")).length === 2)); i++) await page.waitForTimeout(50);
+    for (let i = 0; i < 100; i++) {
+      const sent = await app.evaluate(() => globalThis.routerTest.calls.filter(c => c.endsWith("completions")).length);
+      if (sent > before) break;
+      await page.waitForTimeout(50);
+    }
     await panel.getByRole("button", { name: "Stop" }).click();
     await panel.getByRole("button", { name: "Send", exact: true }).waitFor();
     assert.ok(await app.evaluate(() => globalThis.routerTest.cancelled));

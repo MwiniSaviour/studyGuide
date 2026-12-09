@@ -126,6 +126,7 @@ function estimateTokens(messages) {
 function localDocument(document, messages, maxChars) {
   const last = messages[messages.length - 1];
   const original = String(document?.text ?? "");
+  if (document?.contextPack) return document;
   const selected = String(last?.context?.text ?? "");
   let full = original;
   let passageIncluded = false;

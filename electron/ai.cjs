@@ -595,6 +595,7 @@ function validRequest(req) {
     && (req.webSearch === undefined || (req.webSearch && ["off", "endpoint", "native"].includes(req.webSearch.mode)
       && (req.webSearch.query === undefined || (typeof req.webSearch.query === "string" && req.webSearch.query.length <= 500))))
     && typeof req.document?.name === "string" && typeof req.document.text === "string" && typeof req.document.truncated === "boolean" && typeof req.document.recognized === "boolean"
+    && (req.document.contextPack === undefined || typeof req.document.contextPack === "boolean")
     && (req.document.responseFormat === undefined || validResponseFormat(req.document.responseFormat))
     && Array.isArray(req.messages) && req.messages.length > 0 && req.messages.length < 200
     && req.messages.every((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string"
@@ -1020,6 +1021,7 @@ function register(handle, send, { confirmLocal } = {}) {
     emit.notice = notice;
     void (async () => {
       let document = { name, text, truncated, recognized };
+      if (req.document.contextPack !== undefined) document.contextPack = req.document.contextPack;
       if (req.document.responseFormat !== undefined) document.responseFormat = req.document.responseFormat;
       let native = false;
       if (mode === "endpoint") {

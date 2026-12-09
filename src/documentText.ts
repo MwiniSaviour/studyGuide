@@ -4,7 +4,7 @@ import { notesFor, withNotes } from "./presentationNotes";
 
 const MAX_DOC_CHARS = 400_000;
 
-export type DocText = { text: string; truncated: boolean; recognized: boolean };
+export type DocText = { text: string; truncated: boolean; recognized: boolean; contextPack?: boolean };
 const textCache = new WeakMap<PDFDocumentProxy, { version: number; text: Promise<DocText> }>();
 
 export function documentText(pdf: PDFDocumentProxy) {

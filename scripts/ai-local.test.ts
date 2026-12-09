@@ -214,6 +214,14 @@ describe("local passage and page text", () => {
     expect(JSON.parse(empty.mock.calls[0][1].body).messages[2].content).toContain("selectedPassage");
   });
 
+  it("keeps a bounded evidence pack intact for local requests", () => {
+    const pack = "[Page 2]\nTerns nest along the coast.\n\n[Page 5]\nMigration follows the shoreline.";
+    const selected = { role: "user" as const, content: "Generate a quiz", context: { page: 2, text: "Terns" } };
+    const scoped = local.localDocument({ ...document, text: pack, contextPack: true }, [selected], 40);
+    expect(scoped.text).toBe(pack);
+    expect(scoped.passageIncluded).toBeUndefined();
+  });
+
   it("retains text that appears before the first page marker", () => {
     expect(local.pageBlocks("Front matter\n[Page 1]\nBody text\n\n[Page 2]\nMore text"))
       .toEqual([{ page: 1, text: "Front matter\nBody text" }, { page: 2, text: "More text" }]);

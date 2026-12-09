@@ -28,6 +28,14 @@ function testPdf(objects) {
   return pdf + `xref\n0 ${size}\n0000000000 65535 f \n${entries.join("")}trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF`;
 }
 
+/** The window title changes before the new reader iframe is active; wait for the frame itself. */
+async function waitForReader(page, name) {
+  await page.window.waitForFunction(title => {
+    const frame = document.querySelector("iframe.document-reader.active");
+    return !!frame && frame.title?.startsWith(title);
+  }, name, { timeout: 30_000 });
+}
+
 async function checkScanSelection(app, page) {
   const { pixels, right } = await page.evaluate(() => {
     const canvas = Object.assign(document.createElement("canvas"), { width: 1000, height: 500 });
@@ -79,9 +87,13 @@ async function checkScanSelection(app, page) {
       }
     };
   });
+  const previousScanFrame = await page.window.locator("iframe.document-reader.active").getAttribute("name");
   await app.evaluate(({ BrowserWindow }, pdf) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Mixed scan.pdf", data: Buffer.from(pdf) }), pdf);
-  await page.window.waitForFunction(() => document.title.startsWith("Mixed scan.pdf"));
+  await page.window.waitForFunction(previous => {
+    const frame = document.querySelector("iframe.document-reader.active");
+    return !!frame && frame.name !== previous && frame.title?.startsWith("Mixed scan.pdf");
+  }, previousScanFrame, { timeout: 30_000 });
   const scan = page.locator('.page[data-page-number="2"]');
   const pageNumber = page.getByLabel("Page number");
   const goTo = async n => { await pageNumber.fill(String(n)); await pageNumber.press("Enter"); };
@@ -461,7 +473,7 @@ async function checkPenDrawing(app, page, folder, shots) {
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 320] /Resources << >> >>"]);
   await app.evaluate(({ BrowserWindow }, pdf) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Pen widths.pdf", data: Buffer.from(pdf) }), blank);
-  await page.window.waitForFunction(() => document.title.startsWith("Pen widths.pdf"));
+  await waitForReader(page, "Pen widths.pdf");
   await page.getByTitle("Draw (D)").click();
   const width = page.getByRole("combobox", { name: "Pen width" });
   const layer = page.locator(".page .annotationEditorLayer.inkEditing");
@@ -562,7 +574,7 @@ async function checkContentEditing(app, page, folder, shots) {
   ]);
   await app.evaluate(({ BrowserWindow }, file) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Objects.pdf", data: Buffer.from(file) }), original);
-  await page.window.waitForFunction(() => document.title.startsWith("Objects.pdf"));
+  await waitForReader(page, "Objects.pdf");
   const sidebar = page.getByRole("button", { name: /Toggle sidebar/ });
   if (await sidebar.getAttribute("aria-pressed") !== "true") await sidebar.click();
   await page.getByRole("tab", { name: "Pages", exact: true }).click();
@@ -629,7 +641,7 @@ async function checkContentEditing(app, page, folder, shots) {
   await captureDownload(app, file);
   await save.click();
   assert.equal(await app.evaluate(() => globalThis.studyguideReordered), "completed");
-  await page.window.waitForFunction(() => document.title.startsWith("Objects (edited).pdf"));
+  await waitForReader(page, "Objects (edited).pdf");
   await page.getByRole("button", { name: "Bookmark page 2", pressed: true }).waitFor();
   // Read and rasterize the downloaded bytes with the independent reader, including the untouched page.
   const result = await page.evaluate(async bytes => {
@@ -661,7 +673,7 @@ async function checkContentEditing(app, page, folder, shots) {
   await captureDownload(app, path.join(folder, "removed-text.pdf"));
   await page.keyboard.press("ControlOrMeta+s");
   assert.equal(await app.evaluate(() => globalThis.studyguideReordered), "completed");
-  await page.window.waitForFunction(() => document.title.startsWith("Objects (edited) (edited).pdf"));
+  await waitForReader(page, "Objects (edited) (edited).pdf");
   const removed = page.locator('.page[data-page-number="1"] .textLayer');
   await removed.getByText("Revised", { exact: true }).waitFor();
   assert.equal((await removed.innerText()).trim(), "Revised");
@@ -679,25 +691,29 @@ async function checkContentEditing(app, page, folder, shots) {
   assert.equal(await app.evaluate(() => globalThis.studyguideReordered), "completed");
   assert.deepEqual(readFileSync(recovered), Buffer.from(original));
   await history.getByRole("button", { name: "Open version 1" }).click();
-  await page.window.waitForFunction(() => document.title.startsWith("Objects.pdf"));
+  await waitForReader(page, "Objects.pdf");
   await sheet.locator(".textLayer").getByText("Original", { exact: true }).first().waitFor();
   console.log("ok  version history groups edits by save and recovers the exact original");
 
+  const previousRunsFrame = await page.window.locator("iframe.document-reader.active").getAttribute("name");
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Text runs.pdf", data: Buffer.concat([Buffer.from(data), Buffer.from("\n% Inline editing fixture\n")]) }),
     await page.evaluate(async () => Array.from(new Uint8Array(await (await fetch("sample.pdf")).arrayBuffer()))));
-  await page.window.waitForFunction(() => document.title.startsWith("Text runs.pdf"));
+  await page.window.waitForFunction(previous => {
+    const frame = document.querySelector("iframe.document-reader.active");
+    return !!frame && frame.name !== previous && frame.title?.startsWith("Text runs.pdf");
+  }, previousRunsFrame, { timeout: 30_000 });
   const number = page.getByLabel("Page number", { exact: true });
   await number.fill("1"); await number.press("Enter");
   await openEditor();
-  await sheet.getByRole("button", { name: /A short tour of studyGuide/ }).first().click();
-  await input.fill("A tour of studyGuide"); await input.press("Enter");
-  await item("A tour of studyGuide").waitFor();
+  await sheet.getByRole("button", { name: /A calm place to read and study/ }).first().click();
+  await input.fill("A place to read and study"); await input.press("Enter");
+  await item("A place to read and study").waitFor();
   await captureDownload(app, path.join(folder, "edited-sample.pdf"));
   await save.click();
   assert.equal(await app.evaluate(() => globalThis.studyguideReordered), "completed");
-  await page.window.waitForFunction(() => document.title.startsWith("Text runs (edited).pdf"));
-  await page.locator('.page[data-page-number="1"] .textLayer').getByText("A tour of studyGuide", { exact: true }).waitFor();
+  await waitForReader(page, "Text runs (edited).pdf");
+  await page.locator('.page[data-page-number="1"] .textLayer').getByText("A place to read and study", { exact: true }).waitFor();
   console.log("ok  fragmented embedded-font text in studyGuide's sample edits as a line and reopens in the reader");
 }
 
@@ -722,7 +738,7 @@ async function checkRightToLeftEditing(app, page, shots) {
   ]);
   await app.evaluate(({ BrowserWindow }, data) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Right to left.pdf", data: Buffer.from(data) }), file);
-  await page.window.waitForFunction(() => document.title.startsWith("Right to left.pdf"));
+  await waitForReader(page, "Right to left.pdf");
   await page.getByRole("button", { name: "Edit mode", exact: true }).click();
   const sheet = page.locator('.page[data-page-number="1"]');
   const latin = sheet.getByRole("button", { name: "Latin", exact: true });
@@ -760,8 +776,12 @@ async function checkArabicEditing(app, page, folder, shots) {
   const open = (name, bytes) => app.evaluate(({ BrowserWindow }, { name, bytes }) =>
     BrowserWindow.getAllWindows()[0].webContents.send("studyguide:open-file", { name, data: Buffer.from(bytes) }),
     { name, bytes: Array.from(bytes) });
+  const previousArabicFrame = await page.window.locator("iframe.document-reader.active").getAttribute("name");
   await open("Arabic editing.pdf", source);
-  await page.window.waitForFunction(() => document.title.startsWith("Arabic editing.pdf"));
+  await page.window.waitForFunction(previous => {
+    const frame = document.querySelector("iframe.document-reader.active");
+    return !!frame && frame.name !== previous && frame.title?.startsWith("Arabic editing.pdf");
+  }, previousArabicFrame, { timeout: 30_000 });
   const edit = page.getByRole("button", { name: "Edit mode", exact: true });
   await edit.click();
   const sheet = page.locator('.page[data-page-number="1"]');
@@ -795,7 +815,7 @@ async function checkArabicEditing(app, page, folder, shots) {
   assert.ok(extracted.includes("شركة الخطوط"), extracted);
   assert.ok(extracted.includes(greeting) && !extracted.includes("يويو"), extracted);
   await open("Reopened Arabic.pdf", bytes);
-  await page.window.waitForFunction(() => document.title.startsWith("Reopened Arabic.pdf"));
+  await waitForReader(page, "Reopened Arabic.pdf");
   await edit.click();
   await text(greeting).click();
   assert.equal(await input.inputValue(), greeting);
@@ -830,7 +850,7 @@ export function linkHistoryPdf() {
 async function checkPageExport(app, page, folder, shots) {
   await app.evaluate(({ BrowserWindow }, pdf) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Destinations.pdf", data: Buffer.from(pdf) }), linkHistoryPdf() + "\n% page export");
-  await page.window.waitForFunction(() => document.title.startsWith("Destinations.pdf"));
+  await waitForReader(page, "Destinations.pdf");
   const toggle = page.getByRole("button", { name: /Toggle sidebar/ });
   if (await toggle.getAttribute("aria-pressed") !== "true") await toggle.click();
   await page.getByRole("tab", { name: "Pages", exact: true }).click();
@@ -907,8 +927,12 @@ async function checkLinkHistory(app, page, shots) {
   const pdf = linkHistoryPdf();
   const open = name => app.evaluate(({ BrowserWindow }, { name, pdf }) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name, data: Buffer.from(pdf) }), { name, pdf });
+  const previousLinkFrame = await page.window.locator("iframe.document-reader.active").getAttribute("name");
   await open("Link history.pdf");
-  await page.window.waitForFunction(() => document.title.startsWith("Link history.pdf"));
+  await page.window.waitForFunction(previous => {
+    const frame = document.querySelector("iframe.document-reader.active");
+    return !!frame && frame.name !== previous && frame.title?.startsWith("Link history.pdf");
+  }, previousLinkFrame, { timeout: 30_000 });
   const more = page.getByRole("button", { name: "More", exact: true });
   const back = page.getByRole("menuitem", { name: /^Back\b/ });
   const forward = page.getByRole("menuitem", { name: /^Forward\b/ });
@@ -1049,7 +1073,7 @@ async function checkOrganizePages(app, page, folder, shots) {
   const labels = ["First page", "Second page", "Third page", "Fourth page"];
   await app.evaluate(({ BrowserWindow }, pdf) => BrowserWindow.getAllWindows()[0].webContents.send(
     "studyguide:open-file", { name: "Organize.pdf", data: Buffer.from(pdf) }), labeledPdf(labels));
-  await page.window.waitForFunction(() => document.title.startsWith("Organize.pdf"));
+  await waitForReader(page, "Organize.pdf");
   const toggle = page.getByRole("button", { name: /Toggle sidebar/ });
   if (await toggle.getAttribute("aria-pressed") !== "true") await toggle.click();
   await page.getByRole("tab", { name: "Pages", exact: true }).click();
@@ -1093,7 +1117,7 @@ async function checkOrganizePages(app, page, folder, shots) {
   await thumb(3).click({ modifiers: [modifier] });
   await thumb(1).click({ modifiers: [modifier] });
   assert.deepEqual(await picked(), [2, 4]);
-  await sidebar.screenshot({ path: path.join(shots, "organize-pages-selected.png") });
+  await page.screenshot({ path: path.join(shots, "organize-pages-selected.png") });
 
   // Delete and Backspace delete; the shortcuts undo and redo inside the organizer, not the reader's edits.
   await page.keyboard.press("Delete");
@@ -1189,7 +1213,7 @@ async function checkOrganizePages(app, page, folder, shots) {
   await passwordDialog.getByPlaceholder("Password").fill("studyguide-test-reader");
   await passwordDialog.getByPlaceholder("Password").press("Enter");
   await passwordDialog.waitFor({ state: "detached", timeout: 60_000 });
-  await page.window.waitForFunction(() => document.title.startsWith("Protected.pdf"));
+  await waitForReader(page, "Protected.pdf");
   if (await toggle.getAttribute("aria-pressed") !== "true") await toggle.click();
   await page.getByRole("tab", { name: "Pages", exact: true }).click();
   await sidebar.getByRole("button", { name: "Organize pages" }).click();
@@ -1472,7 +1496,7 @@ export async function checkReaderTools(app, page, folder, shots) {
   await page.keyboard.press("ControlOrMeta+s");
   await openCopy.click();
   assert.equal(await app.evaluate(() => globalThis.studyguideReordered), "completed");
-  await page.window.waitForFunction(() => document.title.startsWith("Form (organized).pdf"));
+  await waitForReader(page, "Form (organized).pdf");
   await documents.getByRole("button", { name: "Close Form.pdf", exact: true }).waitFor();
   await page.getByTitle("Next page").click();
   assert.equal(await page.locator('.page[data-page-number="2"] .textWidgetAnnotation input').inputValue(), "A filled field");
