@@ -39,6 +39,7 @@ function clean(node: Node, out: Node) {
     if (!/^data:image\//i.test(src)) return;
     copy.setAttribute("src", src);
     copy.setAttribute("alt", element.getAttribute("alt") ?? "Pasted image");
+    copy.setAttribute("class", "note-inline-image");
   } else {
     const style = safeStyle(element.getAttribute("style") ?? "");
     if (style) copy.setAttribute("style", style);

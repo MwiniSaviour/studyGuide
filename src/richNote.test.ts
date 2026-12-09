@@ -9,6 +9,7 @@ describe("rich notes", () => {
     const clean = sanitizeNoteHtml(html);
     expect(clean).toContain("<b>world</b>");
     expect(clean).toContain("data:image/png;base64,AA");
+    expect(clean).toContain('class="note-inline-image"');
     expect(clean).not.toContain("onclick");
     expect(clean).not.toContain("<script");
     expect(clean).not.toContain("https://example.com");

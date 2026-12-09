@@ -135,6 +135,10 @@ interface OpenDoc {
   password?: string;
   /** Original library entry while content edits are held in memory. */
   sourceId?: string;
+  /** Writable path registered by the shell when the original file was opened. */
+  sourcePathToken?: string;
+  /** A content revision whose edits have already been written back to the original file. */
+  savedRevision?: boolean;
   historyAllowed: boolean;
   edits?: { original?: Blob; changes: PdfChange[] };
 }
@@ -270,7 +274,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     return () => window.removeEventListener("resize", onResize);
   }, []);
   const effectiveSidebarWidth = Math.min(sidebarWidth, Math.min(480, Math.max(210, Math.round(windowWidth * 0.3))));
-  const effectiveAiWidth = Math.min(aiWidth, Math.min(720, Math.max(300, windowWidth - effectiveSidebarWidth - 360)));
+  const effectiveAiWidth = Math.min(aiWidth, Math.min(720, Math.max(300, windowWidth - effectiveSidebarWidth - 480)));
   const [searchOpen, setSearchOpen] = useState(false);
   const [find, setFind] = useState<FindResult>({ current: 0, total: 0, state: null });
   const [theme, setTheme] = useState(document.documentElement.dataset.theme || "midnight");
@@ -326,7 +330,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   }, []);
   const organized = pageDraft && doc && draftChanged(pageDraft, doc.pdf.numPages) ? pageDraft.pages : undefined;
   const keptOrganized = useMemo(() => organized && keptIndexes(organized), [organized]);
-  const unsaved = !!doc?.sourceId || dirty || editorDirty || (!!organized && !pageDraft?.copy);
+  const unsaved = (!!doc?.sourceId && !doc.savedRevision) || dirty || editorDirty || (!!organized && !pageDraft?.copy);
   const [focus, setFocus] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [printCopy, setPrintCopy] = useState<{ pdf: PDFDocumentProxy; bytes: Uint8Array; page: number; name: string } | null>(null);
@@ -661,7 +665,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
 
   const openBytes = useCallback(
     async (name: string, data: Uint8Array, password?: string, signal = beginOpen(), initialPage?: number,
-      edit?: { doc: OpenDoc; change: PdfChange }, exported?: OpenDoc, exportedPages?: DraftPage[], notes?: SlideNote[]) => {
+      edit?: { doc: OpenDoc; change: PdfChange }, exported?: OpenDoc, exportedPages?: DraftPage[], notes?: SlideNote[], pathToken?: string) => {
       const revision = edit?.doc;
       const viewer = viewerRef.current!;
       setLoading(true);
@@ -712,7 +716,9 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         }
         persistRef.current = !password && !revision;
         const markupReady = markupRef.current!.load(id, persistRef.current, reading);
-        const next: OpenDoc = { id, name, size: data.byteLength, pdf, password, markupReady, sourceId: revision?.sourceId ?? revision?.id, historyAllowed, edits };
+        const next: OpenDoc = { id, name, size: data.byteLength, pdf, password, markupReady,
+          sourceId: revision?.sourceId ?? revision?.id, sourcePathToken: revision?.sourcePathToken ?? pathToken,
+          savedRevision: false, historyAllowed, edits };
         docRef.current = next;
         setNoteBox(null);
         setPinned(null);
@@ -1282,7 +1288,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     };
     let timer = window.setTimeout(refit, 280);
     return () => window.clearTimeout(timer);
-  }, [aiOpen, sidebar, sidebarTab, focus]);
+  }, [aiOpen, sidebar, sidebarTab, focus, effectiveSidebarWidth, effectiveAiWidth, windowWidth]);
   useEffect(() => {
     const stage = container?.parentElement;
     if (!stage) return;
@@ -1444,6 +1450,42 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     } finally { savingCopy.current = false; }
   };
 
+  const persistEdit = async (previous: OpenDoc, bytes: Uint8Array, change: PdfChange) => {
+    const current = docRef.current;
+    const desktop = window.studyGuideDesktop;
+    if (!current || current.sourceId !== (previous.sourceId ?? previous.id)) return;
+    if (!previous.sourcePathToken || !desktop?.saveDocument) return;
+    const changes = changesForCopy(previous, previous.pdf.annotationStorage.size > 0);
+    changes.push(change);
+    let historySaved = false;
+    if (previous.historyAllowed && bytes.byteLength <= MAX_RECENT_FILE_BYTES) {
+      try {
+        const original = previous.edits?.original ?? pdfBlob(await previous.pdf.getData());
+        await saveVersion({ id: previous.sourceId ?? previous.id, name: previous.name, data: original },
+          { id: await contentKey(bytes), name: previous.name, data: pdfBlob(bytes) }, changes);
+        historySaved = true;
+      } catch { /* The file write still proceeds; the edited PDF remains usable. */ }
+    }
+    const result = await desktop.saveDocument(previous.sourcePathToken, bytes);
+    if (!result.ok) {
+      flash(`Couldn't save the edit to the original file: ${result.error ?? "unknown error"}`);
+      return;
+    }
+    const sourceId = previous.sourceId ?? previous.id;
+    const recent = await getRecent(sourceId).catch(() => undefined);
+    await saveRecent({
+      id: sourceId, name: previous.name, size: bytes.byteLength, pages: current.pdf.numPages,
+      openedAt: recent?.openedAt ?? Date.now(), lastPage: pageRef.current,
+      thumb: recent?.thumb ?? await thumbnailDataUrl(current.pdf).catch(() => ""),
+      data: pdfBlob(bytes),
+    }).catch(() => {});
+    const saved = { ...current, savedRevision: true };
+    docRef.current = saved;
+    setDoc(saved);
+    setError(null);
+    flash(historySaved ? "Edit saved to the original file." : "Edit saved. Version history is available for unencrypted PDFs up to 50 MB.");
+  };
+
   const print = async () => {
     if (printCopy || preparingPrint.current) return;
     preparingPrint.current = true;
@@ -1493,7 +1535,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       switch (source.kind) {
         case "bytes":
           await openBytes(source.name, new Uint8Array(source.data.buffer, source.data.byteOffset, source.data.byteLength), source.password,
-            undefined, undefined, undefined, undefined, undefined, source.notes);
+            undefined, undefined, undefined, undefined, undefined, source.notes, source.pathToken);
           if (source.note && docRef.current?.name === source.name) flash(source.note);
           break;
         case "blob":
@@ -2136,7 +2178,14 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
               const copy = await currentBytes(doc, []);
               if (!copy || docRef.current !== doc) throw new Error("The document changed. Try again.");
               return copy.bytes;
-            }} apply={async (bytes, change) => docRef.current === doc && !!await openBytes(doc.name, bytes, undefined, opening.current!.signal, undefined, { doc, change })} />}
+            }} apply={async (bytes, change) => {
+              if (docRef.current !== doc) return false;
+              const opened = await openBytes(doc.name, bytes, undefined, opening.current!.signal,
+                undefined, { doc, change }, undefined, undefined, undefined, doc.sourcePathToken);
+              if (!opened) return false;
+              await persistEdit(doc, bytes, change);
+              return true;
+            }} />}
           {doc && <div className="page-text-status" role="status">{textStatus}{textStatus?.startsWith("Text unavailable") && <button onClick={() => pageOcrRef.current?.retry()}>Try again</button>}</div>}
 
           {doc && searchOpen && (

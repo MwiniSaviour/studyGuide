@@ -64,7 +64,9 @@ let win = null;
 let printMenuItem = null;
 const OPENABLE = /\.(pdf|docx?|pptx?)$/i;
 const pendingFiles = filesFromArgs(process.argv);
+const writableFiles = new Map();
 let rendererReady = false;
+
 
 // macOS hands files to the app through "open-file" (Finder, the Dock, "Open With") rather than argv.
 // It can fire before the app is ready, so register it right away.
@@ -101,7 +103,10 @@ async function sendFile(file) {
   try {
     checkDiskPath(file);
     const data = await readRegular(await resolvePath(file));
-    if (!target.isDestroyed()) target.webContents.send("studyguide:open-file", { name: path.basename(file), data });
+    const pathToken = crypto.randomUUID();
+    writableFiles.set(pathToken, file);
+    if (!target.isDestroyed()) target.webContents.send("studyguide:open-file", { name: path.basename(file), data, pathToken });
+
   } catch (err) {
     dialog.showErrorBox("Couldn't open file", `${file}\n\n${err.userMessage ?? err.message}`);
   }
@@ -635,7 +640,27 @@ if (!app.requestSingleInstanceLock()) {
       if (typeof file !== "string" || !OFFICE_FILE.test(file) || !path.isAbsolute(file)) throw new Error("Not an Office document");
       return openWord(file, (msg) => logConvert(`${file}: ${msg}`));
     });
+    // Saves document edits back to the original file. Only paths registered when that file was opened can be written.
+    handle("studyguide:save-document", async (_event, token, data) => {
+      const file = typeof token === "string" ? writableFiles.get(token) : null;
+      if (!file) return { ok: false, error: "This document has no original file to update." };
+      const bytes = Buffer.from(data ?? []);
+      if (!bytes.length || bytes.length > MAX_DOCUMENT_BYTES) return { ok: false, error: "The edited PDF is too large to save." };
+      let temp = null;
+      try {
+        checkDiskPath(file);
+        const target = await resolvePath(file);
+        temp = `${target}.studyguide-${process.pid}.tmp`;
+        await fs.promises.writeFile(temp, bytes);
+        await fs.promises.rename(temp, target);
+        return { ok: true };
+      } catch (error) {
+        if (temp) await fs.promises.unlink(temp).catch(() => {});
+        return { ok: false, error: error?.userMessage ?? error?.message ?? "Couldn't save the document." };
+      }
+    });
     // Course folders are read here so the page only receives the PDF bytes it will actually import.
+
     handle("studyguide:pick-course-folder", async () => {
       const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openDirectory"], title: "Choose a course folder" });
       if (canceled || !filePaths[0]) return null;

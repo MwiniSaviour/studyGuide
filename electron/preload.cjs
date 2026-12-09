@@ -8,7 +8,8 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
   printSheets: (job) => ipcRenderer.invoke("studyguide:print-sheets", job),
   /** Called with (name, data, note?, token?, notes?) whenever an Office document has been converted or a PDF opened. */
   onOpenFile(callback) {
-    const listener = (_e, file) => callback(file.name, new Uint8Array(file.data), file.note ?? undefined, file.token, file.notes ?? undefined);
+    const listener = (_e, file) => callback(file.name, new Uint8Array(file.data), file.note ?? undefined, file.token, file.notes ?? undefined, file.pathToken);
+
     ipcRenderer.on("studyguide:open-file", listener);
     return () => ipcRenderer.removeListener("studyguide:open-file", listener);
   },
@@ -36,6 +37,8 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
   setCanPrint: (enabled) => ipcRenderer.send("studyguide:can-print", !!enabled),
   /** Returns the converted PDF and speaker notes to the tab that opened the Office document. */
   openDocument: (file) => ipcRenderer.invoke("studyguide:open-document", webUtils.getPathForFile(file)),
+  saveDocument: (pathToken, data) => ipcRenderer.invoke("studyguide:save-document", pathToken, data),
+
   async pickCourseFolder() {
     const picked = await ipcRenderer.invoke("studyguide:pick-course-folder");
     return picked && { name: picked.name, files: picked.files.map(file => ({ ...file, data: new Uint8Array(file.data) })) };

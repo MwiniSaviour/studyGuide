@@ -14,8 +14,6 @@ export function ReadingProgress({ page, numPages, estimatedMinutes, avgMinutesPe
   const mins = (value: number | null) => value === null ? "—" : String(Math.round(value));
   return (
     <div className="reading-progress" role="group" aria-label="Document reading progress">
-      <span className="reading-progress-position" data-progress="position">Page <strong>{page}</strong> of {numPages}</span>
-      <span className="reading-progress-divider" aria-hidden="true" data-progress-divider="estimate" />
       <span className="reading-progress-estimate" data-progress="estimate" title={pending}>
         <span className="estimate-long">Est. {estimatedMinutes === 0 ? "0" : mins(estimatedMinutes)} min left</span>
         <span className="estimate-short">Est. {estimatedMinutes === 0 ? "0" : mins(estimatedMinutes)} min</span>

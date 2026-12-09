@@ -3184,8 +3184,7 @@ body:has(.signature-field-picker) .signature-suggestion { display: none; }
   .reading-progress [data-progress="target"], .reading-progress [data-progress-divider="target"] { display: none; }
 }
 @container reader (max-width: 760px) {
-  .reading-progress [data-progress="average"], .reading-progress [data-progress-divider="average"],
-  .reading-progress [data-progress="rate"], .reading-progress [data-progress-divider="rate"] { display: none; }
+  .reading-progress [data-progress="average"], .reading-progress [data-progress-divider="average"] { display: none; }
 }
 @container reader (max-width: 520px) {
   .reading-progress [data-progress="help"] { display: none; }

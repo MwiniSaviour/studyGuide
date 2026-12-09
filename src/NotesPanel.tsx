@@ -6,7 +6,7 @@ import type { Mark, MarkupState, StandaloneNote } from "./markup";
 import { discussionPreview, type SavedDiscussion } from "./discussionNotes";
 import { clipboardImages, fileToDataUrl } from "./noteImages";
 import { imageFiles, registerImageDropTarget } from "./imageDropTarget";
-import { htmlToPlain, sanitizeNoteHtml, titleFromText } from "./richNote";
+import { htmlToPlain, htmlWithImages, sanitizeNoteHtml, titleFromText } from "./richNote";
 
 interface Props {
   state: MarkupState;
@@ -279,7 +279,8 @@ export function NotesPanel({ state, onExport, persisted: _persisted, onReveal, o
   const [largeImage, setLargeImage] = useState<LargeNoteImage | null>(null);
   const documentText = htmlToPlain(state.noteHtml) || state.note;
   const defaultNote: StandaloneNote = {
-    id: "doc", page: 1, text: documentText, html: state.noteHtml || "",
+    id: "doc", page: 1, text: documentText,
+    html: state.noteHtml || htmlWithImages(documentText, state.noteImages?.doc),
     title: titleFromText(documentText) || "Note", createdAt: 0,
   };
   const highlights = state.marks.filter(mark => mark.type === "highlight" || (mark.type === "freetext" && mark.text));
@@ -304,7 +305,8 @@ export function NotesPanel({ state, onExport, persisted: _persisted, onReveal, o
 
       <ul className="mark-list">
         {standalone.map(note => (
-          <StandaloneCard key={note.id} note={note} isDefault={note.id === "doc"}
+          <StandaloneCard key={note.id} note={note.id === "doc" ? note
+            : { ...note, html: note.html || htmlWithImages(note.text, state.noteImages?.[note.id]) }} isDefault={note.id === "doc"}
             onNote={note.id === "doc" ? (_id, text, html) => onDocNote(text, html)
               : (id, text, html) => onStandaloneNote(id, text, html)}
             onTitle={note.id === "doc" ? undefined : onStandaloneTitle}
@@ -316,7 +318,8 @@ export function NotesPanel({ state, onExport, persisted: _persisted, onReveal, o
 
       {highlights.length > 0 && <ul className="mark-list">
         {highlights.map(mark => (
-          <MarkCard key={mark.id} mark={mark} onReveal={onReveal} onNote={onNote}
+          <MarkCard key={mark.id} mark={mark.noteHtml ? mark
+            : { ...mark, noteHtml: htmlWithImages(mark.note, state.noteImages?.[mark.id]) }} onReveal={onReveal} onNote={onNote}
             onRemove={onRemove} onAsk={onAsk} onDiscuss={onDiscussNote}
             onOpenImage={(src, remove) => setLargeImage({ src, remove })} />
         ))}
