@@ -33,6 +33,7 @@ export interface ExamQuestion {
   correctIndex?: number;
   correctBoolean?: boolean;
   answer?: string;
+  hint?: string;
   explanation: string;
   criteria?: string[];
   rubricId?: RubricId;
@@ -305,7 +306,8 @@ function parseQuestion(raw: unknown, index: number, pageCount?: number): Questio
     ?? asText(raw.source, LIMITS.explanation)
     ?? prompt;
   const marks = asMarks(raw.marks, 1);
-  const question: Omit<ExamQuestion, "id"> = { kind, section, prompt, page, source, marks, explanation };
+  const hint = asText(raw.hint ?? raw.clue, LIMITS.source);
+  const question: Omit<ExamQuestion, "id"> = { kind, section, prompt, page, source, marks, explanation, ...(hint ? { hint } : {}) };
 
   if (raw.bloom !== undefined) {
     const bloom = typeof raw.bloom === "string" ? raw.bloom.trim().toLowerCase() : "";

@@ -33,7 +33,7 @@ import { QuickDiscuss, type QuickPassage, type QuickSavePayload } from "./quickD
 import { ReadingPlayer } from "./ReadingPlayer";
 import { NotesPanel } from "./NotesPanel";
 import { notesJson, notesMarkdown } from "./noteExport";
-import { revealPages, revealTerms } from "./revealText";
+import { findRevealTargets, revealPages } from "./revealText";
 import { copyText } from "./clipboard";
 import { imageRegions, trackPageImages } from "./nightImages";
 import { recognizeScannedPages } from "./pageOcr";
@@ -214,32 +214,23 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     const reveal = (event: Event) => {
       const { page, text } = (event as CustomEvent<{ page: number; text: string }>).detail;
       const needle = String(text || "").trim().toLowerCase();
-      const terms = revealTerms(needle);
-      const highlighted: HTMLElement[] = [];
-      for (const target of revealPages(needle, page)) {
-        const pageElement = document.querySelector<HTMLElement>(`.page[data-page-number="${target}"]`);
-        const layer = pageElement?.querySelector<HTMLElement>(".textLayer");
-        const spans = layer ? [...layer.querySelectorAll<HTMLElement>("span")] : [];
-        if (!spans.length) {
-          if (pageElement) highlighted.push(pageElement);
-          continue;
-        }
-        const pageText = spans.map(span => span.textContent || "").join(" ").toLowerCase();
-        const wholePage = !terms || needle.length > 160 && (terms.filter(term => pageText.includes(term)).length / terms.length >= 0.6);
-        const matches = wholePage ? spans : spans.filter(span => {
-          const value = (span.textContent || "").toLowerCase();
-          return terms.some(term => value.includes(term));
-        });
-        if (wholePage || matches.length > 12) {
-          if (pageElement) highlighted.push(pageElement);
-        } else {
-          highlighted.push(...matches);
-        }
-      }
-      if (!highlighted.length) return;
-      highlighted.forEach(node => node.classList.add(highlighted.length > 12 ? "studyguide-reveal-page" : "studyguide-reveal"));
-      highlighted[0]?.scrollIntoView({ block: "center", inline: "nearest" });
-      window.setTimeout(() => highlighted.forEach(node => node.classList.remove("studyguide-reveal", "studyguide-reveal-page")), 2400);
+      const pages = revealPages(needle, page);
+      const highlight = (allowFallback: boolean) => {
+        const highlighted = findRevealTargets(pages, needle);
+        if (!highlighted.length) return false;
+        const pending = highlighted.some(node => node.classList.contains("page") && !node.querySelector(".textLayer span"));
+        if (pending && !allowFallback) return false;
+        highlighted.forEach(node => node.classList.add(node.classList.contains("page") ? "studyguide-reveal-page" : "studyguide-reveal"));
+        highlighted[0]?.scrollIntoView({ block: "center", inline: "nearest" });
+        window.setTimeout(() => highlighted.forEach(node => node.classList.remove("studyguide-reveal", "studyguide-reveal-page")), 2400);
+        return true;
+      };
+      if (highlight(false)) return;
+      let elapsed = 0;
+      const timer = window.setInterval(() => {
+        elapsed += 120;
+        if (highlight(elapsed >= 2400) || elapsed >= 2400) window.clearInterval(timer);
+      }, 120);
     };
     window.addEventListener("studyguide:reveal-text", reveal);
     return () => window.removeEventListener("studyguide:reveal-text", reveal);

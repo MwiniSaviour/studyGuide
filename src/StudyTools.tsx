@@ -178,6 +178,30 @@ export function isExamQuestion(question: StudyQuestion | ExamQuestion): question
   return "kind" in question;
 }
 
+function maskAnswers(text: string, answers: string[]): string {
+  return answers.filter(answer => answer.trim().length > 1).reduce((value, answer) => {
+    const escaped = answer.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return value.replace(new RegExp(escaped, "gi"), "____");
+  }, text);
+}
+
+export function clueForQuestion(question: StudyQuestion | ExamQuestion): string {
+  if (!isExamQuestion(question)) return question.hint?.trim() || `Look again at page ${question.page}.`;
+  const answers = [
+    ...(question.options ?? []),
+    question.answer ?? "",
+    question.correctBoolean === undefined ? "" : question.correctBoolean ? "true" : "false",
+  ];
+  const written = question.hint?.trim();
+  if (written) {
+    const masked = maskAnswers(written, answers).trim();
+    if (masked && !/^_{2,}$/.test(masked)) return masked;
+  }
+  if (question.kind === "mcq") return `Look again at page ${question.page} and match the prompt to the source text before choosing.`;
+  if (question.kind === "truefalse") return `Check page ${question.page} and compare the statement with the document.`;
+  return `Find the supporting phrase on page ${question.page}; explain it in your own words.`;
+}
+
 function isObjectiveQuestion(question: StudyQuestion | ExamQuestion): boolean {
   if (!isExamQuestion(question)) return true;
   return question.kind === "mcq" || question.kind === "truefalse" || question.kind === "objective";
@@ -1001,7 +1025,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const currentQuestion = visibleQuestions[questionIndex];
   const examQuestion = currentQuestion && isExamQuestion(currentQuestion) ? currentQuestion : null;
   const currentNeedsImage = currentQuestion ? acceptsImageAnswer(currentQuestion, mode, examType) : false;
-  const hintText = currentQuestion ? (examQuestion ? examQuestion.source : (currentQuestion as StudyQuestion).hint)?.trim() : "";
+  const hintText = currentQuestion ? clueForQuestion(currentQuestion) : "";
   const revealText = currentQuestion ? (examQuestion ? examQuestion.source : (currentQuestion as StudyQuestion).explanation).trim() : "";
 
   return (

@@ -2263,6 +2263,8 @@
 .study-panel .composer:focus-within { border-color: var(--accent); }
 .study-panel .composer textarea::placeholder { color: var(--text-3); }
 .study-tools {
+  container-name: studytools;
+  container-type: inline-size;
   min-height: 0;
   flex: 1;
   overflow-y: auto;
@@ -2541,8 +2543,20 @@
 .study-hint { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
 .study-hint-text { margin: 0; color: var(--text-2); font-size: 11.5px; line-height: 1.5; }
 .study-hint-page { color: var(--text-3); font-size: 11px; padding: 0; }
-.study-next-button { flex: 0 0 auto; padding-inline: 12px; }
+.study-next-button {
+  flex: 0 0 auto;
+  align-self: flex-end;
+  width: auto;
+  min-height: 30px;
+  margin-top: 0;
+  padding: 0 12px;
+  font-size: 11.5px;
+}
 .study-next-short { display: none; }
+@container studytools (max-width: 520px) {
+  .study-next-long { display: none; }
+  .study-next-short { display: inline; }
+}
 @media (max-width: 1100px) {
   .study-next-long { display: none; }
   .study-next-short { display: inline; }

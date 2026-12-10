@@ -10,6 +10,7 @@ import { appendQuizAttempt, getDocumentStudy, getStudyActivities, updateDocument
 import {
   acceptsImageAnswer,
   clampQuestionCount,
+  clueForQuestion,
   continuePromptFor,
   criteriaForMode,
   explainFor,
@@ -344,6 +345,18 @@ const settle = async () => {
   }
 };
 
+describe("quiz hints", () => {
+  it("masks the answer from a written clue", () => {
+    expect(clueForQuestion({ ...mcq, hint: "The term on page 1 is Alpha." }))
+      .toBe("The term on page 1 is ____.");
+  });
+
+  it("never uses the source extract as a clue", () => {
+    expect(clueForQuestion({ ...mcq, source: "The answer is counter." }))
+      .toMatch(/match the prompt to the source text/);
+  });
+});
+
 describe("Test surface", () => {
   it("lets a quiz start after three streamed questions and appends later ones", async () => {
     const three = [mcq, essay, objective];
@@ -478,7 +491,8 @@ describe("Test surface", () => {
     expect(button("Hint")).toBeTruthy();
     expect(container.textContent).not.toContain("The passage names Alpha.");
     await click(button("Hint"));
-    expect(container.textContent).toContain("The passage names Alpha.");
+    expect(container.textContent).toContain("Look again at page 1");
+    expect(container.textContent).not.toContain("The passage names Alpha.");
     expect(button("See P1.")).toBeTruthy();
     expect(button("Ask AI")).toBeFalsy();
     expect(button("Next question")).toBeFalsy();
@@ -497,7 +511,8 @@ describe("Test surface", () => {
     await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([mcq, objective]) });
     await click(button("Start quiz"));
     await click(button("Hint"));
-    expect(container.textContent).toContain("The passage names Alpha.");
+    expect(container.textContent).toContain("Look again at page 1");
+    expect(container.textContent).not.toContain("The passage names Alpha.");
     await click(button("Alpha"));
     await click(button("Next question"));
     expect(container.textContent).toContain("Name the process described in the passage.");

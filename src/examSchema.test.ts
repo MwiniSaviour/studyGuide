@@ -358,6 +358,14 @@ describe("rubrics and marking", () => {
   });
 });
 
+describe("exam hints", () => {
+  it("keeps a model-written clue separate from the source extract", () => {
+    const parsed = parseValid(paper([question("mcq", 1, 1, { hint: "Look at the first term on page 2." })]), { ...expectedQuiz, pageCount: 3 });
+    expect(parsed.questions[0].hint).toBe("Look at the first term on page 2.");
+    expect(parsed.questions[0].source).toBe("Phrase 1");
+  });
+});
+
 describe("parsePartialExamPaper", () => {
   it("returns completed questions while the model is still streaming more", () => {
     const raw = `{"kind":"exam","mode":"quiz","examType":"standard","title":"Streamed paper","questions":[`
