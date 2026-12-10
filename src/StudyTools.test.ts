@@ -438,16 +438,36 @@ describe("Test surface", () => {
     expect(container.querySelector('[aria-label="Resume timer"]')).toBeTruthy();
   });
 
-  it("offers Explain and hands the paper transcript off to Ask AI", async () => {
-    await mounting({ tab: "quiz", id: 1 });
+  it("keeps the hint closed before answering and puts Ask AI in the answer explanation", async () => {
+    await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([mcq, objective]) });
     await click(button("Start quiz"));
     expect(container.textContent).toContain("Which term is named in the passage?");
+    expect(button("Hint")).toBeTruthy();
+    expect(container.textContent).not.toContain("The passage names Alpha.");
+    await click(button("Hint"));
+    expect(container.textContent).toContain("The passage names Alpha.");
+    expect(button("Ask AI")).toBeFalsy();
+    expect(button("Next question")).toBeFalsy();
     await click(button("Alpha"));
-    await click(button("Explain · page 1"));
     expect(container.textContent).toContain("Alpha is the term used on page 1.");
-    await click(button("Continue in Ask AI"));
+    expect(button("Ask AI")).toBeTruthy();
+    expect(button("Next question")).toBeTruthy();
+    expect(button("Explain · page 1")).toBeFalsy();
+    await click(button("Ask AI"));
     expect(onContinueInAskAI).toHaveBeenCalledTimes(1);
     expect(onContinueInAskAI.mock.calls[0][0].transcript).toContain("[Test paper: Practice quiz");
+  });
+
+  it("closes the hint when the next question appears", async () => {
+    await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([mcq, objective]) });
+    await click(button("Start quiz"));
+    await click(button("Hint"));
+    expect(container.textContent).toContain("The passage names Alpha.");
+    await click(button("Alpha"));
+    await click(button("Next question"));
+    expect(container.textContent).toContain("Name the process described in the passage.");
+    expect(container.textContent).not.toContain("The passage names Alpha.");
+    expect(button("Hint")).toBeTruthy();
   });
 
   it("accepts a multi-character typed objective answer", async () => {

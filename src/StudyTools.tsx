@@ -322,6 +322,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [reviewAttempt, setReviewAttempt] = useState<TestAttempt | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [explainIndex, setExplainIndex] = useState<number | null>(null);
+  const [hintOpen, setHintOpen] = useState(false);
   const [insights, setInsights] = useState<StudyInsights | null>(null);
   const [imageAnswer, setImageAnswer] = useState<string | null>(null);
   const labels = testLabels(mode);
@@ -454,7 +455,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setQuestionIndex(0);
     setAnswer(null);
     setAnswers([]);
-    setExplainIndex(null);
+    setExplainIndex(null); setHintOpen(false);
     setImageAnswer(null);
     setRunningQuestions([]);
     setRunningPaperId(undefined);
@@ -625,7 +626,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setAnswer(null);
     setQuestionIndex(0);
     setReviewing(false);
-    setExplainIndex(null);
+    setExplainIndex(null); setHintOpen(false);
     setImageAnswer(null);
     testDurationMs.current = 0;
     testLastTick.current = Date.now();
@@ -775,7 +776,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setQuestionIndex(0);
     setReviewing(true);
     setRunningTest(false);
-    setExplainIndex(null);
+    setExplainIndex(null); setHintOpen(false);
     setImageAnswer(null);
   };
 
@@ -783,7 +784,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     if (reviewAttempt?.id === id) {
       setReviewAttempt(null);
       setReviewing(false);
-      setExplainIndex(null);
+      setExplainIndex(null); setHintOpen(false);
     }
     void save(current => ({
       ...current,
@@ -953,6 +954,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const currentQuestion = visibleQuestions[questionIndex];
   const examQuestion = currentQuestion && isExamQuestion(currentQuestion) ? currentQuestion : null;
   const currentNeedsImage = currentQuestion ? acceptsImageAnswer(currentQuestion, mode, examType) : false;
+  const hintText = currentQuestion ? (examQuestion ? examQuestion.source : (currentQuestion as StudyQuestion).hint)?.trim() : "";
 
   return (
     <div className="study-tools" aria-label="Test study tools">
@@ -1016,7 +1018,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
               <div className="study-quiz-progress">Question {questionIndex + 1} of {visibleQuestions.length}
                 {examQuestion && <span> · {examQuestion.marks} mark{examQuestion.marks === 1 ? "" : "s"}</span>}</div>
               <p className="study-question">{currentQuestion.prompt}</p>
-              {examQuestion && <p className="study-question-source">{examQuestion.source} · page {examQuestion.page}</p>}
+              {hintText && (
+                <div className="study-hint">
+                  <button className="link small" aria-expanded={hintOpen} onClick={() => setHintOpen(value => !value)}>
+                    Hint
+                  </button>
+                  {hintOpen && <p className="study-hint-text">{hintText}</p>}
+                </div>
+              )}
               {!examQuestion || examQuestion.kind === "mcq" ? (
                 <div className="study-choices" role="group" aria-label="Answer choices">
                   {(!examQuestion ? (currentQuestion as StudyQuestion).choices : examQuestion.options ?? []).map((choice: string, index: number) => {
@@ -1070,9 +1079,11 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                     : currentQuestion.explanation}</p>
                   {scoring && <p>Scoring your written answer…</p>}
                   <div className="study-feedback-actions">
-                    <button className="link small" onClick={() => setExplainIndex(questionIndex)}>
-                      <Icon name="file" size={13} /> Explain · page {currentQuestion.page}
-                    </button>
+                    {onContinueInAskAI && (
+                      <button className="link small" onClick={() => onContinueInAskAI(handoff(currentQuestion, questionIndex))}>
+                        <Icon name="sparkle" size={13} /> Ask AI
+                      </button>
+                    )}
                     <button className="btn primary" disabled={scoring} onClick={advanceTest}>
                       {scoring ? "Scoring…" : questionIndex + 1 === visibleQuestions.length
                         ? (mode === "exam" ? "Finish examination" : "Finish quiz") : "Next question"}
@@ -1080,7 +1091,6 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                   </div>
                 </div>
               )}
-              {explainPanel}
             </div>
           ) : !runningTest && !reviewing && questions.length === 0 ? (
             <div className="study-tool-empty">
