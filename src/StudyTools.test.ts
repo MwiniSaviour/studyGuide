@@ -446,12 +446,14 @@ describe("Test surface", () => {
     expect(container.textContent).not.toContain("The passage names Alpha.");
     await click(button("Hint"));
     expect(container.textContent).toContain("The passage names Alpha.");
+    expect(container.textContent).toContain("See P1.");
+    expect(button("See P1.")).toBeFalsy();
     expect(button("Ask AI")).toBeFalsy();
     expect(button("Next question")).toBeFalsy();
     await click(button("Alpha"));
     expect(container.textContent).toContain("Alpha is the term used on page 1.");
     expect(button("Ask AI")).toBeTruthy();
-    expect(button("Next question")).toBeTruthy();
+    expect(button("Next question")?.className).toContain("study-next-button");
     expect(button("Explain · page 1")).toBeFalsy();
     await click(button("Ask AI"));
     expect(onContinueInAskAI).toHaveBeenCalledTimes(1);

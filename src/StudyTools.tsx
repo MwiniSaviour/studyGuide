@@ -1011,7 +1011,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
               </div>
             </div>
           )}
-          {insightsPanel}
+          {!runningTest && insightsPanel}
           {generating && <p className="study-generating" role="status">Generating your {mode === "exam" ? "examination" : "quiz"}…</p>}
           {runningTest && currentQuestion ? (
             <div className="study-quiz">
@@ -1023,7 +1023,12 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                   <button className="link small" aria-expanded={hintOpen} onClick={() => setHintOpen(value => !value)}>
                     Hint
                   </button>
-                  {hintOpen && <p className="study-hint-text">{hintText}</p>}
+                  {hintOpen && (
+                    <>
+                      <p className="study-hint-text">{hintText}</p>
+                      <span className="study-hint-page">See P{currentQuestion.page}.</span>
+                    </>
+                  )}
                 </div>
               )}
               {!examQuestion || examQuestion.kind === "mcq" ? (
@@ -1084,7 +1089,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                         <Icon name="sparkle" size={13} /> Ask AI
                       </button>
                     )}
-                    <button className="btn primary" disabled={scoring} onClick={advanceTest}>
+                    <button className="btn primary study-next-button" disabled={scoring} onClick={advanceTest}>
                       {scoring ? "Scoring…" : questionIndex + 1 === visibleQuestions.length
                         ? (mode === "exam" ? "Finish examination" : "Finish quiz") : "Next question"}
                     </button>
