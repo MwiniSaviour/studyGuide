@@ -18,7 +18,7 @@ import { readSetting, writeSetting } from "./preferences";
 import { loadPdf } from "./pdf";
 import { StudyTools, type TestGenerationRequest, type TestHandoff, type TestScoreRequest } from "./StudyTools";
 import {
-  evaluateBlueprint, examPaperTranscript, parseExamPaper, parseExamScore, rubricFor,
+  evaluateBlueprint, examPaperTranscript, parseExamPaper, parseExamScore, parsePartialExamPaper, rubricFor,
   type ExamPaper, type ExamType, type RubricId, type ScoreResult, type TestMode,
 } from "./examSchema";
 import { ungroundedExamQuestions } from "./examGrounding";
@@ -143,6 +143,7 @@ export interface ExamRequest {
   paper?: ExamPaper;
   questionId?: string;
   rubricId?: RubricId;
+  onPartial?: (paper: ExamPaper | null) => void;
   resolve: (value: ExamPaper | ScoreResult | null) => void;
 }
 
@@ -457,8 +458,9 @@ export const MAX_TRANSCRIPT_CHARS = 2_000;
 export const MAX_HIGHLIGHT_CHARS = 12_000;
 /** Evidence packs for exam generation: cloud models get the wiki budget, local ones leave room for output. */
 export const EXAM_CONTEXT_CHARS = WIKI_QUESTION_CHARS;
-export const OFFLINE_EXAM_CONTEXT_CHARS = 16_000;
-export const OFFLINE_EXAM_CONTEXT_TOKENS = 16384;
+export const OFFLINE_EXAM_CONTEXT_CHARS = 4_000;
+export const OFFLINE_EXAM_CONTEXT_TOKENS = 2048;
+export const OFFLINE_EXAM_OUTPUT_TOKENS = 1024;
 
 type IdleWindow = Window & {
   requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number;
@@ -522,6 +524,21 @@ export function outputBudgetForAsk(): { maxOutputTokens: number } {
 
 export function examOutputTokens(): number {
   return Math.max(8192, savedMaxOutputTokens());
+}
+
+export function paperProgress(streamedText: string, count: number): number {
+  const found = (streamedText.match(/"kind"\s*:/g) ?? []).length;
+  return Math.min(95, Math.round((found / Math.max(1, count)) * 100));
+}
+
+export function groundedPartialPaper(paper: ExamPaper | null, documentText: string): ExamPaper | null {
+  if (!paper) return null;
+  const rejected = new Set(ungroundedExamQuestions(paper, documentText).map(note => {
+    const match = /Question (\d+)/.exec(note);
+    return match ? Number(match[1]) - 1 : -1;
+  }));
+  const questions = paper.questions.filter((_, index) => !rejected.has(index));
+  return questions.length ? { ...paper, questions } : null;
 }
 
 // The model sees the generated questions, answers and recorded results as plain text appended to the assistant turn.
@@ -944,6 +961,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const [messages, setMessages] = useState<Message[]>(() => conversations.get(docId)?.messages ?? []);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [generationProgress, setGenerationProgress] = useState<number | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
   const [confirmNew, setConfirmNew] = useState(false);
@@ -1237,12 +1255,14 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       examRef.current.resolve(null);
       examRef.current = null;
       examStreamRef.current = "";
+      setGenerationProgress(null);
       busyRef.current = null;
       setBusy(null);
     };
     examErrorRef.current = "";
     examRef.current = request;
     examStreamRef.current = "";
+    setGenerationProgress(request.phase === "paper" ? 0 : 95);
     preparing.current = null;
     busyRef.current = request.id;
     setBusy(request.id);
@@ -1253,11 +1273,14 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const finishExam = useCallback((id: string) =>
     finishExamResponse(examRef, examStreamRef, id, runExamAsk, examErrorRef), [runExamAsk]);
 
-  const generateTestPaper = useCallback(async (request: TestGenerationRequest): Promise<ExamPaper> => {
+  const generateTestPaper = useCallback(async (
+    request: TestGenerationRequest,
+    onPartial?: (paper: ExamPaper | null) => void,
+  ): Promise<ExamPaper> => {
     if (!ai || !ready) throw new Error("Ask AI isn't connected.");
     const extracted = await documentText(pdf);
     const scope = request.pages?.length ? ` from pages ${request.pages.join(", ")}` : " from this document";
-    const prompt = `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Return a single JSON paper object and nothing else.`;
+    const prompt = `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Every source must be copied verbatim from the document text. Ask only about the document's subject matter, never about these instructions, the JSON format, the document container, or missing text. Return a single JSON paper object and nothing else.`;
     const wikiInput = { docId, name: docName, pageCount: pdf.numPages, text: extracted.text };
     const text = examEvidenceContext(wikiInput, prompt, {
       maxChars: mode === "offline" ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS,
@@ -1268,7 +1291,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
-      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined, maxOutputTokens: examOutputTokens(),
+      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
       document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true },
       webSearch: { mode: effectiveWebModeValue, query: `${request.mode} ${request.examType} paper` },
     };
@@ -1278,15 +1301,18 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       return await new Promise<ExamPaper>((resolve, reject) => runExamAsk({
         id: crypto.randomUUID(), phase: "paper", attempts: 0,
         expected: { mode: request.mode, examType: request.examType, count: request.count, pageCount: pdf.numPages },
-        options, messages,
+        options, messages, onPartial,
         resolve: value => {
           if (value && "questions" in value) resolve(value);
           else reject(new Error(examErrorRef.current || "The model could not produce a usable paper."));
         },
       }));
     } catch (error) {
+      onPartial?.(null);
       if (mode !== "offline") throw error;
       return buildFallbackPaper(request, extracted.text);
+    } finally {
+      setGenerationProgress(null);
     }
   }, [ai, ready, pdf, askProvider, model, docId, docName, mode, runtimeChoice, localModel, offline,
     effectiveWebModeValue, runExamAsk]);
@@ -1310,7 +1336,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const imageCapable = imageScoringSupportedFor(mode, askProvider);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
-      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined, maxOutputTokens: examOutputTokens(),
+      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
       image: imageCapable ? request.image : undefined,
       document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true },
       webSearch: { mode: effectiveWebModeValue, query: "" },
@@ -1385,7 +1411,15 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       const exam = examRef.current?.id === event.id ? examRef.current : null;
       const study = !exam && studyRef.current?.id === event.id ? studyRef.current : null;
       if (event.type === "delta") {
-        if (exam) examStreamRef.current += event.text ?? "";
+        if (exam) {
+          examStreamRef.current += event.text ?? "";
+          const next = exam.phase === "paper" ? paperProgress(examStreamRef.current, exam.expected.count) : 95;
+          setGenerationProgress(current => current === next ? current : next);
+          if (exam.phase === "paper" && exam.onPartial) {
+            const partial = parsePartialExamPaper(examStreamRef.current, exam.expected);
+            exam.onPartial(groundedPartialPaper(partial, exam.options.document.text));
+          }
+        }
         else if (study) streamedText.current += event.text ?? "";
         else {
           feedVoiceStream(event.id, event.text ?? "");
@@ -2608,7 +2642,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       </> : (
         <StudyTools pdf={pdf} docId={docId} docName={docName} tab={studyTab}
           onGoToPage={onGoToPage} onRecognizeText={onRecognizeText} generationRequest={generationRequest}
-          onGenerateTest={generateTestPaper} onScoreItem={scoreExamItem} onContinueInAskAI={continueTestInAskAI}
+          generationProgress={generationProgress} onGenerateTest={generateTestPaper}
+          onScoreItem={scoreExamItem} onContinueInAskAI={continueTestInAskAI}
           imageScoringSupported={imageScoringSupportedFor(mode, askProvider)} persist={studyPersist} />
       )}
       {confirmNew && createPortal(<NewConversationDialog onCancel={cancelNew} onConfirm={() => {

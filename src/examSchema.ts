@@ -388,6 +388,82 @@ function answerKey(question: Omit<ExamQuestion, "id">): string {
   return normalize(question.answer ?? (question.kind === "drawing" ? `${question.prompt}:${question.source}` : question.explanation));
 }
 
+export function parsePartialExamPaper(
+  raw: string,
+  expected: { mode: TestMode; examType: ExamType; count?: number; pageCount?: number },
+): ExamPaper | null {
+  if (!isTestMode(expected.mode) || !isExamType(expected.examType)) return null;
+  const questionsKey = raw.indexOf('"questions"');
+  const arrayStart = raw.indexOf("[", questionsKey < 0 ? 0 : questionsKey);
+  if (arrayStart < 0) return null;
+  const questions: ExamQuestion[] = [];
+  const prompts = new Set<string>();
+  let inString = false;
+  let escaped = false;
+  let depth = 0;
+  let objectStart = -1;
+  for (let index = arrayStart + 1; index < raw.length; index += 1) {
+    const character = raw[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') { inString = true; continue; }
+    if (character === "{") {
+      if (depth === 0) objectStart = index;
+      depth += 1;
+      continue;
+    }
+    if (character !== "}" || depth === 0) continue;
+    depth -= 1;
+    if (depth !== 0 || objectStart < 0) continue;
+    try {
+      const parsed = parseQuestion(JSON.parse(raw.slice(objectStart, index + 1)), questions.length, expected.pageCount);
+      if (parsed.ok && !allowedKindsFor(expected.mode, expected.examType).includes(parsed.question.kind)) continue;
+      if (parsed.ok) {
+        const prompt = normalize(parsed.question.prompt);
+        if (!prompts.has(prompt)) {
+          prompts.add(prompt);
+          questions.push({ id: `question-${questions.length + 1}`, ...parsed.question });
+        }
+      }
+    } catch {}
+    objectStart = -1;
+  }
+  if (!questions.length) return null;
+  const key = blueprintKeyFor(expected.mode, expected.examType);
+  const count = questionCountForExam(expected.mode, Number.isSafeInteger(expected.count)
+    ? expected.count as number
+    : defaultCount(expected.mode, expected.examType));
+  const kept = questions.slice(0, count);
+  const titleMatch = /"title"\s*:\s*("(?:\\.|[^"\\])*")/.exec(raw);
+  let title = blueprints[key].label;
+  if (titleMatch) {
+    try {
+      const value: unknown = JSON.parse(titleMatch[1]);
+      if (typeof value === "string" && value.trim()) title = value;
+    } catch {}
+  }
+  const instructions = key === "standard"
+    ? "Answer all questions. Objective items carry one mark; written and drawing items show their marks. Cite the page you used."
+    : "Answer all questions. Each item carries one mark. Cite the page you used.";
+  return {
+    id: "paper-streaming",
+    mode: expected.mode,
+    examType: expected.examType,
+    title,
+    instructions,
+    questions: kept,
+    totalMarks: kept.reduce((sum, question) => sum + question.marks, 0),
+    blueprint: sectionCounts(kept),
+    generatedAt: Date.now(),
+    model: "",
+    reviewNotes: ["Paper is still generating."],
+  };
+}
+
 export function parseExamPaper(
   raw: unknown,
   expected: { mode: TestMode; examType: ExamType; count?: number; pageCount?: number },

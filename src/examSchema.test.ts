@@ -7,6 +7,7 @@ import {
   isTestMode,
   parseExamPaper,
   parseExamScore,
+  parsePartialExamPaper,
   questionCountForExam,
   rubricFor,
 } from "./examSchema";
@@ -354,6 +355,19 @@ describe("rubrics and marking", () => {
       [{ questionId: "q", criteria: [{ id: "content", marks: 5, max: 10 }], total: 9 }, expected, /total does not match/],
     ] as const;
     for (const [raw, target, pattern] of bad) expect(parseExamScore(raw, target)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
+  });
+});
+
+describe("parsePartialExamPaper", () => {
+  it("returns completed questions while the model is still streaming more", () => {
+    const raw = `{"kind":"exam","mode":"quiz","examType":"standard","title":"Streamed paper","questions":[`
+      + `${JSON.stringify(question("mcq", 1, 1))},`
+      + `${JSON.stringify(question("objective", 2, 1))},`
+      + `{"kind":"objective","prompt":"Half-written`;
+    const partial = parsePartialExamPaper(raw, { mode: "quiz", examType: "standard", count: 5, pageCount: 3 });
+    expect(partial).toMatchObject({ id: "paper-streaming", title: "Streamed paper", mode: "quiz" });
+    expect(partial?.questions.map(item => item.id)).toEqual(["question-1", "question-2"]);
+    expect(partial?.totalMarks).toBe(2);
   });
 });
 

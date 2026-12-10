@@ -30,6 +30,8 @@ import {
   examEvidenceContext,
   examOutputTokens,
   examResponseFormat,
+  groundedPartialPaper,
+  paperProgress,
   finishExamResponse,
   handoffContextFor,
   handoffDocumentText,
@@ -174,6 +176,22 @@ describe("test generation request", () => {
 
   it("gives exam generation enough output tokens for a full paper", () => {
     expect(examOutputTokens()).toBeGreaterThanOrEqual(8192);
+  });
+
+  it("reports generation progress as question objects arrive", () => {
+    expect(paperProgress("", 3)).toBe(0);
+    expect(paperProgress('{"questions":[{"kind":"mcq"', 3)).toBe(33);
+    expect(paperProgress('"kind":"mcq" "kind":"theory" "kind":"objective"', 3)).toBe(95);
+  });
+
+  it("hides off-context streamed questions until the model writes grounded ones", () => {
+    const paper = validPaper();
+    paper.questions.push({
+      ...paper.questions[0], id: "question-2", source: "chemistry molecule reaction",
+    });
+    const grounded = groundedPartialPaper(paper, "Page text about mitosis.");
+    expect(grounded?.questions.map(question => question.id)).toEqual(["question-1"]);
+    expect(groundedPartialPaper(paper, "page text chemistry molecule reaction")?.questions).toHaveLength(2);
   });
 
   it("sends the Ollama address and model bytes on local asks", () => {
@@ -625,7 +643,7 @@ describe("background document indexing", () => {
   });
 
   it("asks local exam requests for a context window that leaves room for a full paper", () => {
-    expect(OFFLINE_EXAM_CONTEXT_TOKENS).toBe(16384);
+    expect(OFFLINE_EXAM_CONTEXT_TOKENS).toBe(2048);
   });
 });
 

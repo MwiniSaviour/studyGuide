@@ -20,7 +20,7 @@ const { createGemini } = require("./gemini.cjs");
 const { createAgy } = require("./agy.cjs");
 const { createCustomEndpoint } = require("./custom-endpoint.cjs");
 const { createWebSearchConfig } = require("./web-search.cjs");
-const { createLocalRuntime, isLoopback } = require("./local-runtime.cjs");
+const { createLocalRuntime, isLoopback, localBudget } = require("./local-runtime.cjs");
 const { createRuntimeManager } = require("./runtime-manager.cjs");
 const { MISSING_RUNTIME_ERROR, resolveRuntime, ensureUserDataRuntime, friendlySpawnError } = require("./runtime-download.cjs");
 const modelCatalog = require("./model-catalog.cjs");
@@ -651,8 +651,8 @@ function createSelectionStore({ read, write, catalog = modelCatalog }) {
   };
 }
 
-function needsOfflineRuntimeRestart({ runtime, runtimeModel, runtimeBinary, modelPath, binaryPath }) {
-  return !runtime || runtimeModel !== modelPath || runtimeBinary !== binaryPath;
+function needsOfflineRuntimeRestart({ runtime, runtimeModel, runtimeBinary, runtimeContext, modelPath, binaryPath, contextTokens }) {
+  return !runtime || runtimeModel !== modelPath || runtimeBinary !== binaryPath || runtimeContext !== contextTokens;
 }
 
 function offlineProgress(id, progress) {
@@ -731,6 +731,7 @@ function register(handle, send, { confirmLocal } = {}) {
   let offlineRuntime = null;
   let offlineRuntimeModel = "";
   let offlineRuntimeBinary = "";
+  let offlineRuntimeContext = 0;
   const offlineDownloads = createOfflineDownloadQueue();
   let offlinePhase = "";
   let offlineError = "";
@@ -747,24 +748,32 @@ function register(handle, send, { confirmLocal } = {}) {
     if (status.state !== "ready") throw new Error("The offline model is not installed yet.");
     try {
       const binary = await resolveOfflineBinary({ resourcesPath: offlineResources, userData: offlineUserData, fetch: localFetch });
+      const contextTokens = localBudget({
+        model: model.id,
+        bytes: model.sizeBytes,
+        contextTokens: model.contextTokens,
+        availableBytes: os.freemem(),
+      }).contextTokens;
       if (needsOfflineRuntimeRestart({ runtime: !!offlineRuntime, runtimeModel: offlineRuntimeModel,
-        runtimeBinary: offlineRuntimeBinary, modelPath: status.path, binaryPath: binary.path })) {
+        runtimeBinary: offlineRuntimeBinary, runtimeContext: offlineRuntimeContext, modelPath: status.path,
+        binaryPath: binary.path, contextTokens })) {
         if (offlineRuntime) await offlineRuntime.stop();
         offlineRuntime = createRuntimeManager({
           binaryPath: binary.path,
           modelPath: status.path,
-          contextTokens: model.contextTokens,
+          contextTokens,
           fetch: localFetch,
         });
         offlineRuntimeModel = status.path;
         offlineRuntimeBinary = binary.path;
+        offlineRuntimeContext = contextTokens;
       }
       const started = await offlineRuntime.ensureStarted();
       offlineError = "";
       bundledEndpoint = { kind: "llama-server", baseUrl: started.baseUrl, token: started.token };
       local = makeLocal();
       return { baseUrl: started.baseUrl, token: started.token, model: model.id, bytes: model.sizeBytes,
-        contextTokens: model.contextTokens, source: "bundled" };
+        contextTokens, source: "bundled" };
     } catch (error) {
       const cause = friendlySpawnError(error);
       const raw = String(cause?.message ?? "");
@@ -802,6 +811,7 @@ function register(handle, send, { confirmLocal } = {}) {
         offlineRuntime = null;
         offlineRuntimeModel = "";
         offlineRuntimeBinary = "";
+        offlineRuntimeContext = 0;
         bundledEndpoint = null;
         local = makeLocal();
       }
@@ -854,7 +864,7 @@ function register(handle, send, { confirmLocal } = {}) {
     offlineDownloads.cancel();
     await offlineDownloads.idle();
     const model = offlineModel();
-    if (offlineRuntime) { await offlineRuntime.stop(); offlineRuntime = null; offlineRuntimeModel = ""; offlineRuntimeBinary = ""; }
+    if (offlineRuntime) { await offlineRuntime.stop(); offlineRuntime = null; offlineRuntimeModel = ""; offlineRuntimeBinary = ""; offlineRuntimeContext = 0; }
     bundledEndpoint = null;
     offlineError = "";
     local = makeLocal();

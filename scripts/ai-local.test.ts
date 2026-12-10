@@ -476,6 +476,10 @@ describe("offline model selection", () => {
     expect(ai.needsOfflineRuntimeRestart({
       runtime: false, runtimeModel: "a.gguf", runtimeBinary: "runtime", modelPath: "a.gguf", binaryPath: "runtime",
     })).toBe(true);
+    expect(ai.needsOfflineRuntimeRestart({
+      runtime: true, runtimeModel: "a.gguf", runtimeBinary: "runtime", runtimeContext: 2048,
+      modelPath: "a.gguf", binaryPath: "runtime", contextTokens: 4096,
+    })).toBe(true);
   });
 });
 

@@ -1,0 +1,257 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T11:53:34.7382467Z",
+  "title": "Design System: studyGuide",
+  "extensions": {
+    "colorMeta": {
+      "white": {
+        "role": "neutral",
+        "displayName": "Gallery White",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#8a8a8a", "#a5a5a5", "#bfbfbf", "#d4d4d4", "#e4e4e4", "#eeeeee", "#f7f7f7", "#ffffff"]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Exhibit Ink",
+        "canonical": "#151515",
+        "tonalRamp": ["#000000", "#0a0a0a", "#151515", "#262626", "#3d3d3d", "#5b5b5b", "#8c8c8c", "#c9c9c9"]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Quiet Gray",
+        "canonical": "#5b5b58",
+        "tonalRamp": ["#1c1c1a", "#31312e", "#454542", "#5b5b58", "#757570", "#93938d", "#b6b6b0", "#deded9"]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline Warm Gray",
+        "canonical": "#d9d7d2",
+        "tonalRamp": ["#6e6c67", "#8e8b85", "#aaa8a1", "#c2c0b9", "#d9d7d2", "#e7e5e0", "#f1efeb", "#f9f8f6"]
+      },
+      "vermilion": {
+        "role": "primary",
+        "displayName": "Active Vermilion",
+        "canonical": "#cb3f24",
+        "tonalRamp": ["#4a1408", "#721e0e", "#9c2f17", "#cb3f24", "#e05c3c", "#ec8164", "#f4b29f", "#fbe0d7"]
+      },
+      "vermilion-on-dark": {
+        "role": "primary",
+        "displayName": "Vermilion on Dark",
+        "canonical": "#ff6a4d",
+        "tonalRamp": ["#6e1d0f", "#a32c18", "#d34527", "#ff6a4d", "#ff8a70", "#ffa88f", "#ffc9b6", "#ffe7df"]
+      },
+      "showcase": {
+        "role": "secondary",
+        "displayName": "Showcase Black",
+        "canonical": "#000000",
+        "tonalRamp": ["#000000", "#0a0a0a", "#151515", "#262626", "#3d3d3d", "#5b5b5b", "#8c8c8c", "#c9c9c9"]
+      },
+      "showcase-text": {
+        "role": "secondary",
+        "displayName": "Showcase Text",
+        "canonical": "#d9d7d3",
+        "tonalRamp": ["#6e6c68", "#8e8b87", "#aaa7a1", "#c2c0ba", "#d9d7d3", "#e7e5e1", "#f1efeb", "#f9f8f6"]
+      },
+      "window-shell": {
+        "role": "neutral",
+        "displayName": "Application Window Shell",
+        "canonical": "#f3f1ee",
+        "tonalRamp": ["#7d7b77", "#a19e99", "#c2bfb9", "#dcd9d3", "#f3f1ee", "#f8f6f3", "#fbfaf8", "#fefdfc"]
+      },
+      "window-bar-text": {
+        "role": "neutral",
+        "displayName": "Window Bar Text",
+        "canonical": "#6f6b74",
+        "tonalRamp": ["#2b292e", "#423e47", "#57535d", "#6f6b74", "#8b8791", "#a8a4ad", "#c9c6cd", "#e8e6ea"]
+      },
+      "field-fill": {
+        "role": "neutral",
+        "displayName": "Field Fill",
+        "canonical": "#f2f2f0",
+        "tonalRamp": ["#787873", "#9d9d98", "#bfbfba", "#dcdcd8", "#f2f2f0", "#f7f7f5", "#fbfbf9", "#fefefe"]
+      },
+      "subscribe-fill": {
+        "role": "neutral",
+        "displayName": "Subscribe Fill",
+        "canonical": "#1c1c1c",
+        "tonalRamp": ["#000000", "#080808", "#121212", "#1c1c1c", "#303030", "#4a4a4a", "#747474", "#b4b4b4"]
+      },
+      "placeholder": {
+        "role": "neutral",
+        "displayName": "Placeholder Lilac Gray",
+        "canonical": "#bdb8c4",
+        "tonalRamp": ["#4a4354", "#675d73", "#867b94", "#a49bb1", "#bdb8c4", "#d1cbd6", "#e5e1e9", "#f5f3f7"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Hero h1, capped at 12ch and balanced." },
+      "display-mid": { "displayName": "Display at medium", "purpose": "Hero h1 below 1100px." },
+      "display-small": { "displayName": "Display at tablet", "purpose": "Hero h1 below 860px, capped at 14ch." },
+      "headline": { "displayName": "Headline", "purpose": "Section and showcase h2, capped at 18ch and balanced." },
+      "title": { "displayName": "Title", "purpose": "Factory-panel h2, capped at 14ch, followed by a 72×3px vermilion rule." },
+      "legal-title": { "displayName": "Legal title", "purpose": "Legal page h1 on the 860px reading column." },
+      "legal-headline": { "displayName": "Legal headline", "purpose": "Numbered legal section h2." },
+      "wordmark": { "displayName": "Wordmark", "purpose": "Materials row, four equal columns." },
+      "wordmark-muted": { "displayName": "Muted wordmark", "purpose": "Capability row on the black showcase field." },
+      "step-name": { "displayName": "Step name", "purpose": "The four named moves in the how section." },
+      "brand": { "displayName": "Brand", "purpose": "Header and footer wordmark." },
+      "brand-compact": { "displayName": "Brand compact", "purpose": "Wordmark below 540px." },
+      "lede": { "displayName": "Lede", "purpose": "Hero subcopy." },
+      "legal-lead": { "displayName": "Legal lead", "purpose": "Opening paragraph of each legal page." },
+      "body": { "displayName": "Body", "purpose": "Archivo copy capped at 68ch; legal pages use 1.7 line-height and a 72ch measure." },
+      "body-small": { "displayName": "Body small", "purpose": "Flow-list supporting copy on the ink field." },
+      "field": { "displayName": "Field", "purpose": "Contact and subscribe form control text." },
+      "inline": { "displayName": "Inline", "purpose": "Inline text actions." },
+      "button": { "displayName": "Button", "purpose": "Every pill control." },
+      "nav": { "displayName": "Nav", "purpose": "Header links." },
+      "label": { "displayName": "Label", "purpose": "Form labels, flow-list labels, legal links, and the legal effective date." },
+      "fine": { "displayName": "Fine", "purpose": "Hero fine print and the mobile Menu toggle." },
+      "micro": { "displayName": "Micro", "purpose": "Rail stage label." },
+      "caption": { "displayName": "Caption", "purpose": "Vertical rail caption." },
+      "footer": { "displayName": "Footer", "purpose": "Footer and legal footer text." },
+      "faq-compact": { "displayName": "FAQ compact", "purpose": "FAQ summaries below 540px." }
+    },
+    "shadows": [
+      { "name": "hero-exhibit", "value": "drop-shadow(0 24px 30px rgba(21, 21, 21, 0.1))", "purpose": "Primary reader cutout." },
+      { "name": "secondary-exhibit", "value": "drop-shadow(0 18px 24px rgba(21, 21, 21, 0.08))", "purpose": "Smaller reading figure." },
+      { "name": "dark-field-exhibit", "value": "drop-shadow(0 20px 24px rgba(0, 0, 0, 0.35))", "purpose": "Sculpture on the ink field." },
+      { "name": "offline-exhibit", "value": "drop-shadow(0 20px 28px rgba(21, 21, 21, 0.1))", "purpose": "Scholar figure." },
+      { "name": "application-window", "value": "box-shadow: 0 34px 64px rgba(0, 0, 0, 0.36)", "purpose": "Showcase window floating on black." }
+    ],
+    "motion": [
+      { "name": "ease-out", "value": "cubic-bezier(0.2, 0.8, 0.2, 1)", "purpose": "Default easing for all authored transitions." },
+      { "name": "reveal", "value": "opacity 0.8s, filter 0.8s, transform 0.8s with 70ms index stagger", "purpose": "Blur-and-rise entrance for content on scroll." },
+      { "name": "rail-marker", "value": "top 0.75s var(--ease-out)", "purpose": "Travel of the vermilion stage dot on the depth rail." },
+      { "name": "control", "value": "background-color, border-color, color, transform 0.25s var(--ease-out)", "purpose": "Button, link, field, and disclosure state changes." },
+      { "name": "carousel", "value": "transform 0.85s var(--ease-out); 5200ms auto-advance paused on hover, focus, and tab hide", "purpose": "Horizontal slideshow movement and cadence." }
+    ],
+    "breakpoints": [
+      { "name": "medium", "value": "1100px", "purpose": "Rail narrows from 84px to 64px; gutters become 32px." },
+      { "name": "tablet", "value": "860px", "purpose": "Rail drops to 0px (4px accent line); grids, contact, subscribe, and footer stack; nav toggles." },
+      { "name": "mobile", "value": "540px", "purpose": "Header tightens; buttons and steps go full width." },
+      { "name": "legal", "value": "720px", "purpose": "Legal page gutters narrow from 48px to 20px." }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The installer and form-submit action; ink at rest, vermilion on hover.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">GET THE INSTALLER</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 26px; background: var(--ink, #151515); color: var(--white, #ffffff); border: 1px solid var(--ink, #151515); border-radius: 999px; font-family: \"Archivo\", Arial, sans-serif; font-size: 0.76rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; text-decoration: none; cursor: pointer; transition: background-color 0.25s cubic-bezier(0.2,0.8,0.2,1), border-color 0.25s cubic-bezier(0.2,0.8,0.2,1), transform 0.25s cubic-bezier(0.2,0.8,0.2,1); } .ds-btn-primary:hover { background: var(--vermilion, #cb3f24); border-color: var(--vermilion, #cb3f24); transform: translateY(-2px); } .ds-btn-primary:focus-visible { outline: 2px solid var(--vermilion, #cb3f24); outline-offset: 4px; } .ds-btn-primary:active { transform: translateY(0); } .ds-btn-primary:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }"
+    },
+    {
+      "name": "Header Button",
+      "kind": "button",
+      "refersTo": "button-header",
+      "description": "The quiet header installer control with a hairline border.",
+      "html": "<a class=\"ds-btn-header\" href=\"#download\">GET THE INSTALLER</a>",
+      "css": ".ds-btn-header { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 18px; background: transparent; color: var(--ink, #151515); border: 1px solid var(--line, #d9d7d2); border-radius: 999px; font-family: \"Archivo\", Arial, sans-serif; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; text-decoration: none; cursor: pointer; transition: border-color 0.25s cubic-bezier(0.2,0.8,0.2,1), color 0.25s cubic-bezier(0.2,0.8,0.2,1); } .ds-btn-header:hover, .ds-btn-header:focus-visible { border-color: var(--vermilion, #cb3f24); color: var(--vermilion, #cb3f24); }"
+    },
+    {
+      "name": "Subscribe Button",
+      "kind": "button",
+      "refersTo": "button-subscribe",
+      "description": "The orange action on the ink subscribe section; ink text, white on hover.",
+      "html": "<button class=\"ds-btn-subscribe\" type=\"button\">SUBSCRIBE</button>",
+      "css": ".ds-btn-subscribe { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 26px; background: var(--vermilion-on-dark, #ff6a4d); color: var(--ink, #151515); border: 1px solid var(--vermilion-on-dark, #ff6a4d); border-radius: 999px; font-family: \"Archivo\", Arial, sans-serif; font-size: 0.76rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; transition: background-color 0.25s cubic-bezier(0.2,0.8,0.2,1), border-color 0.25s cubic-bezier(0.2,0.8,0.2,1), color 0.25s cubic-bezier(0.2,0.8,0.2,1); } .ds-btn-subscribe:hover { background: var(--white, #ffffff); border-color: var(--white, #ffffff); color: var(--ink, #151515); } .ds-btn-subscribe:focus-visible { outline: 2px solid var(--vermilion-on-dark, #ff6a4d); outline-offset: 4px; }"
+    },
+    {
+      "name": "Contact Field",
+      "kind": "input",
+      "refersTo": "field-contact",
+      "description": "A soft grey control on the white contact panel with an 8px radius and vermilion focus.",
+      "html": "<input class=\"ds-field-contact\" type=\"text\" placeholder=\"Name\" aria-label=\"Name\" />",
+      "css": ".ds-field-contact { width: 100%; padding: 12px 14px; border: 1px solid var(--line, #d9d7d2); border-radius: 8px; background: #f2f2f0; color: var(--ink, #151515); font-family: \"Archivo\", Arial, sans-serif; font-size: 1rem; caret-color: var(--vermilion, #cb3f24); } .ds-field-contact::placeholder { color: var(--muted, #5b5b58); } .ds-field-contact:focus, .ds-field-contact:focus-visible { outline: none; border-color: var(--vermilion, #cb3f24); } .ds-field-contact:disabled { opacity: 0.45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Subscribe Field",
+      "kind": "input",
+      "refersTo": "field-subscribe",
+      "description": "A dark pill email input on the ink subscribe section with a lilac-gray placeholder.",
+      "html": "<input class=\"ds-field-subscribe\" type=\"email\" placeholder=\"you@example.com\" aria-label=\"Email address\" />",
+      "css": ".ds-field-subscribe { flex: 1; min-width: 0; padding: 12px 16px; border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; background: #1c1c1c; color: var(--white, #ffffff); font-family: \"Archivo\", Arial, sans-serif; font-size: 1rem; caret-color: var(--vermilion-on-dark, #ff6a4d); } .ds-field-subscribe::placeholder { color: #bdb8c4; opacity: 1; } .ds-field-subscribe:focus, .ds-field-subscribe:focus-visible { outline: none; border-color: var(--vermilion-on-dark, #ff6a4d); }"
+    },
+    {
+      "name": "Contact Split",
+      "kind": "card",
+      "refersTo": "contact-split",
+      "description": "The user-pinned edge-to-edge ink and white contact panel; stacks below 860px.",
+      "html": "<section class=\"ds-contact-split\"><div class=\"ds-contact-ink\"><h2>Talk to us.</h2><p>For support, email <a href='mailto:support@scalmint.com'>support@scalmint.com</a>.</p></div><div class=\"ds-contact-white\"><input class=\"ds-field-contact\" type=\"text\" placeholder=\"Name\" aria-label=\"Name\" /></div></section>",
+      "css": ".ds-contact-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; font-family: \"Archivo\", Arial, sans-serif; } .ds-contact-ink { padding: clamp(80px, 10vw, 140px) 48px; background: var(--ink, #151515); color: var(--white, #ffffff); border-right: 1px solid rgba(255,255,255,0.2); } .ds-contact-ink h2 { margin: 0; font-family: \"Bodoni Moda\", Georgia, serif; font-weight: 600; } .ds-contact-ink p { max-width: 60ch; color: #d9d7d3; } .ds-contact-ink a { color: var(--white, #ffffff); text-decoration-color: var(--vermilion-on-dark, #ff6a4d); text-underline-offset: 4px; } .ds-contact-white { display: grid; align-content: start; gap: 22px; padding: clamp(80px, 10vw, 140px) 48px; background: var(--white, #ffffff); } @media (max-width: 860px) { .ds-contact-split { grid-template-columns: 1fr; } .ds-contact-ink, .ds-contact-white { padding: 72px 20px; } .ds-contact-ink { border-right: 0; border-bottom: 1px solid rgba(255,255,255,0.2); } }"
+    },
+    {
+      "name": "Contact Socials",
+      "kind": "nav",
+      "refersTo": "contact-socials",
+      "description": "WhatsApp, X, and Facebook pill links on the ink contact panel with authored SVG icons.",
+      "html": "<nav class=\"ds-contact-socials\" aria-label=\"Contact on social apps\"><a href='https://wa.me/233552703858' aria-label='WhatsApp'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M20.52 3.449C18.22 1.16 15.245-.013 12.02-.013 5.79-.013.778 5 .778 11.23c0 1.977.518 3.908 1.5 5.607L.5 23.5l6.84-1.762a11.7 11.7 0 005.68 1.45h.005c6.23 0 11.245-5.01 11.25-11.24 0-3.005-1.17-5.83-3.29-7.95z' /></svg><span>0552703858</span></a><a href='https://x.com/NewtonMwi82427' aria-label='X (Twitter)'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z' /></svg></a><a href='https://web.facebook.com/profile.php?id=61593517587443' aria-label='Facebook'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M24 12.073c0-6.627-5.373-12-12-12S0 5.446 0 12.073c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.469h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.469h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z' /></svg></a></nav>",
+      "css": ".ds-contact-socials { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 48px; } .ds-contact-socials a { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border: 1px solid rgba(255,255,255,0.3); border-radius: 999px; color: var(--white, #ffffff); font-size: 0.75rem; letter-spacing: 0.08em; text-decoration: none; transition: color 0.25s cubic-bezier(0.2,0.8,0.2,1), border-color 0.25s cubic-bezier(0.2,0.8,0.2,1); } .ds-contact-socials a svg { width: 18px; height: 18px; fill: currentColor; } .ds-contact-socials a:hover, .ds-contact-socials a:focus-visible { color: var(--vermilion-on-dark, #ff6a4d); border-color: var(--vermilion-on-dark, #ff6a4d); }"
+    },
+    {
+      "name": "Showcase Window",
+      "kind": "card",
+      "refersTo": "product-showcase",
+      "description": "The surface-scoped black field holding the centered application window and its capability row.",
+      "html": "<section class=\"ds-showcase\"><div class=\"ds-showcase-window\"><div class=\"ds-showcase-bar\"><span><i></i><i></i><i></i></span><span>study.scalmint.com</span></div><div class=\"ds-showcase-viewport\">Application screenshot</div></div><div class=\"ds-showcase-dots\"><button class=\"ds-showcase-dot is-active\" type=\"button\" aria-label=\"Show course library\"></button><button class=\"ds-showcase-dot\" type=\"button\" aria-label=\"Show notes\"></button></div></section>",
+      "css": ".ds-showcase { padding: 56px 24px; background: #000000; color: var(--white, #ffffff); font-family: \"Archivo\", Arial, sans-serif; } .ds-showcase-window { max-width: 1180px; margin: 0 auto; padding: 8px; border-radius: 18px; background: #f3f1ee; box-shadow: 0 34px 64px rgba(0,0,0,0.36); } .ds-showcase-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 16px; border-radius: 12px 12px 0 0; background: var(--white, #ffffff); color: #6f6b74; font-size: 0.75rem; letter-spacing: 0.08em; } .ds-showcase-bar i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #d9d7d2; } .ds-showcase-bar i:first-child { background: var(--vermilion, #cb3f24); } .ds-showcase-viewport { overflow: hidden; padding: 24px; border-radius: 0 0 10px 10px; background: var(--white, #ffffff); color: var(--ink, #151515); } .ds-showcase-dots { display: flex; justify-content: center; gap: 10px; margin-top: 24px; } .ds-showcase-dot { width: 12px; height: 12px; padding: 0; border: 1px solid rgba(255,255,255,0.55); border-radius: 50%; background: transparent; cursor: pointer; } .ds-showcase-dot.is-active { background: var(--vermilion-on-dark, #ff6a4d); border-color: var(--vermilion-on-dark, #ff6a4d); }"
+    },
+    {
+      "name": "Footer Social & Legal",
+      "kind": "nav",
+      "refersTo": "footer-social",
+      "description": "Five circular authored-SVG social links plus a hairline-separated legal row.",
+      "html": "<footer class=\"ds-footer\"><p>Offline AI for learning.</p><nav class=\"ds-footer-social\" aria-label=\"Social links\"><a href='https://x.com/NewtonMwi82427' aria-label='X (Twitter)'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z' /></svg></a><a href='https://www.linkedin.com/in/saviour-l78' aria-label='LinkedIn'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6zM2 9h4v12H2zM4 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4z' /></svg></a><a href='https://github.com/MwiniSaviour/Saviour_Portfolio' aria-label='GitHub'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22' /></svg></a><a href='https://www.instagram.com/mwininewton?igsh=MTRzYjAyMjRubXE3' aria-label='Instagram'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M17 2H7a5 5 0 0 0-5 5v10a5 5 0 0 0 5 5h10a5 5 0 0 0 5-5V7a5 5 0 0 0-5-5zm-5 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm5.5-10.5a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z' /></svg></a><a href='https://web.facebook.com/profile.php?id=61593517587443' aria-label='Facebook'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M24 12.073c0-6.627-5.373-12-12-12S0 5.446 0 12.073c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.469h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.469h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z' /></svg></a></nav><nav class=\"ds-footer-legal\" aria-label=\"Legal documents\"><a href='terms.html'>Terms</a><a href='privacy.html'>Privacy</a><a href='ai-policy.html'>Responsible AI</a></nav></footer>",
+      "css": ".ds-footer { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 32px; padding: 40px 48px; color: var(--muted, #5b5b58); font-size: 0.85rem; font-family: \"Archivo\", Arial, sans-serif; } .ds-footer p { margin: 0; } .ds-footer-social { display: flex; align-items: center; justify-content: flex-end; gap: 14px; } .ds-footer-social a { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid var(--line, #d9d7d2); border-radius: 50%; color: var(--muted, #5b5b58); transition: color 0.25s cubic-bezier(0.2,0.8,0.2,1), border-color 0.25s cubic-bezier(0.2,0.8,0.2,1), transform 0.25s cubic-bezier(0.2,0.8,0.2,1); } .ds-footer-social svg { width: 16px; height: 16px; fill: currentColor; } .ds-footer-social a:hover, .ds-footer-social a:focus-visible { color: var(--vermilion, #cb3f24); border-color: var(--vermilion, #cb3f24); transform: translateY(-2px); } .ds-footer-legal { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 20px; padding-top: 20px; border-top: 1px solid var(--line, #d9d7d2); font-size: 0.75rem; } .ds-footer-legal a { text-decoration: none; } .ds-footer-legal a:hover { color: var(--vermilion, #cb3f24); }"
+    },
+    {
+      "name": "Legal Page Layout",
+      "kind": "custom",
+      "refersTo": "legal-page",
+      "description": "The legal.css reading column: white ground, hairline sections, and vermilion links.",
+      "html": "<article class=\"ds-legal\"><header class=\"ds-legal-header\"><a class=\"ds-legal-brand\" href='index.html'>study<span>Guide</span></a><a href='index.html'>Back to home</a></header><main class=\"ds-legal-main\"><h1>Terms of Use</h1><p class=\"ds-legal-effective\">Effective 10 December 2026 · Scalmint · Wa, Ghana</p><section><h2>1. Who we are</h2><p>studyGuide is provided by Scalmint, based in Wa, Ghana.</p></section></main></article>",
+      "css": ".ds-legal { background: var(--white, #ffffff); color: var(--ink, #151515); font-family: \"Archivo\", Arial, sans-serif; font-size: 16px; line-height: 1.7; } .ds-legal a { color: inherit; text-decoration-color: var(--vermilion, #cb3f24); text-underline-offset: 4px; } .ds-legal a:focus-visible { outline: 2px solid var(--vermilion, #cb3f24); outline-offset: 4px; } .ds-legal-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 20px 48px; border-bottom: 1px solid var(--line, #d9d7d2); } .ds-legal-brand { font-family: \"Bodoni Moda\", Georgia, serif; font-size: 1.35rem; font-weight: 600; letter-spacing: -0.02em; text-decoration: none; } .ds-legal-brand span { color: var(--vermilion, #cb3f24); } .ds-legal-header a:last-child { font-size: 0.75rem; letter-spacing: 0.12em; text-decoration: none; text-transform: uppercase; } .ds-legal-main { max-width: 860px; margin: 0 auto; padding: clamp(64px, 9vw, 120px) 48px; } .ds-legal-main h1 { margin: 0; font-family: \"Bodoni Moda\", Georgia, serif; font-size: clamp(2.8rem, 6vw, 5rem); font-weight: 600; line-height: 1; letter-spacing: -0.04em; } .ds-legal-effective { margin: 24px 0 0; color: var(--muted, #5b5b58); font-size: 0.75rem; letter-spacing: 0.16em; text-transform: uppercase; } .ds-legal-main section { margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--line, #d9d7d2); } .ds-legal-main h2 { margin: 0 0 16px; font-family: \"Bodoni Moda\", Georgia, serif; font-size: clamp(1.6rem, 3vw, 2.4rem); font-weight: 600; letter-spacing: -0.03em; } .ds-legal-main p { max-width: 72ch; margin: 0 0 16px; } @media (max-width: 720px) { .ds-legal-header { padding-left: 20px; padding-right: 20px; } .ds-legal-main { padding-left: 20px; padding-right: 20px; } }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Study Archive",
+    "overview": "The world is a white gallery of learning material: a single vertical descent from scattered documents to a usable study system. Oversized black Bodoni headlines sit on white, marble sculpture cutouts are treated as exhibit objects with soft offset shadows, and one vermilion marker is the only active accent. Depth is drawn with hairline rules and a fixed left rail whose dot names the current stage — Surface, Sort, Study, Recall, Ascent. Sections are full-bleed and generously padded; headlines are short and balanced; figures get wide air.\n\nThe product-showcase section is the one deliberate field break: a black ground holds a centered application window, a muted capability wordmark row, and a horizontal slideshow that advances to the right. The black field was a user-approved revision of an earlier violet one; it is scoped to the showcase, and the rest of the page stays white. Two further user-pinned breaks follow the same rule: contact splits an ink panel from a white form panel, and subscribe returns to ink with an orange action. The legal pages drop the depth rail for a single 860px reading column on white.\n\nMotion is authored and sparse — a blur-and-rise reveal on scroll, a rail marker that travels over 0.75s, a two-pixel button lift, and a translating slideshow that pauses on hover, focus, and tab hide. Reduced motion is honored throughout. Confirmed visual rejections: gradients, icon tiles, glass, sticker badges, colored left-border cards, hard offset shadows, system display faces, and invented customer logos.",
+    "keyCharacteristics": [
+      "White gallery ground with ink-black Bodoni headlines and Archivo functional text.",
+      "A single hairline depth rail with one vermilion stage marker.",
+      "Marble sculpture cutouts as exhibit objects with soft offset shadows.",
+      "A section-scoped black showcase field with a centered application window, capability wordmarks, and a slideshow.",
+      "User-pinned ink field breaks for the contact split and subscribe section, with an orange subscribe action.",
+      "Authored SVG social icons in the footer and contact panel; legal pages on a white 860px reading column.",
+      "Hairline rules and soft offset shadows only; no hard block shadows."
+    ],
+    "rules": [
+      { "name": "The One Accent Rule", "body": "Vermilion is the only active accent and appears as a marker, hover, focus, selection, or emphasis — never as a large field. On dark fields it becomes vermilion-on-dark; legibility, not decoration, decides the swap.", "section": "colors" },
+      { "name": "The Hairline Rule", "body": "Boundaries are one pixel of line (#d9d7d2) or a white alpha on dark fields. Weight and shadow never substitute for a rule.", "section": "colors" },
+      { "name": "The Field-Break Rule", "body": "Field breaks are section-scoped: black for the product showcase, ink for the factory, contact panel, and subscribe section. White remains the page ground.", "section": "colors" },
+      { "name": "The Two-Voice Rule", "body": "Bodoni Moda carries every heading, wordmark, and step name; Archivo carries every control, label, and paragraph. A display face never appears in body copy and the sans never appears in a headline.", "section": "typography" },
+      { "name": "The Balanced-Line Rule", "body": "Headlines are capped by character count (12ch display, 14ch factory, 18ch sections) and use text-wrap: balance; the measure never exceeds 68ch.", "section": "typography" },
+      { "name": "The Fixed-Step Rule", "body": "Small type is a fixed rem step — 0.62rem, 0.7rem, 0.72rem, 0.75rem, 0.76rem, 0.85rem, 0.9rem, 0.92rem, 1rem — never fluid; only headings, ledes, and wordmarks clamp.", "section": "typography" },
+      { "name": "The Depth-Axis Rule", "body": "One continuous vertical spine; the fixed left rail is the only persistent chrome, and its single vermilion dot names the current stage (Surface, Sort, Study, Recall, Ascent).", "section": "layout" },
+      { "name": "The Split-and-Stack Rule", "body": "Two-column field splits become single columns at 860px, with the divider rotating from right to bottom.", "section": "layout" },
+      { "name": "The Soft-Offset Rule", "body": "Every shadow has a downward offset and a soft blur. Depth comes from hairlines and offset shadows; a zero-blur block shadow is not part of this world.", "section": "elevation" }
+    ],
+    "dos": [
+      "**Do** draw depth with 1px hairline rules and soft offset shadows; keep every shadow offset and blurred.",
+      "**Do** keep Bodoni Moda for headings and wordmarks and Archivo for controls and copy, with self-hosted woff2 files preloaded.",
+      "**Do** keep the vermilion accent rare — marker, hover, focus, selection, emphasis — and swap to vermilion-on-dark on black and ink fields.",
+      "**Do** theme browser surfaces: vermilion selection and focus ring (2px, 4px offset), and a line-colored scrollbar with a 3px white border.",
+      "**Do** cap headlines by character count with balanced wrapping, hold body copy at 68ch, and honor prefers-reduced-motion.",
+      "**Do** keep contact fields at #f2f2f0 with an 8px radius and the subscribe input at #1c1c1c with a pill radius.",
+      "**Do** ship the app-logo favicon as `assets/favicon.ico` and `assets/favicon.png`, and keep legal pages on `legal.css`."
+    ],
+    "donts": [
+      "**Don't** promote the black showcase field to the page ground; it belongs to the product-showcase section only.",
+      "**Don't** use gradients, glass, sticker badges, icon tiles, or colored left-border cards.",
+      "**Don't** use hard zero-blur offset shadows or colored halos as depth.",
+      "**Don't** use a system display face, invented customer logos, or glyph and emoji icons — the FAQ and social icons are authored SVG.",
+      "**Don't** set the vermilion accent as a large field fill or let headings run ragged past their character cap."
+    ]
+  }
+}

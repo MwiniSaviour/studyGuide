@@ -1,0 +1,34 @@
+# studyGuide
+
+> studyGuide is an offline AI learning assistant for students and knowledge enthusiasts. It brings documents, notes, flashcards, and tests into one study system.
+
+Canonical URL: https://study.scalmint.com/
+Support and more information: support@scalmint.com
+Installer: hosted on the marketing page at https://study.scalmint.com/. Users do not need GitHub.
+
+## Key facts
+
+- studyGuide is an offline AI learning assistant.
+- It organizes documents, notes, flashcards, and tests.
+- The installer is downloaded from the marketing page, not from Git.
+- The product is for students first and knowledge enthusiasts second.
+- Support is available by email at support@scalmint.com.
+- The page includes an email signup for study tricks, study-system notes, and release updates.
+
+## Questions answered on the page
+
+- Is studyGuide an offline AI learning assistant?
+- What study material does studyGuide organize?
+- Where can I download the studyGuide installer?
+- How do I get support or more information?
+
+## Policies
+
+- Terms of Use: https://study.scalmint.com/terms.html
+- Privacy Policy: https://study.scalmint.com/privacy.html
+- Responsible AI and Academic Integrity Policy: https://study.scalmint.com/ai-policy.html
+- Scalmint is based in Wa, Ghana.
+
+## Contact
+
+For support or more information, email support@scalmint.com.

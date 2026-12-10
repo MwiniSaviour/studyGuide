@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>studyGuide — Offline AI for Learning</title>
+    <meta
+      name="description"
+      content="studyGuide is an offline AI learning assistant that turns documents, notes, flashcards, and tests into one study system. Download the installer."
+    />
+    <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large" />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="icon" href="assets/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="assets/favicon.png" />
+    <link rel="canonical" href="https://study.scalmint.com/" />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+    <link rel="alternate" type="text/plain" href="/llms.txt" title="AI-readable summary of studyGuide" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="studyGuide" />
+    <meta property="og:title" content="studyGuide — Offline AI for Learning" />
+    <meta
+      property="og:description"
+      content="An offline AI learning assistant that turns documents, notes, flashcards, and tests into one study system."
+    />
+    <meta property="og:url" content="https://study.scalmint.com/" />
+    <meta property="og:image" content="https://study.scalmint.com/assets/reader-close.webp" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="studyGuide — Offline AI for Learning" />
+    <meta
+      name="twitter:description"
+      content="An offline AI learning assistant that turns documents, notes, flashcards, and tests into one study system."
+    />
+    <meta name="twitter:image" content="https://study.scalmint.com/assets/reader-close.webp" />
+    <link rel="preload" href="assets/fonts/bodoni-moda-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="assets/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="assets/reader-full.webp" as="image" fetchpriority="high" />
+    <link rel="stylesheet" href="styles.css" />
+    <script>document.documentElement.classList.add('js');</script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://study.scalmint.com/#organization",
+            "name": "Scalmint",
+            "email": "support@scalmint.com"
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://study.scalmint.com/#website",
+            "url": "https://study.scalmint.com/",
+            "name": "studyGuide",
+            "inLanguage": "en",
+            "publisher": { "@id": "https://study.scalmint.com/#organization" }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://study.scalmint.com/#software",
+            "name": "studyGuide",
+            "applicationCategory": "EducationalApplication",
+            "url": "https://study.scalmint.com/",
+            "description": "studyGuide is an offline AI learning assistant that organizes documents, notes, flashcards, and tests into one study system.",
+            "featureList": [
+              "Offline AI assistance",
+              "Document organization",
+              "Notes",
+              "Flashcards",
+              "Tests"
+            ],
+            "publisher": { "@id": "https://study.scalmint.com/#organization" }
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://study.scalmint.com/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Is studyGuide an offline AI learning assistant?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. studyGuide is designed to provide AI-supported learning offline."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "What study material does studyGuide organize?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "studyGuide brings documents, notes, flashcards, and tests into one study system."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Where can I download the studyGuide installer?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Use the Get the installer button on this page. The installer is hosted here at study.scalmint.com, so you do not need to open Git."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I get support or more information about studyGuide?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Email support@scalmint.com for support and more information, or use the contact form on this page."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+    <script src="script.js" defer></script>
+  </head>
+  <body data-stage="surface">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <div class="depth-rail" aria-hidden="true">
+      <span class="rail-caption">studyGuide</span>
+      <span class="rail-track"><span class="rail-dot"></span></span>
+      <span class="rail-stage" data-rail-stage>Surface</span>
+    </div>
+
+    <header class="site-header">
+      <a class="brand" href="#top" aria-label="studyGuide home">study<span>Guide</span></a>
+      <nav class="site-nav" id="site-nav" aria-label="Primary navigation">
+        <a href="#why">Why</a>
+        <a href="#product">Product</a>
+        <a href="#ai">AI</a>
+        <a href="#how">How it works</a>
+        <a href="#support">Support</a>
+        <a href="#updates">Updates</a>
+      </nav>
+      <a class="button button--header" href="downloads/studyguide-installer.exe" download>
+        Get the installer
+      </a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+        Menu
+      </button>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top" data-stage="surface" data-stage-label="Surface" aria-labelledby="hero-title">
+        <div class="hero-copy reveal">
+          <h1 id="hero-title">A quiet mind for a mountain of material.</h1>
+          <p class="hero-lede">
+            Offline AI brings your documents, notes, flashcards, and tests into one study system.
+          </p>
+          <div class="hero-actions">
+            <a class="button button--primary" href="downloads/studyguide-installer.exe" download>
+              Get the installer
+            </a>
+            <a class="inline-link" href="#how">See how it works</a>
+          </div>
+          <p class="hero-fine">No Git account needed.</p>
+        </div>
+        <figure class="hero-figure reveal">
+          <img
+            src="assets/reader-full.webp"
+            alt="Marble sculpture of a reader holding an open book"
+            width="728"
+            height="1096"
+            fetchpriority="high"
+            decoding="async"
+          />
+          <figcaption>One place for everything you are learning.</figcaption>
+        </figure>
+      </section>
+
+      <section class="materials" aria-label="Material types studyGuide organizes">
+        <ul>
+          <li>Documents</li>
+          <li>Notes</li>
+          <li>Flashcards</li>
+          <li>Tests</li>
+        </ul>
+      </section>
+
+      <section class="showcase" id="product" data-stage="surface" data-stage-label="Product" aria-labelledby="product-title">
+        <div class="showcase-heading">
+          <h2 id="product-title">See the study system working.</h2>
+          <p>Courses, notes, and AI answers stay in one window.</p>
+        </div>
+
+        <div class="showcase-window" role="region" aria-roledescription="carousel" aria-label="studyGuide product screenshots">
+          <div class="window-bar" aria-hidden="true">
+            <span class="window-dots"><i></i><i></i><i></i></span>
+            <span class="window-url">study.scalmint.com</span>
+            <span class="window-actions"><i></i><i></i><i></i></span>
+          </div>
+          <div class="showcase-viewport">
+            <div class="showcase-track" data-carousel-track>
+              <figure class="showcase-slide is-active" role="group" aria-roledescription="slide" aria-label="1 of 2: Course library and AI chat">
+                <img
+                  src="assets/product-courses.webp"
+                  alt="studyGuide course library beside an AI study assistant answering a question"
+                  width="1919"
+                  height="1022"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </figure>
+              <figure class="showcase-slide" role="group" aria-roledescription="slide" aria-label="2 of 2: Notes and image discussion" aria-hidden="true" inert>
+                <img
+                  src="assets/product-notes.webp"
+                  alt="studyGuide notes beside an AI image discussion and answer panel"
+                  width="1919"
+                  height="1020"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </figure>
+            </div>
+          </div>
+        </div>
+
+        <div class="showcase-controls" aria-label="Slideshow controls">
+          <button class="showcase-button" type="button" data-slide-prev>Previous</button>
+          <div class="showcase-dots">
+            <button class="is-active" type="button" data-slide-to="0" aria-label="Show course library" aria-pressed="true"></button>
+            <button type="button" data-slide-to="1" aria-label="Show notes and image discussion" aria-pressed="false"></button>
+          </div>
+          <button class="showcase-button" type="button" data-slide-next>Next</button>
+        </div>
+
+        <p class="sr-only" aria-live="polite" data-slide-status>Slide 1 of 2: Course library and AI chat</p>
+
+        <ul class="showcase-labels" aria-label="What studyGuide organizes">
+          <li>Documents</li>
+          <li>Notes</li>
+          <li>Flashcards</li>
+          <li>Tests</li>
+        </ul>
+      </section>
+
+      <section class="section story" id="story" data-stage="sort" data-stage-label="Journey" aria-labelledby="story-title">
+        <div class="story-heading">
+          <h2 id="story-title">Two nights. One subject. A different mind.</h2>
+        </div>
+        <div class="story-grid">
+          <figure class="story-panel story-panel--before">
+            <img
+              src="assets/story-no-ai.webp"
+              alt="Student studying alone with textbooks and handwritten notes"
+              width="1600"
+              height="900"
+              loading="lazy"
+              decoding="async"
+            />
+            <figcaption>
+              <h3>Files, highlights, repetition.</h3>
+              <p>Other tools hold your pages. You still hunt for the answer, rebuild the explanation, and hope it sticks.</p>
+            </figcaption>
+          </figure>
+          <figure class="story-panel story-panel--after">
+            <img
+              src="assets/story-with-ai.webp"
+              alt="Student studying with studyGuide open beside handwritten notes"
+              width="1600"
+              height="900"
+              loading="lazy"
+              decoding="async"
+            />
+            <figcaption>
+              <h3>Ask. Understand. Apply.</h3>
+              <p>studyGuide keeps the source beside the answer, then turns the explanation into cards and a test.</p>
+            </figcaption>
+          </figure>
+        </div>
+        <figure class="story-journey">
+          <img
+            src="assets/story-journey.webp"
+            alt="Study journey comparing traditional study with AI-supported study"
+            width="1536"
+            height="870"
+            loading="lazy"
+            decoding="async"
+          />
+          <figcaption>AI doesn't replace the work. It removes the dead ends.</figcaption>
+        </figure>
+      </section>
+
+      <section class="section why" id="why" data-stage="sort" data-stage-label="Sort" aria-labelledby="why-title">
+        <div class="why-grid">
+          <div class="why-content reveal">
+            <h2 id="why-title">Order is the beginning of understanding.</h2>
+            <div class="why-copy">
+              <p>
+                Study material rarely arrives in order. A reading sits in one folder, a note in another,
+                a half-finished card list somewhere else. The work of learning starts before the first
+                question.
+              </p>
+              <p>
+                studyGuide gathers those pieces into one place and keeps the thread between them, so
+                what you read can become what you remember.
+              </p>
+            </div>
+          </div>
+          <figure class="why-figure reveal">
+            <img
+              src="assets/woman-reading.webp"
+              alt="Marble sculpture of a woman reading a book"
+              width="335"
+              height="616"
+              loading="lazy"
+              decoding="async"
+            />
+          </figure>
+        </div>
+      </section>
+
+      <section class="factory" id="ai" data-stage="study" data-stage-label="Study" aria-labelledby="ai-title">
+        <div class="factory-panel reveal">
+          <h2 id="ai-title">Your own intelligence factory.</h2>
+          <p>
+            Ask a question. Turn a page into a card. Build a test from the material you already have.
+            The assistant works offline, so your study system stays with the device you use.
+          </p>
+          <p>
+            Not another place to store files. A working loop from source, to answer, to recall.
+          </p>
+        </div>
+        <div class="factory-side reveal">
+          <figure class="factory-figure">
+            <img
+              src="assets/thinker-books.webp"
+              alt="Bronze sculpture of a thinker beside a stack of books"
+              width="645"
+              height="1023"
+              loading="lazy"
+              decoding="async"
+            />
+          </figure>
+          <ol class="flow-list">
+            <li><span>Source</span><p>Keep the material attached to the answer.</p></li>
+            <li><span>Ask</span><p>Use offline AI to work through what you are reading.</p></li>
+            <li><span>Recall</span><p>Turn understanding into cards and tests.</p></li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section how" id="how" data-stage="recall" data-stage-label="Recall" aria-labelledby="how-title">
+        <div class="reveal">
+          <h2 id="how-title">Four moves. One study system.</h2>
+          <ol class="steps">
+            <li>
+              <span class="step-name">Gather</span>
+              <p class="step-copy">Bring documents, notes, flashcards, and tests into one place.</p>
+            </li>
+            <li>
+              <span class="step-name">Organize</span>
+              <p class="step-copy">Let the material find its structure instead of building folders around it.</p>
+            </li>
+            <li>
+              <span class="step-name">Ask</span>
+              <p class="step-copy">Work through a subject with an assistant that does not need a connection.</p>
+            </li>
+            <li>
+              <span class="step-name">Recall</span>
+              <p class="step-copy">Move from reading to cards and tests, then back to the source when needed.</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section offline" id="offline" data-stage="ascent" data-stage-label="Ascent" aria-labelledby="offline-title">
+        <figure class="offline-figure reveal">
+          <img
+            src="assets/scholar-reading.webp"
+            alt="Marble sculpture of a scholar reading a book"
+            width="882"
+            height="1305"
+            loading="lazy"
+            decoding="async"
+          />
+        </figure>
+        <div class="offline-copy reveal">
+          <h2 id="offline-title">Offline by default.</h2>
+          <p>
+            studyGuide is built for the moment when the connection drops and the work continues. The
+            assistant, your notes, and your study loop stay available on your device.
+          </p>
+          <a class="button button--primary" href="downloads/studyguide-installer.exe" download>
+            Get the installer
+          </a>
+        </div>
+      </section>
+
+      <section class="section faq" id="support" data-stage="ascent" data-stage-label="Ascent" aria-labelledby="faq-title">
+        <div class="faq-grid">
+          <div class="faq-intro reveal">
+            <h2 id="faq-title">Good questions, answered.</h2>
+            <p>
+              Need more information? Write to
+              <a href="mailto:support@scalmint.com">support@scalmint.com</a>.
+            </p>
+          </div>
+          <div class="faq-list">
+            <details>
+              <summary>
+                Is studyGuide an offline AI learning assistant?
+                <svg class="faq-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M3 8h10" />
+                  <path class="faq-icon-vertical" d="M8 3v10" />
+                </svg>
+              </summary>
+              <p>Yes. It is designed to provide AI-supported learning offline.</p>
+            </details>
+            <details>
+              <summary>
+                What study material does it organize?
+                <svg class="faq-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M3 8h10" />
+                  <path class="faq-icon-vertical" d="M8 3v10" />
+                </svg>
+              </summary>
+              <p>Documents, notes, flashcards, and tests live in one study system.</p>
+            </details>
+            <details>
+              <summary>
+                Do I need GitHub to install it?
+                <svg class="faq-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M3 8h10" />
+                  <path class="faq-icon-vertical" d="M8 3v10" />
+                </svg>
+              </summary>
+              <p>No. Use the installer button on this page. The release will be hosted here.</p>
+            </details>
+            <details>
+              <summary>
+                How do I get support?
+                <svg class="faq-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M3 8h10" />
+                  <path class="faq-icon-vertical" d="M8 3v10" />
+                </svg>
+              </summary>
+              <p>Email support@scalmint.com or use the contact form below.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section class="section contact" id="contact" data-stage="ascent" data-stage-label="Ascent" aria-labelledby="contact-title">
+        <div class="contact-copy reveal">
+          <h2 id="contact-title">Talk to us.</h2>
+          <p>
+            For support or more information, email
+            <a href="mailto:support@scalmint.com">support@scalmint.com</a>. To reach the team directly,
+            send a note below.
+          </p>
+          <div class="contact-socials" aria-label="Contact on social apps">
+            <a href="https://wa.me/233552703858" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp 0552703858">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.52 3.449C18.22 1.16 15.245-.013 12.02-.013 5.79-.013.778 5 .778 11.23c0 1.977.518 3.908 1.5 5.607L.5 23.5l6.84-1.762a11.7 11.7 0 005.68 1.45h.005c6.23 0 11.245-5.01 11.25-11.24 0-3.005-1.17-5.83-3.29-7.95zm-8.5 17.94h-.008a9.7 9.7 0 01-4.93-1.35l-.35-.21-4.06 1.045 1.08-3.96-.23-.41a9.68 9.68 0 01-1.48-5.17c0-5.36 4.37-9.73 9.74-9.73 2.6 0 5.04 1.01 6.88 2.85a9.66 9.66 0 012.85 6.88c0 5.37-4.37 9.73-9.74 9.73zm5.34-7.28c-.29-.145-1.72-.85-1.99-.945-.27-.098-.465-.146-.66.146-.197.292-.757.946-.928 1.14-.17.194-.34.218-.633.073-.292-.146-1.233-.455-2.348-1.45-.87-.774-1.456-1.728-1.626-2.02-.17-.292-.018-.45.128-.596.131-.13.292-.34.438-.51.146-.17.194-.292.292-.486.097-.194.049-.365-.024-.51-.073-.146-.66-1.593-.904-2.178-.238-.574-.48-.496-.66-.506h-.563c-.194 0-.51.073-.777.365-.268.292-1.025 1-1.025 2.44s1.05 2.828 1.197 3.022c.146.194 2.07 3.16 5.02 4.43.7.303 1.247.485 1.673.62.7.223 1.337.192 1.84.116.56-.084 1.72-.703 1.964-1.382.243-.68.243-1.26.17-1.382-.073-.122-.268-.194-.56-.34z" /></svg>
+            </a>
+            <a href="https://x.com/NewtonMwi82427" target="_blank" rel="noopener noreferrer" aria-label="X (Twitter)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" /></svg>
+            </a>
+            <a href="https://web.facebook.com/profile.php?id=61593517587443" target="_blank" rel="noopener noreferrer" aria-label="Facebook">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M24 12.073c0-6.627-5.373-12-12-12S0 5.446 0 12.073c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.469h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.469h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" /></svg>
+            </a>
+          </div>
+        </div>
+        <form
+          class="contact-form reveal"
+          action="mailto:management@scalmint.com"
+          method="post"
+          enctype="text/plain"
+        >
+          <label>
+            <span>Name</span>
+            <input type="text" name="name" autocomplete="name" required />
+          </label>
+          <label>
+            <span>Email</span>
+            <input type="email" name="email" autocomplete="email" required />
+          </label>
+          <label>
+            <span>Subject</span>
+            <input type="text" name="subject" required />
+          </label>
+          <label>
+            <span>Message</span>
+            <textarea name="message" rows="4" required></textarea>
+          </label>
+          <button class="button button--primary" type="submit">Send message</button>
+        </form>
+      </section>
+
+      <section class="section subscribe" id="updates" data-stage="ascent" data-stage-label="Ascent" aria-labelledby="updates-title">
+        <div class="subscribe-inner">
+          <div class="subscribe-copy">
+            <h2 id="updates-title">Study tricks, delivered.</h2>
+            <p>Short notes on study systems, new studyGuide features, and release updates. No noise.</p>
+          </div>
+          <form class="subscribe-form" action="mailto:support@scalmint.com" method="post" enctype="text/plain">
+            <input type="hidden" name="subject" value="studyGuide updates subscription" />
+            <label class="sr-only" for="subscribe-email">Email address</label>
+            <input id="subscribe-email" type="email" name="email" autocomplete="email" placeholder="you@example.com" required />
+            <button class="button button--subscribe" type="submit">Subscribe</button>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <a class="brand" href="#top">study<span>Guide</span></a>
+      <p>Offline AI for learning.</p>
+      <nav class="footer-social" aria-label="Social links">
+        <a href="https://x.com/NewtonMwi82427" target="_blank" rel="noopener noreferrer" aria-label="X (Twitter)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" /></svg>
+        </a>
+        <a href="https://www.linkedin.com/in/saviour-l78" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6zM2 9h4v12H2zM4 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" /></svg>
+        </a>
+        <a href="https://github.com/MwiniSaviour/Saviour_Portfolio" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22" /></svg>
+        </a>
+        <a href="https://www.instagram.com/mwininewton?igsh=MTRzYjAyMjRubXE3" target="_blank" rel="noopener noreferrer" aria-label="Instagram">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2H7a5 5 0 0 0-5 5v10a5 5 0 0 0 5 5h10a5 5 0 0 0 5-5V7a5 5 0 0 0-5-5zm-5 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm5.5-10.5a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z" /></svg>
+        </a>
+        <a href="https://web.facebook.com/profile.php?id=61593517587443" target="_blank" rel="noopener noreferrer" aria-label="Facebook">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M24 12.073c0-6.627-5.373-12-12-12S0 5.446 0 12.073c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.469h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.469h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" /></svg>
+        </a>
+      </nav>
+      <a href="mailto:support@scalmint.com">support@scalmint.com</a>
+      <nav class="footer-legal" aria-label="Legal documents">
+        <a href="terms.html">Terms</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="ai-policy.html">Responsible AI</a>
+      </nav>
+    </footer>
+  </body>
+</html>

@@ -57,7 +57,7 @@ try {
     const made = await waitForText(page, `${count} questions`, 180_000);
     const text = await panel.innerText();
     const state = await app.evaluate(() => globalThis.localExamTest);
-    if (!made) writeFileSync("C:/Users/pc/AppData/Local/Temp/opencode/local-exam-failure.json", JSON.stringify({ mode, request: state.requests.at(-2), response: state.responses.at(-1) }, null, 2));
+    if (!made || state.errors.length) writeFileSync("C:/Users/pc/AppData/Local/Temp/opencode/local-exam-failure.json", JSON.stringify({ mode, request: state.requests.at(-2), response: state.responses.at(-1) }, null, 2));
     assert.ok(made, `${mode} did not generate ${count} questions: ${text.slice(-1200)}`);
     assert.deepEqual(state.errors, [], `${mode} reported provider errors`);
     assert.ok(state.requests.length > 0, `${mode} made no local model request`);

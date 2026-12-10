@@ -46,6 +46,8 @@ import {
 
 type StudyTab = "quiz" | "flashcards" | "summary";
 
+export const MIN_START_QUESTIONS = 3;
+
 export interface TestGenerationRequest {
   mode: TestMode;
   examType: ExamType;
@@ -72,7 +74,8 @@ interface Props {
   onGoToPage: (page: number) => void;
   onRecognizeText: () => void;
   generationRequest: { tab: "quiz" | "exam" | "flashcards"; id: number; mode?: TestMode; examType?: ExamType; count?: number; pages?: number[] | null } | null;
-  onGenerateTest?: (request: TestGenerationRequest) => Promise<ExamPaper | null>;
+  generationProgress?: number | null;
+  onGenerateTest?: (request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>;
   onScoreItem?: (request: TestScoreRequest) => Promise<ScoreResult | null>;
   onContinueInAskAI?: (handoff: TestHandoff) => void;
   imageScoringSupported?: boolean;
@@ -293,7 +296,7 @@ function addActiveTime(duration: { current: number }, lastTick: { current: numbe
   lastTick.current = now;
 }
 
-export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onRecognizeText, generationRequest, onGenerateTest, onScoreItem, onContinueInAskAI, imageScoringSupported = false, persist }: Props) {
+export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onRecognizeText, generationRequest, generationProgress = null, onGenerateTest, onScoreItem, onContinueInAskAI, imageScoringSupported = false, persist }: Props) {
   const [study, setStudy] = useState<DocumentStudy | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -334,7 +337,11 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const testDurationMs = useRef(0);
   const testLastTick = useRef(Date.now());
   const timerPausedRef = useRef(false);
+  const runningTestRef = useRef(false);
+  const saveChain = useRef<Promise<void>>(Promise.resolve());
+  const partialPaperRef = useRef<ExamPaper | null>(null);
   timerPausedRef.current = timerEndAt === null;
+  runningTestRef.current = runningTest;
   const cardDurationMs = useRef(0);
   const cardLastTick = useRef(Date.now());
   const legacyRebuilt = useRef(false);
@@ -449,6 +456,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   }, [docId, reviewAttempt?.id]);
 
   const resetTestState = () => {
+    runningTestRef.current = false;
     setRunningTest(false);
     setReviewing(false);
     setReviewAttempt(null);
@@ -505,6 +513,10 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     }
   };
 
+  const queueSave = (update: (current: DocumentStudy) => DocumentStudy) => {
+    saveChain.current = saveChain.current.then(() => save(update)).catch(() => {});
+  };
+
   const readDocument = async () => {
     setBusy(true);
     setError("");
@@ -529,19 +541,51 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       return;
     }
     const count = clampQuestionCount(request.mode, request.examType, request.count);
+    partialPaperRef.current = null;
+    let startedFromPartial = false;
     setGenerating(true);
+    const mergeQuestions = (incoming: ExamQuestion[]) => {
+      if (!runningTestRef.current) return;
+      setRunningQuestions(current => {
+        const existing = new Set(current.map(question => question.id));
+        const additions = incoming.filter(question => !existing.has(question.id));
+        return additions.length ? [...current, ...additions] : current;
+      });
+    };
+    const applyPartial = (partial: ExamPaper | null) => {
+      if (!partial || partial.questions.length < MIN_START_QUESTIONS) return;
+      const ready: ExamPaper = { ...partial, questions: partial.questions.slice(0, count) };
+      partialPaperRef.current = ready;
+      setMode(request.mode);
+      setExamType(request.examType);
+      setQuizLimit(count);
+      queueSave(current => ({ ...current, paper: ready, quizLimit: count }));
+      if (!startedFromPartial) {
+        startedFromPartial = true;
+        setGenerating(false);
+      }
+      mergeQuestions(ready.questions);
+    };
     try {
-      const paper = await onGenerateTest({ mode: request.mode, examType: request.examType, count, pages: request.pages ?? selectedPages });
+      const paper = await onGenerateTest({
+        mode: request.mode, examType: request.examType, count, pages: request.pages ?? selectedPages,
+      }, applyPartial);
       if (!paper) {
+        const partial = partialPaperRef.current as ExamPaper | null;
+        if (partial && partial.questions.length >= MIN_START_QUESTIONS) {
+          setError(`Generation stopped after ${partial.questions.length} questions. You can still take this paper.`);
+          return;
+        }
         setError("Couldn't generate a paper. Try again.");
         return;
       }
-      await save(current => ({ ...current, paper, quizLimit: count }));
+      queueSave(current => ({ ...current, paper, quizLimit: count }));
       setError("");
       setMode(request.mode);
       setExamType(request.examType);
       setQuizLimit(count);
-      resetTestState();
+      if (runningTestRef.current) mergeQuestions(paper.questions);
+      else resetTestState();
     } catch (error) {
       const detail = error instanceof Error ? error.message.trim() : typeof error === "string" ? error.trim() : "";
       setError(detail ? `Couldn't generate a paper: ${detail}` : "Couldn't generate a paper. Try again.");
@@ -635,6 +679,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     setTimerMinutesState(Math.max(1, Math.ceil(suggested / 60_000)));
     setTimerRemainingMs(suggested);
     setTimerEndAt(Date.now() + suggested);
+    runningTestRef.current = true;
     setRunningTest(true);
   };
 
@@ -855,8 +900,8 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   if (!study) return <div className="study-tools-loading" role="status">Loading study materials…</div>;
 
   const actionButton = (label: string, action: () => void) => (
-    <button className="study-generate" disabled={busy || generating} onClick={action}>
-      {busy ? "Reading document." : generating ? "Building paper." : label}
+    <button className="study-generate" disabled={busy || generating || generationProgress !== null} onClick={action}>
+      {busy ? "Reading document." : generating ? "Building paper." : generationProgress !== null ? "Writing paper." : label}
     </button>
   );
 
@@ -955,6 +1000,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const examQuestion = currentQuestion && isExamQuestion(currentQuestion) ? currentQuestion : null;
   const currentNeedsImage = currentQuestion ? acceptsImageAnswer(currentQuestion, mode, examType) : false;
   const hintText = currentQuestion ? (examQuestion ? examQuestion.source : (currentQuestion as StudyQuestion).hint)?.trim() : "";
+  const revealText = currentQuestion ? (examQuestion ? examQuestion.source : (currentQuestion as StudyQuestion).explanation).trim() : "";
 
   return (
     <div className="study-tools" aria-label="Test study tools">
@@ -1012,7 +1058,14 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             </div>
           )}
           {!runningTest && insightsPanel}
-          {generating && <p className="study-generating" role="status">Generating your {mode === "exam" ? "examination" : "quiz"}…</p>}
+          {generationProgress !== null && generationProgress < 100 ? (
+            <p className="study-generating" role="status">
+              Generating your {mode === "exam" ? "examination" : "quiz"}: {generationProgress}%.
+              {questions.length >= MIN_START_QUESTIONS && " You can start now; more questions are still being written."}
+            </p>
+          ) : generating ? (
+            <p className="study-generating" role="status">Generating your {mode === "exam" ? "examination" : "quiz"}…</p>
+          ) : null}
           {runningTest && currentQuestion ? (
             <div className="study-quiz">
               <div className="study-quiz-progress">Question {questionIndex + 1} of {visibleQuestions.length}
@@ -1026,7 +1079,9 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                   {hintOpen && (
                     <>
                       <p className="study-hint-text">{hintText}</p>
-                      <span className="study-hint-page">See P{currentQuestion.page}.</span>
+                      <button type="button" className="link small study-hint-page" onClick={() => reveal(currentQuestion.page, revealText || hintText)}>
+                        See P{currentQuestion.page}.
+                      </button>
                     </>
                   )}
                 </div>
@@ -1091,7 +1146,12 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                     )}
                     <button className="btn primary study-next-button" disabled={scoring} onClick={advanceTest}>
                       {scoring ? "Scoring…" : questionIndex + 1 === visibleQuestions.length
-                        ? (mode === "exam" ? "Finish examination" : "Finish quiz") : "Next question"}
+                        ? (mode === "exam" ? "Finish examination" : "Finish quiz") : (
+                          <>
+                            <span className="study-next-long">Next question</span>
+                            <span className="study-next-short">Next</span>
+                          </>
+                        )}
                     </button>
                   </div>
                 </div>
@@ -1144,10 +1204,10 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             </div>
           ) : (
             <div className="study-tool-empty">
-              <strong>{questions.length} questions</strong>
+              <strong>{questions.length} questions{questions.length < MIN_START_QUESTIONS && generationProgress !== null ? ` (${MIN_START_QUESTIONS} needed to start)` : ""}</strong>
               <p>{labels.lastResult}: {attempts[0]?.correct ?? 0} of {attempts[0]?.total ?? 0} marks</p>
               {setupControls}
-              <button className="study-generate" onClick={() => startTest()}>{labels.start}</button>
+              <button className="study-generate" disabled={generationProgress !== null && questions.length < MIN_START_QUESTIONS} onClick={() => startTest()}>{labels.start}</button>
               {actionButton(labels.makeNew, () => void generateTest())}
               {historyList}
             </div>

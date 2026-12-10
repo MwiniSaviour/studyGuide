@@ -270,7 +270,7 @@ describe("image answers", () => {
 let root: Root;
 let container: HTMLElement;
 let onContinueInAskAI: ReturnType<typeof vi.fn<(handoff: TestHandoff) => void>>;
-let onGenerateTest: ReturnType<typeof vi.fn<(request: TestGenerationRequest) => Promise<ExamPaper | null>>>;
+let onGenerateTest: ReturnType<typeof vi.fn<(request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>>>;
 
 beforeEach(() => {
   container = document.createElement("div");
@@ -288,10 +288,13 @@ afterEach(() => {
 
 const mounting = async (
   generationRequest: { tab: "quiz" | "exam"; id: number; examType?: "basic" | "standard" } | null,
-  options: { docId?: string; persist?: boolean; paper?: ExamPaper } = {},
+  options: {
+    docId?: string; persist?: boolean; paper?: ExamPaper; generationProgress?: number | null;
+    generate?: (request: TestGenerationRequest, onPartial?: (paper: ExamPaper | null) => void) => Promise<ExamPaper | null>;
+  } = {},
 ) => {
   onGenerateTest.mockClear();
-  onGenerateTest.mockImplementation(async () => options.paper ?? paperFor([mcq]));
+  onGenerateTest.mockImplementation(options.generate ?? (async () => options.paper ?? paperFor([mcq])));
   await act(async () => {
     root.render(createElement(StudyTools, {
       pdf: { numPages: 3 } as never,
@@ -301,6 +304,7 @@ const mounting = async (
       onGoToPage: vi.fn(),
       onRecognizeText: vi.fn(),
       generationRequest,
+      generationProgress: options.generationProgress ?? null,
       onGenerateTest,
       onScoreItem: async () => null,
       onContinueInAskAI,
@@ -341,6 +345,34 @@ const settle = async () => {
 };
 
 describe("Test surface", () => {
+  it("lets a quiz start after three streamed questions and appends later ones", async () => {
+    const three = [mcq, essay, objective];
+    const five = [
+      ...three,
+      { ...objective, id: "question-4", prompt: "Name the fourth passage term.", source: "The passage names Delta." },
+      { ...objective, id: "question-5", prompt: "Name the fifth passage term.", source: "The passage names Epsilon." },
+    ];
+    let emit: (paper: ExamPaper | null) => void = () => {};
+    let finish: (paper: ExamPaper) => void = () => {};
+    await mounting({ tab: "quiz", id: 1 }, {
+      generationProgress: 42,
+      generate: async (_request, onPartial) => {
+        emit = onPartial ?? (() => {});
+        return new Promise<ExamPaper>(resolve => { finish = resolve; });
+      },
+    });
+    await act(async () => { emit(paperFor(three)); });
+    expect(container.textContent).toContain("Generating your quiz: 42%.");
+    expect(container.textContent).toContain("You can start now");
+    expect(button("Start quiz")?.disabled).toBe(false);
+    await click(button("Start quiz"));
+    expect(container.textContent).toContain(mcq.prompt);
+    await act(async () => { emit(paperFor(five)); });
+    expect(container.textContent).toContain("Question 1 of 5");
+    await act(async () => { finish(paperFor(five)); });
+    expect(container.textContent).toContain("Question 1 of 5");
+  });
+
   it("shows a mode toggle on the same row and page controls", async () => {
     await mounting(null);
     expect(container.querySelector("h2")).toBeFalsy();
@@ -446,14 +478,14 @@ describe("Test surface", () => {
     expect(container.textContent).not.toContain("The passage names Alpha.");
     await click(button("Hint"));
     expect(container.textContent).toContain("The passage names Alpha.");
-    expect(container.textContent).toContain("See P1.");
-    expect(button("See P1.")).toBeFalsy();
+    expect(button("See P1.")).toBeTruthy();
     expect(button("Ask AI")).toBeFalsy();
     expect(button("Next question")).toBeFalsy();
     await click(button("Alpha"));
     expect(container.textContent).toContain("Alpha is the term used on page 1.");
     expect(button("Ask AI")).toBeTruthy();
     expect(button("Next question")?.className).toContain("study-next-button");
+    expect(button("Next question")?.querySelector(".study-next-short")?.textContent).toBe("Next");
     expect(button("Explain · page 1")).toBeFalsy();
     await click(button("Ask AI"));
     expect(onContinueInAskAI).toHaveBeenCalledTimes(1);
