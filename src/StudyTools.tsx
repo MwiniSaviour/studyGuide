@@ -899,9 +899,11 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
 
   if (!study) return <div className="study-tools-loading" role="status">Loading study materials…</div>;
 
+  const displayProgress = generationProgress === null ? null : Math.min(95, Math.max(
+    generationProgress, Math.round((questions.length / Math.max(1, quizLimit)) * 100)));
   const actionButton = (label: string, action: () => void) => (
-    <button className="study-generate" disabled={busy || generating || generationProgress !== null} onClick={action}>
-      {busy ? "Reading document." : generating ? "Building paper." : generationProgress !== null ? "Writing paper." : label}
+    <button className="study-generate" disabled={busy || generating || displayProgress !== null} onClick={action}>
+      {busy ? "Reading document." : displayProgress !== null ? "Writing paper." : generating ? "Building paper." : label}
     </button>
   );
 
@@ -1058,9 +1060,9 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             </div>
           )}
           {!runningTest && insightsPanel}
-          {generationProgress !== null && generationProgress < 100 ? (
+          {displayProgress !== null && displayProgress < 100 ? (
             <p className="study-generating" role="status">
-              Generating your {mode === "exam" ? "examination" : "quiz"}: {generationProgress}%.
+              Generating your {mode === "exam" ? "examination" : "quiz"}: {displayProgress}%.
               {questions.length >= MIN_START_QUESTIONS && " You can start now; more questions are still being written."}
             </p>
           ) : generating ? (
@@ -1204,10 +1206,10 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
             </div>
           ) : (
             <div className="study-tool-empty">
-              <strong>{questions.length} questions{questions.length < MIN_START_QUESTIONS && generationProgress !== null ? ` (${MIN_START_QUESTIONS} needed to start)` : ""}</strong>
+              <strong>{questions.length} questions{questions.length < MIN_START_QUESTIONS && displayProgress !== null ? ` (${MIN_START_QUESTIONS} needed to start)` : ""}</strong>
               <p>{labels.lastResult}: {attempts[0]?.correct ?? 0} of {attempts[0]?.total ?? 0} marks</p>
               {setupControls}
-              <button className="study-generate" disabled={generationProgress !== null && questions.length < MIN_START_QUESTIONS} onClick={() => startTest()}>{labels.start}</button>
+              <button className="study-generate" disabled={displayProgress !== null && questions.length < MIN_START_QUESTIONS} onClick={() => startTest()}>{labels.start}</button>
               {actionButton(labels.makeNew, () => void generateTest())}
               {historyList}
             </div>

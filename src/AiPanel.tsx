@@ -459,8 +459,8 @@ export const MAX_HIGHLIGHT_CHARS = 12_000;
 /** Evidence packs for exam generation: cloud models get the wiki budget, local ones leave room for output. */
 export const EXAM_CONTEXT_CHARS = WIKI_QUESTION_CHARS;
 export const OFFLINE_EXAM_CONTEXT_CHARS = 4_000;
-export const OFFLINE_EXAM_CONTEXT_TOKENS = 2048;
-export const OFFLINE_EXAM_OUTPUT_TOKENS = 1024;
+export const OFFLINE_EXAM_CONTEXT_TOKENS = 8192;
+export const OFFLINE_EXAM_OUTPUT_TOKENS = 4096;
 
 type IdleWindow = Window & {
   requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number;
@@ -1309,7 +1309,7 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       }));
     } catch (error) {
       onPartial?.(null);
-      if (mode !== "offline") throw error;
+      if (mode !== "offline" || examErrorRef.current) throw error;
       return buildFallbackPaper(request, extracted.text);
     } finally {
       setGenerationProgress(null);

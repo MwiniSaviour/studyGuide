@@ -368,6 +368,7 @@ describe("Test surface", () => {
     await click(button("Start quiz"));
     expect(container.textContent).toContain(mcq.prompt);
     await act(async () => { emit(paperFor(five)); });
+    expect(container.textContent).toContain("Generating your quiz: 63%.");
     expect(container.textContent).toContain("Question 1 of 5");
     await act(async () => { finish(paperFor(five)); });
     expect(container.textContent).toContain("Question 1 of 5");

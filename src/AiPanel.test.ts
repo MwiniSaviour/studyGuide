@@ -643,7 +643,7 @@ describe("background document indexing", () => {
   });
 
   it("asks local exam requests for a context window that leaves room for a full paper", () => {
-    expect(OFFLINE_EXAM_CONTEXT_TOKENS).toBe(2048);
+    expect(OFFLINE_EXAM_CONTEXT_TOKENS).toBe(8192);
   });
 });
 
