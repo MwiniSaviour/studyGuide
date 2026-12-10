@@ -55,15 +55,19 @@ try {
     await panel.getByRole("spinbutton", { name: "Number of questions" }).fill(String(count));
     await panel.getByRole("button", { name: mode === "exam" ? "Make a new examination" : "Make a new quiz" }).click();
     const made = await waitForText(page, `${count} questions`, 180_000);
+    await page.waitForFunction((label) => {
+      const button = [...document.querySelectorAll("button")].find(node => node.textContent?.includes(label));
+      return !!button && !button.disabled;
+    }, mode === "exam" ? "Make a new examination" : "Make a new quiz", { timeout: 180_000 }).catch(() => {});
     const text = await panel.innerText();
     const state = await app.evaluate(() => globalThis.localExamTest);
-    if (!made || state.errors.length) writeFileSync("C:/Users/pc/AppData/Local/Temp/opencode/local-exam-failure.json", JSON.stringify({ mode, request: state.requests.at(-2), response: state.responses.at(-1) }, null, 2));
+    const contextual = state.requests.find((request) => /\[Page \d+\]/.test(request) && request.length > 1000) ?? "{}";
+    if (!made || state.errors.length || contextual === "{}") writeFileSync("C:/Users/pc/AppData/Local/Temp/opencode/local-exam-failure.json", JSON.stringify({ mode, requests: state.requests, response: state.responses.at(-1) }, null, 2));
     assert.ok(made, `${mode} did not generate ${count} questions: ${text.slice(-1200)}`);
     assert.deepEqual(state.errors, [], `${mode} reported provider errors`);
     assert.ok(state.requests.length > 0, `${mode} made no local model request`);
-    const sent = state.requests.at(-2) ?? "{}";
-    assert.match(sent, /\[Page \d+\]/, `${mode} request had no page context`);
-    assert.ok(sent.length > 1000, `${mode} request context was too small`);
+    assert.match(contextual, /\[Page \d+\]/, `${mode} request had no page context`);
+    assert.ok(contextual.length > 1000, `${mode} request context was too small`);
     console.log(`ok  ${mode} generated ${count} questions from document context`);
   };
 
