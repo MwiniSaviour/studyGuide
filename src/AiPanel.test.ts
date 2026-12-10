@@ -279,6 +279,21 @@ describe("exam generation response handling", () => {
     expect(repairRef.current).toBeNull();
   });
 
+  it("repairs a paper whose questions cite text outside the document", () => {
+    const paper = validPaper();
+    paper.questions[0].source = "chemistry molecule reaction";
+    const options = examOptions();
+    options.document.text = "Digital logic gates implement boolean functions.";
+    const ask = vi.fn();
+    const ref = { current: { ...examRequest("paper", 0, vi.fn()), options: options as never,
+      messages: [{ role: "user" as const, content: "Generate" }] } };
+    const stream = { current: JSON.stringify(paper) };
+    expect(finishExamResponse(ref, stream, "request-1", ask)).toBe(true);
+    const repair = ask.mock.calls[0][0] as ExamRequest;
+    expect(repair.phase).toBe("repair");
+    expect(repair.messages.at(-1)?.content).toMatch(/not in the document/);
+  });
+
   it("still uses the low-confidence fallback after a second invalid score", () => {
     const resolve = vi.fn();
     const ref = { current: examRequest("score", 1, resolve) };
@@ -299,7 +314,9 @@ describe("exam generation response handling", () => {
   });
 
   it("hands the paper to the critique without replacing the exam response format", () => {
-    const ref = { current: { ...examRequest("paper", 0, vi.fn()), options: examOptions() as never,
+    const options = examOptions();
+    options.document.text = "Page text about mitosis.";
+    const ref = { current: { ...examRequest("paper", 0, vi.fn()), options: options as never,
       messages: [{ role: "user" as const, content: "Generate" }] } };
     const stream = { current: JSON.stringify(validPaper()) };
     const ask = vi.fn();

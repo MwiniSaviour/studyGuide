@@ -21,6 +21,8 @@ import {
   evaluateBlueprint, examPaperTranscript, parseExamPaper, parseExamScore, rubricFor,
   type ExamPaper, type ExamType, type RubricId, type ScoreResult, type TestMode,
 } from "./examSchema";
+import { ungroundedExamQuestions } from "./examGrounding";
+import { buildFallbackPaper } from "./examFallback";
 
 import type { StudyCourse } from "./study";
 import { documentText, MAX_DOC_CHARS, pagesFromDocumentText, type DocText } from "./documentText";
@@ -284,6 +286,11 @@ export function finishExamResponse(
     const reason = blueprint.error ?? "The paper does not match its blueprint.";
     noteError(reason);
     return repair(reason, "repair") ? true : giveUp();
+  }
+  const grounding = ungroundedExamQuestions(parsed.paper, request.options.document.text);
+  if (grounding.length) {
+    noteError(grounding[0]);
+    return repair(grounding.join("; "), "repair") ? true : giveUp();
   }
   if (request.phase === "repair") {
     noteError("");
@@ -1267,15 +1274,20 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     };
     const messages: AiMessage[] = [{ role: "user", content: prompt }];
     examErrorRef.current = "";
-    return new Promise<ExamPaper>((resolve, reject) => runExamAsk({
-      id: crypto.randomUUID(), phase: "paper", attempts: 0,
-      expected: { mode: request.mode, examType: request.examType, count: request.count, pageCount: pdf.numPages },
-      options, messages,
-      resolve: value => {
-        if (value && "questions" in value) resolve(value);
-        else reject(new Error(examErrorRef.current || "The model could not produce a usable paper."));
-      },
-    }));
+    try {
+      return await new Promise<ExamPaper>((resolve, reject) => runExamAsk({
+        id: crypto.randomUUID(), phase: "paper", attempts: 0,
+        expected: { mode: request.mode, examType: request.examType, count: request.count, pageCount: pdf.numPages },
+        options, messages,
+        resolve: value => {
+          if (value && "questions" in value) resolve(value);
+          else reject(new Error(examErrorRef.current || "The model could not produce a usable paper."));
+        },
+      }));
+    } catch (error) {
+      if (mode !== "offline") throw error;
+      return buildFallbackPaper(request, extracted.text);
+    }
   }, [ai, ready, pdf, askProvider, model, docId, docName, mode, runtimeChoice, localModel, offline,
     effectiveWebModeValue, runExamAsk]);
 

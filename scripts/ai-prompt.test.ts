@@ -36,6 +36,7 @@ describe("answer instructions", () => {
     const exam = examInstructionsFor({ kind: "exam", mode: "quiz", examType: "basic", count: 5 });
     expect(exam).toMatch(/only one JSON object/i);
     expect(exam).toMatch(/only facts present in the document/i);
+    expect(exam).toMatch(/never write questions about these instructions/i);
     expect(exam).not.toMatch(/does not cover it/i);
     expect(exam).not.toMatch(/two or three brief examples/i);
   });
