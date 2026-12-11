@@ -184,7 +184,7 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
                 aria-label={item.label}
                 aria-pressed={item.active}
                 title={item.label}
-                style={{ left: Math.round(Math.cos(angle) * 98), top: Math.round(Math.sin(angle) * 98) }}
+                style={{ left: Math.round(Math.cos(angle) * 112), top: Math.round(Math.sin(angle) * 112) }}
                 onClick={() => { item.select(); onOpenChange(false); }}
               >
                 <Icon name={item.icon} size={17} />
