@@ -100,6 +100,104 @@ const TOOLS: { id: Tool; icon: IconName; label: string; key: string }[] = [
   { id: "freetext", icon: "text", label: "Text", key: "T" },
 ];
 
+function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onTool, onSign, onEdit }: {
+  tools: typeof TOOLS;
+  tool: Tool;
+  contentEditing: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onTool: (tool: Tool) => void;
+  onSign: () => void;
+  onEdit: () => void;
+}) {
+  const [position, setPosition] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("studyguide:phone-tools-position") ?? "null");
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) return { x: saved.x, y: saved.y };
+    } catch {}
+    return {
+      x: Math.max(118, Math.min(window.innerWidth - 118, Math.round(window.innerWidth / 2))),
+      y: Math.max(150, window.innerHeight - 150),
+    };
+  });
+  const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const items = [
+    ...tools.map(entry => ({
+      icon: entry.icon,
+      label: entry.label,
+      active: !contentEditing && tool === entry.id,
+      select: () => onTool(entry.id),
+    })),
+    { icon: "signature" as IconName, label: "Sign", active: false, select: onSign },
+    { icon: "edit" as IconName, label: contentEditing ? "Exit edit mode" : "Edit mode", active: contentEditing, select: onEdit },
+  ];
+  const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    drag.current = { x: event.clientX, y: event.clientY, left: position.x, top: position.y, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = drag.current;
+    if (!current) return;
+    const dx = event.clientX - current.x;
+    const dy = event.clientY - current.y;
+    if (!current.moved && Math.hypot(dx, dy) < 5) return;
+    current.moved = true;
+    const minX = Math.min(118, window.innerWidth / 2);
+    const maxX = Math.max(minX, window.innerWidth - 118);
+    const x = Math.min(Math.max(minX, current.left + dx), maxX);
+    const y = Math.min(Math.max(112, current.top + dy), window.innerHeight - 96);
+    setPosition({ x, y });
+  };
+  const onPointerUp = () => {
+    const current = drag.current;
+    suppressClick.current = !!current?.moved;
+    drag.current = null;
+    localStorage.setItem("studyguide:phone-tools-position", JSON.stringify(position));
+  };
+  return (
+    <div className={`phone-tools-dock${open ? " open" : ""}`} style={{ left: position.x, top: position.y }}>
+      <button
+        className="phone-tools-handle"
+        type="button"
+        aria-label={open ? "Close editing tools" : "Open editing tools"}
+        aria-expanded={open}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onClick={() => {
+          if (suppressClick.current) { suppressClick.current = false; return; }
+          onOpenChange(!open);
+        }}
+      >
+        <Icon name={open ? "close" : "edit"} size={18} />
+      </button>
+      {open && (
+        <div className="phone-tools-fan" role="toolbar" aria-label="Editing tools">
+          {items.map((item, index) => {
+            const angle = Math.PI + (index + 1) * Math.PI / (items.length + 1);
+            return (
+              <button
+                key={item.label}
+                type="button"
+                className={item.active ? "on" : ""}
+                aria-label={item.label}
+                aria-pressed={item.active}
+                title={item.label}
+                style={{ left: Math.round(Math.cos(angle) * 98), top: Math.round(Math.sin(angle) * 98) }}
+                onClick={() => { item.select(); onOpenChange(false); }}
+              >
+                <Icon name={item.icon} size={17} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const HIGHLIGHTS = [
   { name: "Yellow", hex: "#FFD84D" },
   { name: "Green", hex: "#5EDC9A" },
@@ -280,6 +378,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     return Number.isFinite(value) && value > 0 ? Math.min(720, Math.max(300, value)) : 380;
   });
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  const [phone] = useState(() => document.documentElement.classList.contains("phone"));
+  const [phoneToolsOpen, setPhoneToolsOpen] = useState(false);
   useEffect(() => {
     const onResize = () => setWindowWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
@@ -983,7 +1083,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       }
       nextSelection.current = null;
       setPinned(null);
-      setTool(next); setContentEditing(editContent); return true;
+      setTool(next); setContentEditing(editContent); setPhoneToolsOpen(false); return true;
     } catch { flash("Annotations aren’t supported for this document"); return false; }
   };
   const leaveEditMode = () => chooseTool("select");
@@ -2016,6 +2116,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       data-focus={focus || undefined}
       data-sidebar={(sidebar && !!doc && !focus) || undefined}
       data-night={night || undefined}
+      data-phone-tools={phoneToolsOpen || undefined}
       data-content-edit={contentEditing || undefined}
       data-tool={tool}
       style={{ "--sidebar-w": `${effectiveSidebarWidth}px`, "--ai-w": `${effectiveAiWidth}px` } as CSSProperties}
@@ -2028,7 +2129,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           </button>
           {doc && (
             <>
-              <IconButton icon="sidebar" label={keys("Toggle sidebar (Ctrl+\\)")} active={sidebar} onClick={() => setSidebar(!sidebar)} />
+              <IconButton icon="sidebar" label={keys("Toggle sidebar (Ctrl+\\)")} active={sidebar} onClick={() => { setSidebar(!sidebar); setPhoneToolsOpen(false); }} />
               {!multipleTabs && <div className="doc-title" title={doc.name}>
                 <span>{doc.name}</span>
                 {unsaved && <span className="dirty-dot" role="img" aria-label="Unsaved changes" title="Unsaved changes" />}
@@ -2075,9 +2176,10 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
         <div className="topbar-right">
           {doc && (
             <>
-              <PomodoroTimer active={active} focusMode={focus} onToggleFocusMode={toggleFocus} onOpenSettings={openPomodoroSettings} />
-              <IconButton icon="sparkle" label="Ask AI" active={aiOpen} onClick={() => { setHistoryOpen(false); setAiOpen(!aiOpen); }} />
               <IconButton icon="search" label={keys("Search (Ctrl+F)")} active={searchOpen} onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))} />
+              <PomodoroTimer active={active} focusMode={focus} onToggleFocusMode={toggleFocus} onOpenSettings={openPomodoroSettings} />
+              <span className="topbar-right-spacer" />
+              <IconButton icon="sparkle" label="Ask AI" active={aiOpen} onClick={() => { setHistoryOpen(false); setAiOpen(!aiOpen); }} />
             </>
           )}
           <MoreMenu
@@ -2108,6 +2210,18 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
           />
         </div>
       </header>
+      {phone && doc && !focus && (
+        <PhoneToolsDock
+          tools={TOOLS}
+          tool={tool}
+          contentEditing={contentEditing}
+          open={phoneToolsOpen}
+          onOpenChange={setPhoneToolsOpen}
+          onTool={chooseTool}
+          onSign={startSigning}
+          onEdit={() => contentEditing ? leaveEditMode() : void chooseTool("select", true)}
+        />
+      )}
       {!focus && multipleTabs && <DocumentTabBar tabs={tabs} tabKey={tabKey} />}
 
       <div className="body" id="reader-panel" role={!focus && multipleTabs ? "tabpanel" : undefined}

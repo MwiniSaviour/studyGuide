@@ -37,7 +37,7 @@ export function MoreMenu({ items, label }: { items: MoreItem[]; label?: string }
         aria-label={label ?? "More"}
         title={label ?? "More"}
       >
-        {label ? <>{label}<Icon name="chevronDown" size={13} /></> : <Icon name="more" />}
+        {label ? <>{label}<Icon name="chevronDown" size={13} /></> : <Icon name="moreVertical" />}
       </button>
       {open && (
         <div className="menu dropdown" role="menu">
