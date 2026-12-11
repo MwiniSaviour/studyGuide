@@ -170,12 +170,13 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
           onOpenChange(!open);
         }}
       >
-        <Icon name={open ? "close" : "edit"} size={18} />
+        <Icon name={open ? "close" : "palette"} size={18} />
       </button>
       {open && (
         <div className="phone-tools-fan" role="toolbar" aria-label="Editing tools">
           {items.map((item, index) => {
-            const angle = Math.PI + (index + 1) * Math.PI / (items.length + 1);
+            const angle = Math.PI + (index + 0.5) * Math.PI / items.length;
+            const rotation = 270 - angle * 180 / Math.PI;
             return (
               <button
                 key={item.label}
@@ -184,11 +185,18 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
                 aria-label={item.label}
                 aria-pressed={item.active}
                 title={item.label}
-                style={{ left: Math.round(Math.cos(angle) * 112), top: Math.round(Math.sin(angle) * 112) }}
+                style={{
+                  left: Math.round(Math.cos(angle) * 112),
+                  top: Math.round(Math.sin(angle) * 112),
+                  "--rot": `${rotation}deg`,
+                  "--counter-rot": `${-rotation}deg`,
+                } as CSSProperties}
                 onClick={() => { item.select(); onOpenChange(false); }}
               >
-                <Icon name={item.icon} size={17} />
-                <span>{item.label}</span>
+                <span className="phone-tools-fan-content">
+                  <Icon name={item.icon} size={22} />
+                  <span>{item.label}</span>
+                </span>
               </button>
             );
           })}

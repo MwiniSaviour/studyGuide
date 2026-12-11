@@ -3596,8 +3596,9 @@ html.phone .topbar-left .brand { display: none; }
   width: 48px;
   height: 48px;
   margin: 2px;
-  background: var(--ink);
-  color: var(--white);
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line-strong);
   opacity: 1;
   cursor: grabbing;
 }
@@ -3627,27 +3628,29 @@ html.phone .topbar-left .brand { display: none; }
 }
 .phone-tools-fan button {
   position: absolute;
-  width: 58px;
-  height: 58px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
+  width: 66px;
+  height: 66px;
+  display: grid;
+  place-items: center;
   border: 0;
-  border-radius: 14px;
   background: transparent;
   color: var(--text-2);
   pointer-events: auto;
-  transform: translate(-50%, -50%);
+  clip-path: polygon(36% 0, 64% 0, 100% 100%, 0 100%);
+  transform: translate(-50%, -50%) rotate(var(--rot));
 }
 .phone-tools-fan button.on {
   background: #efe9df;
   color: #1c1b19;
 }
-.phone-tools-fan button span {
-  position: static;
-  transform: none;
+.phone-tools-fan-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transform: rotate(var(--counter-rot)) translateY(8px);
+}
+.phone-tools-fan-content span {
   white-space: nowrap;
   font-size: 0.58rem;
   font-weight: 650;
