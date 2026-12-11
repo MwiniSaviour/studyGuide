@@ -862,6 +862,18 @@ body[data-stage="ascent"] .rail-dot {
   margin-top: 36px;
 }
 
+.pricing-head { display: grid; gap: 16px; }
+.pricing-row { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 54px; border-top: 1px solid var(--line); }
+.pricing-row > div { display: grid; gap: 8px; padding: 26px 24px; border-right: 1px solid var(--line); }
+.pricing-row > div:last-child { border-right: 0; }
+.pricing-row strong { font-family: "Bodoni Moda", Georgia, serif; font-size: clamp(1.6rem, 3vw, 2.6rem); font-weight: 600; }
+.pricing-row span { color: var(--muted); font-size: 0.85rem; }
+@media (max-width: 860px) {
+  .pricing-row { grid-template-columns: 1fr; margin-top: 36px; }
+  .pricing-row > div { border-right: 0; border-bottom: 1px solid var(--line); }
+  .pricing-row > div:last-child { border-bottom: 0; }
+}
+
 .faq-grid {
   display: grid;
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);

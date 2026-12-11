@@ -1,0 +1,51 @@
+import { applyLicense, entitlementStatus, loadState, saveState, type EntitlementStorage } from "./entitlement";
+import type { LicenseVerifier } from "./entitlement";
+import type { CheckoutIntent, PlanSelection, VerifyResult } from "./types";
+import type { createSharedPaymentsApi } from "./sharedApi";
+
+type SharedApi = ReturnType<typeof createSharedPaymentsApi>;
+
+export interface PaymentControllerOptions {
+  api: SharedApi;
+  store: EntitlementStorage;
+  verify: LicenseVerifier;
+  openCheckout: (intent: CheckoutIntent) => Promise<VerifyResult | null>;
+  now?: () => number;
+}
+
+function newReference(): string {
+  return `SG-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+}
+
+export function createPaymentController(options: PaymentControllerOptions) {
+  const now = options.now ?? (() => Date.now());
+  const state = () => loadState(options.store, now());
+
+  return {
+    status() {
+      return entitlementStatus(state(), now(), options.verify);
+    },
+    async pay(plan: PlanSelection, email: string): Promise<string> {
+      const reference = newReference();
+      const intent = await options.api.initialize({
+        email, months: plan.months, reference,
+        kind: plan.kind === "subscription" ? "subscription" : "one-time",
+      });
+      if (!intent) return "Payment could not start";
+      const result = await options.openCheckout(intent);
+      if (!result || result.status !== "success") return "Payment not verified";
+      if (result.amountPesewas !== null && result.amountPesewas !== intent.amountPesewas) return "Amount mismatch";
+      if (!result.license) return "Payment not verified";
+      const next = await applyLicense(options.store, result.license, now(), options.verify);
+      saveState(options.store, { ...next, email });
+      return "Payment verified";
+    },
+    async restore(email: string, reference: string): Promise<string> {
+      const license = await options.api.license(email, reference);
+      if (!license) return "Restore failed";
+      const next = await applyLicense(options.store, license, now(), options.verify);
+      saveState(options.store, { ...next, email });
+      return "License restored";
+    },
+  };
+}

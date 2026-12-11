@@ -8,6 +8,7 @@ const { pathToFileURL } = require("node:url");
 const { autoUpdater } = require("electron-updater");
 const ai = require("./ai.cjs");
 const speech = require("./speech.cjs");
+const { registerPayments } = require("./payments.cjs");
 const { captureWebpage } = require("./webpage.cjs");
 const { guardSession, resolveDestination } = require("./network.cjs");
 const { safePdfName } = require("./filenames.cjs");
@@ -628,6 +629,8 @@ if (!app.requestSingleInstanceLock()) {
     ai.register(handle, (channel, payload) => win?.webContents.send(channel, payload), { confirmLocal: (url, addresses) => confirmLocalAddress(url, addresses) });
   speech.register(handle, (channel, payload) => win?.webContents.send(channel, payload));
     registerPrinting(handle, () => win);
+    registerPayments(handle, () => win);
+
 
     handle("studyguide:ready", () => {
       rendererReady = true;

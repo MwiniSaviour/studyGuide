@@ -46,6 +46,7 @@ interface StudyGuideDesktop {
   getAutoUpdateEnabled(): Promise<boolean>;
   setAutoUpdateEnabled(enabled: boolean): Promise<boolean>;
   ai: StudyGuideAi;
+  payments?: { openCheckout(url: string): Promise<{ ok: boolean }> };
 }
 
 interface AgyStatus {

@@ -4,6 +4,8 @@ import { CourseOrganizer } from "./CourseOrganizer";
 import { FolderReview } from "./CourseExplorer";
 import { folderFiles, type FolderSelection } from "./folderImport";
 import { Icon } from "./icons";
+import { PayPanel } from "./components/PayPanel";
+import { usePayments } from "./payments/usePayments";
 import { formatBytes } from "./Dialogs";
 import { useOutsideClose } from "./useOutsideClose";
 import { updateSummary } from "./updates";
@@ -415,6 +417,9 @@ export function Welcome({
   const [recentError, setRecentError] = useState("");
   const [version, setVersion] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [welcomeView, setWelcomeView] = useState<"dashboard" | "pay">("dashboard");
+  const payments = usePayments();
+  const [trialReminderClosed, setTrialReminderClosed] = useState(false);
 
   useEffect(() => {
     window.studyGuideDesktop?.getAppInfo().then(info => setVersion(info.version)).catch(() => {});
@@ -579,6 +584,18 @@ export function Welcome({
   return (
     <div className="welcome library-welcome" data-platform={window.studyGuideDesktop?.platform}>
       <div className="welcome-inner library-inner">
+        <nav className="welcome-sidebar" aria-label="Welcome sections">
+          <button className={welcomeView === "dashboard" ? "active" : ""} onClick={() => setWelcomeView("dashboard")}>Dashboard</button>
+          <button className={welcomeView === "pay" ? "active" : ""} onClick={() => setWelcomeView("pay")}>Pay</button>
+        </nav>
+        {welcomeView === "dashboard" ? (
+        <>
+        {payments.enabled && payments.trialDay >= 5 && payments.status.startsWith("Trial") && !trialReminderClosed && (
+          <div className="trial-reminder" role="status">
+            <span>Trial day {Math.min(7, payments.trialDay)}/7 · Pay to keep access.</span>
+            <button className="link" onClick={() => setTrialReminderClosed(true)}>Dismiss</button>
+          </div>
+        )}
         <header className="library-topline">
           <div className="library-brand"><img className="library-brand-mark" src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" />studyGuide / Library</div>
           <nav className="library-quick-links" aria-label="Library actions">
@@ -789,6 +806,12 @@ export function Welcome({
           <span>studyGuide · Your files stay on this device</span>
           {version && <span>studyGuide {version}{update && <UpdateLine status={update} />}</span>}
         </footer>
+        </>
+        ) : (
+          <PayPanel status={payments.status} message={payments.message} busy={payments.busy}
+            onPay={(plan, email) => void payments.pay(plan, email)} onRestore={(email, reference) => void payments.restore(email, reference)}
+            checkoutUrl={payments.checkoutUrl} onCloseCheckout={payments.closeCheckout} />
+        )}
       </div>
     </div>
   );

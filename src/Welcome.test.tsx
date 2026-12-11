@@ -66,6 +66,48 @@ const mount = async () => {
 };
 
 describe("library home page", () => {
+  it("shows dashboard and pay navigation on the welcome screen", async () => {
+    await mount();
+    const sidebar = container.querySelector(".welcome-sidebar");
+    expect(sidebar?.textContent).toContain("Dashboard");
+    expect(sidebar?.textContent).toContain("Pay");
+    expect(container.textContent).toContain("Your course library");
+  });
+
+  it("switches the welcome content to the pay panel", async () => {
+    await mount();
+    const pay = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Pay");
+    expect(pay).toBeTruthy();
+    await act(async () => { (pay as HTMLButtonElement).click(); });
+    expect(container.textContent).toContain("GH5");
+    expect(container.textContent).toContain("GH50");
+    expect(container.textContent).not.toContain("Your course library");
+  });
+
+  it("shows a trial reminder from day five", async () => {
+    localStorage.setItem("studyguide:payments-enabled", "1");
+    localStorage.setItem("studyguide:payments-key", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
+    localStorage.setItem("studyguide:entitlement", JSON.stringify({
+      trialStartedAt: Date.now() - 5 * 86_400_000, licenseToken: "", licenseHighWaterMs: 0,
+      email: "", reference: "", lastOnlineCheckAt: 0,
+    }));
+    await mount();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(container.textContent).toContain("Trial day 6/7");
+    localStorage.clear();
+  });
+
+  it("shows the live payment status when payments are configured", async () => {
+    localStorage.setItem("studyguide:payments-enabled", "1");
+    localStorage.setItem("studyguide:payments-key", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
+    await mount();
+    const pay = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Pay");
+    await act(async () => { (pay as HTMLButtonElement).click(); });
+    expect(container.textContent).not.toContain("Payments are not available yet");
+    expect(container.textContent).toContain("Trial day");
+    localStorage.clear();
+  });
+
   it("keeps the library minimal when no study data exists", async () => {
     await mount();
     expect(container.textContent).toContain("studyGuide / Library");

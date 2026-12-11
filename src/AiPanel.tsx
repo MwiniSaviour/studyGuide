@@ -15,6 +15,7 @@ import { attachmentReference, referencesFor, type AttachmentReference } from "./
 import { suggestModels } from "./phoneModels";
 import { Modal } from "./Dialogs";
 import { readSetting, writeSetting } from "./preferences";
+import { usePayments } from "./payments/usePayments";
 import { loadPdf } from "./pdf";
 import { StudyTools, type TestGenerationRequest, type TestHandoff, type TestScoreRequest } from "./StudyTools";
 import {
@@ -886,6 +887,7 @@ interface Props {
 export function AiPanel({ pdf, docId, persist, docName, context, onClearContext, imageAttachment, onClearImageAttachment, onGoToPage, onSettings, onClose, course, studyPersist, onRecognizeText, currentPage }: Props) {
 
   const ai = window.studyGuideDesktop?.ai;
+  const payments = usePayments();
   const [status, setStatus] = useState<AiStatus | null>(null);
   const mode = useSyncExternalStore(subscribeAiPreferences, savedMode);
   const webMode = useSyncExternalStore(subscribeAiPreferences, savedWebSearchMode);
@@ -2322,6 +2324,14 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
   const recommended = suggestModels((navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8);
   const placeholder = imageData ? "Ask about the attached image…" : context ? "Ask about this passage…" : "Chat with studyGuide";
 
+
+  if (payments.enabled && payments.status === "Access expired") {
+    return (
+      <aside className="ai-panel study-panel" aria-label="Course AI Study Assistant">
+        <div className="ai-card"><h3>Access expired</h3><p>Open Pay to restore or renew.</p></div>
+      </aside>
+    );
+  }
 
   return (
     <aside className="ai-panel study-panel" aria-label="Course AI Study Assistant">

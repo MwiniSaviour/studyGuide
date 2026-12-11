@@ -831,7 +831,7 @@ try {
   });
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /New tab/ }).click();
-  await docs.getByRole("tab", { name: "Library", selected: true }).waitFor();
+  await page.window.locator('iframe.document-reader[title="Library"]').waitFor();
   const scanChoosing = page.waitForEvent("filechooser");
   await page.keyboard.press("ControlOrMeta+o");
   await (await scanChoosing).setFiles(path.join(root, "scripts", "fixtures", "scanned-sample.pdf"));
@@ -966,7 +966,7 @@ try {
   const openWordDocument = async (expectedName) => {
     await page.getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("menuitem", { name: /New tab/ }).click();
-    await docs.getByRole("tab", { name: "Library", selected: true }).waitFor();
+    await page.window.locator('iframe.document-reader[title="Library"]').waitFor();
     const wordChoosing = page.waitForEvent("filechooser");
     await page.keyboard.press("ControlOrMeta+o");
     await (await wordChoosing).setFiles(docx);
@@ -1248,7 +1248,7 @@ try {
   // Cancel must keep both Recent and saved text, including text whose PDF is no longer recent.
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /New tab/ }).click();
-  await docs.getByRole("tab", { name: "Library", selected: true }).waitFor();
+  await page.window.locator('iframe.document-reader[title="Library"]').waitFor();
   await page.getByRole("button", { name: "Clear all", exact: true }).waitFor();
   const database = async (action) => page.evaluate(async (action) => {
     const db = await new Promise((resolve, reject) => {
