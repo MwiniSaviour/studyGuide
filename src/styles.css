@@ -3624,7 +3624,6 @@ html.phone .topbar-right .pomodoro { justify-self: center; }
   font-weight: 650;
   letter-spacing: 0.04em;
 }
-html.phone .topbar-left .brand { display: none; }
 html.phone .pomodoro {
   gap: 1px;
   padding: 2px;
@@ -3644,6 +3643,10 @@ html.phone .pomodoro-time {
 html.phone .pomodoro-cycle {
   font-size: 7px;
   line-height: 1;
+}
+html.phone .pomodoro button {
+  min-width: 0;
+  min-height: 26px;
 }
 html.phone .pomodoro-control {
   width: 24px;
