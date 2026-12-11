@@ -33,7 +33,7 @@
     <meta name="twitter:image" content="https://study.scalmint.com/assets/reader-close.webp" />
     <link rel="preload" href="assets/fonts/bodoni-moda-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="assets/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="assets/reader-full.webp" as="image" fetchpriority="high" />
+    <link rel="preload" href="assets/reader-full.avif" as="image" type="image/avif" fetchpriority="high" />
     <link rel="stylesheet" href="styles.css" />
     <script>document.documentElement.classList.add('js');</script>
     <script type="application/ld+json">
@@ -156,14 +156,17 @@
           <p class="hero-fine">No Git account needed.</p>
         </div>
         <figure class="hero-figure reveal">
-          <img
-            src="assets/reader-full.webp"
-            alt="Marble sculpture of a reader holding an open book"
-            width="728"
-            height="1096"
-            fetchpriority="high"
-            decoding="async"
-          />
+          <picture>
+            <source srcset="assets/reader-full.avif" type="image/avif" />
+            <img
+              src="assets/reader-full.webp"
+              alt="Marble sculpture of a reader holding an open book"
+              width="728"
+              height="1096"
+              fetchpriority="high"
+              decoding="async"
+            />
+          </picture>
           <figcaption>One place for everything you are learning.</figcaption>
         </figure>
       </section>
@@ -192,24 +195,30 @@
           <div class="showcase-viewport">
             <div class="showcase-track" data-carousel-track>
               <figure class="showcase-slide is-active" role="group" aria-roledescription="slide" aria-label="1 of 2: Course library and AI chat">
-                <img
-                  src="assets/product-courses.webp"
-                  alt="studyGuide course library beside an AI study assistant answering a question"
-                  width="1919"
-                  height="1022"
-                  loading="lazy"
-                  decoding="async"
-                />
+                <picture>
+                  <source srcset="assets/product-courses.avif" type="image/avif" />
+                  <img
+                    src="assets/product-courses.webp"
+                    alt="studyGuide course library beside an AI study assistant answering a question"
+                    width="1440"
+                    height="767"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
               </figure>
               <figure class="showcase-slide" role="group" aria-roledescription="slide" aria-label="2 of 2: Notes and image discussion" aria-hidden="true" inert>
-                <img
-                  src="assets/product-notes.webp"
-                  alt="studyGuide notes beside an AI image discussion and answer panel"
-                  width="1919"
-                  height="1020"
-                  loading="lazy"
-                  decoding="async"
-                />
+                <picture>
+                  <source srcset="assets/product-notes.avif" type="image/avif" />
+                  <img
+                    src="assets/product-notes.webp"
+                    alt="studyGuide notes beside an AI image discussion and answer panel"
+                    width="1440"
+                    height="765"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
               </figure>
             </div>
           </div>
@@ -236,32 +245,39 @@
 
       <section class="section story" id="story" data-stage="sort" data-stage-label="Journey" aria-labelledby="story-title">
         <div class="story-heading">
-          <h2 id="story-title">Two nights. One subject. A different mind.</h2>
+          <h2 id="story-title">AI that stays with the page.</h2>
+          <p class="story-lede">Less tab-hopping. No relearning tomorrow what you understood today.</p>
         </div>
         <div class="story-grid">
           <figure class="story-panel story-panel--before">
-            <img
-              src="assets/story-no-ai.webp"
-              alt="Student studying alone with textbooks and handwritten notes"
-              width="1600"
-              height="900"
-              loading="lazy"
-              decoding="async"
-            />
+            <picture>
+              <source srcset="assets/story-no-ai.avif" type="image/avif" />
+              <img
+                src="assets/story-no-ai.webp"
+                alt="Student studying alone with textbooks and handwritten notes"
+                width="1200"
+                height="675"
+                loading="lazy"
+                decoding="async"
+              />
+            </picture>
             <figcaption>
               <h3>Files, highlights, repetition.</h3>
               <p>Other tools hold your pages. You still hunt for the answer, rebuild the explanation, and hope it sticks.</p>
             </figcaption>
           </figure>
           <figure class="story-panel story-panel--after">
-            <img
-              src="assets/story-with-ai.webp"
-              alt="Student studying with studyGuide open beside handwritten notes"
-              width="1600"
-              height="900"
-              loading="lazy"
-              decoding="async"
-            />
+            <picture>
+              <source srcset="assets/story-with-ai.avif" type="image/avif" />
+              <img
+                src="assets/story-with-ai.webp"
+                alt="Student studying with studyGuide open beside handwritten notes"
+                width="1200"
+                height="675"
+                loading="lazy"
+                decoding="async"
+              />
+            </picture>
             <figcaption>
               <h3>Ask. Understand. Apply.</h3>
               <p>studyGuide keeps the source beside the answer, then turns the explanation into cards and a test.</p>
@@ -269,14 +285,17 @@
           </figure>
         </div>
         <figure class="story-journey">
-          <img
-            src="assets/story-journey.webp"
-            alt="Study journey comparing traditional study with AI-supported study"
-            width="1536"
-            height="870"
-            loading="lazy"
-            decoding="async"
-          />
+          <picture>
+            <source srcset="assets/story-journey.avif" type="image/avif" />
+            <img
+              src="assets/story-journey.webp"
+              alt="Study journey comparing traditional study with AI-supported study"
+              width="1200"
+              height="680"
+              loading="lazy"
+              decoding="async"
+            />
+          </picture>
           <figcaption>AI doesn't replace the work. It removes the dead ends.</figcaption>
         </figure>
       </section>
@@ -298,14 +317,17 @@
             </div>
           </div>
           <figure class="why-figure reveal">
-            <img
-              src="assets/woman-reading.webp"
-              alt="Marble sculpture of a woman reading a book"
-              width="335"
-              height="616"
-              loading="lazy"
-              decoding="async"
-            />
+            <picture>
+              <source srcset="assets/woman-reading.avif" type="image/avif" />
+              <img
+                src="assets/woman-reading.webp"
+                alt="Marble sculpture of a woman reading a book"
+                width="335"
+                height="616"
+                loading="lazy"
+                decoding="async"
+              />
+            </picture>
           </figure>
         </div>
       </section>
@@ -323,14 +345,17 @@
         </div>
         <div class="factory-side reveal">
           <figure class="factory-figure">
-            <img
-              src="assets/thinker-books.webp"
-              alt="Bronze sculpture of a thinker beside a stack of books"
-              width="645"
-              height="1023"
-              loading="lazy"
-              decoding="async"
-            />
+            <picture>
+              <source srcset="assets/thinker-books.avif" type="image/avif" />
+              <img
+                src="assets/thinker-books.webp"
+                alt="Bronze sculpture of a thinker beside a stack of books"
+                width="645"
+                height="1023"
+                loading="lazy"
+                decoding="async"
+              />
+            </picture>
           </figure>
           <ol class="flow-list">
             <li><span>Source</span><p>Keep the material attached to the answer.</p></li>
@@ -366,14 +391,17 @@
 
       <section class="section offline" id="offline" data-stage="ascent" data-stage-label="Ascent" aria-labelledby="offline-title">
         <figure class="offline-figure reveal">
-          <img
-            src="assets/scholar-reading.webp"
-            alt="Marble sculpture of a scholar reading a book"
-            width="882"
-            height="1305"
-            loading="lazy"
-            decoding="async"
-          />
+          <picture>
+            <source srcset="assets/scholar-reading.avif" type="image/avif" />
+            <img
+              src="assets/scholar-reading.webp"
+              alt="Marble sculpture of a scholar reading a book"
+              width="882"
+              height="1305"
+              loading="lazy"
+              decoding="async"
+            />
+          </picture>
         </figure>
         <div class="offline-copy reveal">
           <h2 id="offline-title">Offline by default.</h2>

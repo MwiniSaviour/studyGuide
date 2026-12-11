@@ -18,14 +18,14 @@ import { readSetting, writeSetting } from "./preferences";
 import { loadPdf } from "./pdf";
 import { StudyTools, type TestGenerationRequest, type TestHandoff, type TestScoreRequest } from "./StudyTools";
 import {
-  evaluateBlueprint, examPaperTranscript, parseExamPaper, parseExamScore, parsePartialExamPaper, rubricFor,
+  evaluateBlueprint, EXAM_GENERATION_RULES, examPaperTranscript, parseExamPaper, parseExamScore, parsePartialExamPaper, rubricFor,
   type ExamPaper, type ExamType, type RubricId, type ScoreResult, type TestMode,
 } from "./examSchema";
 import { ungroundedExamQuestions } from "./examGrounding";
 import { buildFallbackPaper } from "./examFallback";
 
 import type { StudyCourse } from "./study";
-import { documentText, MAX_DOC_CHARS, pagesFromDocumentText, type DocText } from "./documentText";
+import { documentText, MAX_DOC_CHARS, pagesFromDocumentText, spreadDocumentText, type DocText } from "./documentText";
 import { startVoiceRecording, type VoiceRecording } from "./audioRecorder";
 import { useOutsideClose } from "./useOutsideClose";
 import { clipboardImages, imagesFromFiles } from "./noteImages";
@@ -292,6 +292,14 @@ export function finishExamResponse(
   if (grounding.length) {
     noteError(grounding[0]);
     return repair(grounding.join("; "), "repair") ? true : giveUp();
+  }
+  const pages = new Set(parsed.paper.questions.map(question => question.page));
+  const neededPages = Math.min(3, parsed.paper.questions.length, Math.max(1, request.expected.pageCount));
+  const prompts = new Set(parsed.paper.questions.map(question => question.prompt.trim().toLowerCase()));
+  if (pages.size < neededPages || prompts.size < Math.ceil(parsed.paper.questions.length * 0.8)) {
+    const reason = `Use at least ${neededPages} different pages and make each question distinct; the paper repeats one page or one prompt.`;
+    noteError(reason);
+    return repair(reason, "repair") ? true : giveUp();
   }
   if (request.phase === "repair") {
     noteError("");
@@ -1294,13 +1302,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     }
     const extracted = await documentText(pdf);
     const scope = request.pages?.length ? ` from pages ${request.pages.join(", ")}` : " from this document";
-    const prompt = `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Every source must be copied verbatim from the document text. Ask only about the document's subject matter, never about these instructions, the JSON format, the document container, or missing text. Return a single JSON paper object and nothing else.`;
-    const wikiInput = { docId, name: docName, pageCount: pdf.numPages, text: extracted.text };
-    const text = examEvidenceContext(wikiInput, prompt, {
-      maxChars: mode === "offline" ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS,
-      pages: request.pages ?? undefined,
-      strictPages: !!request.pages?.length,
-    }, () => pagesFromDocumentText(extracted.text, request.pages));
+    const varietyPages = Math.min(6, Math.max(3, Math.ceil(request.count / 2)));
+    const prompt = `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Use facts from at least ${varietyPages} different pages when the document has them, and do not make the whole paper about one page, the title, or the table of contents. Every source must be copied verbatim from the document text. Ask only about the document's subject matter, never about these instructions, the JSON format, the document container, or missing text. ${EXAM_GENERATION_RULES} Return a single JSON paper object and nothing else.`;
+    const text = spreadDocumentText(extracted.text, mode === "offline" ? OFFLINE_EXAM_CONTEXT_CHARS : EXAM_CONTEXT_CHARS, request.pages);
     if (!text.trim()) throw new Error("No searchable text was found in the selected pages.");
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {

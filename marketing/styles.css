@@ -555,8 +555,13 @@ body[data-stage="ascent"] .rail-dot {
 }
 
 .story-heading {
-  max-width: 1180px;
+  max-width: 980px;
   margin: 0 auto clamp(56px, 8vw, 96px);
+}
+
+.story-lede {
+  max-width: 52ch;
+  margin: 24px 0 0;
 }
 
 .story-grid {
@@ -565,7 +570,7 @@ body[data-stage="ascent"] .rail-dot {
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   align-items: start;
   gap: clamp(40px, 7vw, 110px);
-  max-width: 1180px;
+  max-width: 980px;
   margin: 0 auto;
 }
 
@@ -595,10 +600,18 @@ body[data-stage="ascent"] .rail-dot {
 
 .story-panel img {
   width: 100%;
-  aspect-ratio: 16 / 9;
+  height: clamp(220px, 24vw, 340px);
   object-fit: cover;
   border-radius: 10px;
   box-shadow: 0 26px 44px rgba(21, 21, 21, 0.12);
+}
+
+.story-panel--before img {
+  object-position: 62% center;
+}
+
+.story-panel--after img {
+  object-position: 58% center;
 }
 
 .story-panel--before img {

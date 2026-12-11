@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { documentText } from "./documentText";
 import type { PDFDocumentProxy } from "./pdf";
 import { Icon } from "./icons";
+import { DrawingPad } from "./DrawingPad";
 import { playAlert, primeAudio } from "./sounds";
 import { Modal } from "./Dialogs";
 import { createPortal } from "react-dom";
@@ -350,6 +351,7 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [explainIndex, setExplainIndex] = useState<number | null>(null);
   const [hintOpen, setHintOpen] = useState(false);
+  useEffect(() => setHintOpen(false), [questionIndex]);
   const [insights, setInsights] = useState<StudyInsights | null>(null);
   const [imageAnswer, setImageAnswer] = useState<string | null>(null);
   const labels = testLabels(mode);
@@ -737,6 +739,16 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
     reader.readAsDataURL(file);
   };
 
+  const applyDrawing = (dataUrl: string | null) => {
+    if (!dataUrl) {
+      setImageAnswer(null);
+      recordAnswer(null);
+      return;
+    }
+    setImageAnswer(dataUrl);
+    recordAnswer({ dataUrl, text: typedAnswer });
+  };
+
   const canContinue = answer !== null && (typeof answer !== "string" || answer.trim().length > 0);
 
   const recordAttempt = (value: TestAttempt) => {
@@ -832,6 +844,8 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
       setQuestionIndex(index => index + 1);
       setAnswer(null);
       setImageAnswer(null);
+      setExplainIndex(null);
+      setHintOpen(false);
       return;
     }
     void finishTest();
@@ -1134,27 +1148,43 @@ export function StudyTools({ pdf, docId, docName: _docName, tab, onGoToPage, onR
                 </div>
               ) : (
                 <div className="study-written-answer">
-                  {(examQuestion.kind === "theory" || examQuestion.kind === "essay" || examQuestion.kind === "objective") && (
-                    <textarea aria-label={`Answer for question ${questionIndex + 1}`} rows={examQuestion.kind === "essay" ? 8 : 4}
-                      value={typedAnswer} placeholder="Type your answer…"
-                      onChange={event => imageAnswer
-                        ? recordAnswer({ dataUrl: imageAnswer, text: event.target.value })
-                        : recordAnswer(event.target.value)} />
-                  )}
-                  {currentNeedsImage && (
-                    <div className="study-image-answer">
-                      <label>Upload or draw an image answer
-                        <input type="file" accept="image/*" aria-label="Upload image answer"
-                          onChange={event => chooseImage(event.target.files?.[0])} />
-                      </label>
+                  {examQuestion.kind === "drawing" ? (
+                    <>
+                      <textarea aria-label={`Notes for drawing question ${questionIndex + 1}`} rows={3}
+                        value={typedAnswer} placeholder="Optional notes about your drawing…"
+                        onChange={event => imageAnswer
+                          ? recordAnswer({ dataUrl: imageAnswer, text: event.target.value })
+                          : recordAnswer(event.target.value)} />
+                      <DrawingPad value={imageAnswer} onChange={applyDrawing} />
                       {!imageScoringSupported && (
-                        <p className="study-image-notice">Image scoring needs Gemini, OpenRouter, or a custom endpoint. You can still submit a typed answer.</p>
+                        <p className="study-image-notice">Image scoring needs Gemini, OpenRouter, or a custom endpoint. You can still submit notes with your drawing.</p>
                       )}
-                      {imageAnswer && <img className="study-image-preview" src={imageAnswer} alt="Your answer" />}
-                    </div>
-                  )}
-                  {examQuestion.kind === "drawing" && !currentNeedsImage && (
-                    <p className="study-image-notice">Drawing items need Standard examination mode to accept an image.</p>
+                      {!currentNeedsImage && (
+                        <p className="study-image-notice">Drawing items need Standard examination mode to accept an image.</p>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {(examQuestion.kind === "theory" || examQuestion.kind === "essay" || examQuestion.kind === "objective") && (
+                        <textarea aria-label={`Answer for question ${questionIndex + 1}`} rows={examQuestion.kind === "essay" ? 8 : 4}
+                          value={typedAnswer} placeholder="Type your answer…"
+                          onChange={event => imageAnswer
+                            ? recordAnswer({ dataUrl: imageAnswer, text: event.target.value })
+                            : recordAnswer(event.target.value)} />
+                      )}
+                      {currentNeedsImage && (
+                        <div className="study-image-answer">
+                          <label>Upload or draw an image answer
+                            <input type="file" accept="image/*" aria-label="Upload image answer"
+                              onChange={event => chooseImage(event.target.files?.[0])} />
+                          </label>
+                          {!imageScoringSupported && (
+                            <p className="study-image-notice">Image scoring needs Gemini, OpenRouter, or a custom endpoint. You can still submit a typed answer.</p>
+                          )}
+                          {imageAnswer && <img className="study-image-preview" src={imageAnswer} alt="Your answer" />}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}

@@ -53,6 +53,10 @@ All of these files are produced by the release build and published together; `sc
 - When reviewing an outside pull request, check for a duplicate open pull request or issue first, then whether it fixes
   one problem, has the approval it needs (see CONTRIBUTING.md), and shows evidence on the platforms it touches.
 
+## Committing
+
+Commit after every completed task. Do not leave finished work uncommitted between tasks or sessions. Stage only the files belonging to that task and write a concise message describing the user-visible change. Push only when asked.
+
 ## Code style
 
 Match the surrounding code: comments explain why, not what; user-facing text is plain and short. Run

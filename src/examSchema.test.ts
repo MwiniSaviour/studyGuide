@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  EXAM_GENERATION_RULES,
   evaluateBlueprint,
   examPaperTranscript,
+  isDrawingPrompt,
   isExamQuestionKind,
   isExamType,
   isTestMode,
@@ -145,6 +147,46 @@ describe("parseExamPaper", () => {
     for (const [raw, expected, pattern] of invalid) {
       expect(parseExamPaper(raw, expected)).toMatchObject({ ok: false, error: expect.stringMatching(pattern) });
     }
+  });
+
+  it("tells the model that drawing tasks cannot be multiple choice", () => {
+    expect(EXAM_GENERATION_RULES).toMatch(/draw|sketch|construct/i);
+    expect(EXAM_GENERATION_RULES).toMatch(/not .*mcq|never .*mcq/i);
+  });
+
+  it("recognises drawing tasks without treating diagram-identification questions as drawings", () => {
+    expect(isDrawingPrompt("Draw a logic diagram of a 4-bit ring counter using D flip-flops.")).toBe(true);
+    expect(isDrawingPrompt("Sketch the arrangement of the parts on page 4.")).toBe(true);
+    expect(isDrawingPrompt("Which diagram shows a 4-bit ring counter?")).toBe(false);
+  });
+
+  it("converts a drawing task mislabelled as MCQ into an image-answer drawing item", () => {
+    const raw = paper([
+      question("objective", 1, 1),
+      question("theory", 2, 10),
+      question("mcq", 3, 20, {
+        prompt: "Draw a logic diagram of a 4-bit ring counter using D flip-flops.",
+      }),
+    ], { examType: "standard", mode: "exam" });
+    const parsed = parseExamPaper(raw, expectedStandard);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.paper.questions[2]).toMatchObject({
+      kind: "drawing",
+      section: "practical",
+      rubricId: "drawing-general",
+      imageAnswer: true,
+    });
+    expect(parsed.paper.questions[2].options).toBeUndefined();
+    expect(parsed.paper.questions[2].correctIndex).toBeUndefined();
+    expect(parsed.paper.reviewNotes.join(" ")).toMatch(/drawing/i);
+  });
+
+  it("rejects a drawing task mislabelled as MCQ when the paper cannot include drawings", () => {
+    const raw = paper([question("mcq", 1, 1, {
+      prompt: "Draw a logic diagram of a 4-bit ring counter using D flip-flops.",
+    })]);
+    expect(parseExamPaper(raw, expectedQuiz)).toMatchObject({ ok: false, error: expect.stringMatching(/drawing/i) });
   });
 
   it("derives an objective answer from the explanation when the model omits it", () => {

@@ -83,6 +83,44 @@ const KINDS: QuestionKind[] = ["mcq", "truefalse", "objective", "theory", "essay
 const BLOOMS: BloomLevel[] = ["remember", "understand", "apply", "analyse", "evaluate", "create"];
 const SECTIONS: Section[] = ["objective", "theory", "practical"];
 const TRANSCRIPT_SUFFIX = "\n[truncated]";
+export const EXAM_GENERATION_RULES = "If a prompt asks the learner to draw, sketch, construct, label a diagram, or produce a figure, the question must use kind \"drawing\" with imageAnswer true and a drawing rubric, never \"mcq\".";
+
+const DRAWING_TASK_START = /^\s*(?:draw|sketch|construct|illustrate|diagram|produce|make|create|plot|graph|design|label)\b/i;
+const DRAWING_TASK_INLINE = /\b(?:draw|sketch|construct|illustrate)\s+(?:a|an|the|this|that)\b/i;
+const LABELLED_DIAGRAM = /\b(?:labelled|labeled)\s+(?:diagram|drawing|sketch|figure)\b/i;
+
+export function isDrawingPrompt(prompt: string): boolean {
+  const value = String(prompt ?? "").trim();
+  return DRAWING_TASK_START.test(value) || DRAWING_TASK_INLINE.test(value) || LABELLED_DIAGRAM.test(value);
+}
+
+function reconcileDrawingPrompt(
+  question: Omit<ExamQuestion, "id">,
+  mode: TestMode,
+  examType: ExamType,
+): { question: Omit<ExamQuestion, "id">; note?: string; error?: string } {
+  if (!isDrawingPrompt(question.prompt) || question.kind === "drawing") return { question };
+  if (!allowedKindsFor(mode, examType).includes("drawing")) {
+    return { question, error: `${blueprints[blueprintKeyFor(mode, examType)].label} cannot include drawing questions.` };
+  }
+  const { options, correctIndex, correctBoolean, answer, criteria, ...rest } = question;
+  void options;
+  void correctIndex;
+  void correctBoolean;
+  void answer;
+  void criteria;
+  return {
+    question: {
+      ...rest,
+      kind: "drawing",
+      section: "practical",
+      marks: Math.max(20, question.marks),
+      rubricId: "drawing-general",
+      imageAnswer: true,
+    },
+    note: `Converted a drawing task from ${question.kind} to a drawing item.`,
+  };
+}
 
 const LIMITS = {
   title: 120,
@@ -423,13 +461,14 @@ export function parsePartialExamPaper(
     if (depth !== 0 || objectStart < 0) continue;
     try {
       const parsed = parseQuestion(JSON.parse(raw.slice(objectStart, index + 1)), questions.length, expected.pageCount);
-      if (parsed.ok && !allowedKindsFor(expected.mode, expected.examType).includes(parsed.question.kind)) continue;
-      if (parsed.ok) {
-        const prompt = normalize(parsed.question.prompt);
-        if (!prompts.has(prompt)) {
-          prompts.add(prompt);
-          questions.push({ id: `question-${questions.length + 1}`, ...parsed.question });
-        }
+      if (!parsed.ok) continue;
+      const reconciled = reconcileDrawingPrompt(parsed.question, expected.mode, expected.examType);
+      if (!reconciled.question || reconciled.error) continue;
+      if (!allowedKindsFor(expected.mode, expected.examType).includes(reconciled.question.kind)) continue;
+      const prompt = normalize(reconciled.question.prompt);
+      if (!prompts.has(prompt)) {
+        prompts.add(prompt);
+        questions.push({ id: `question-${questions.length + 1}`, ...reconciled.question });
       }
     } catch {}
     objectStart = -1;
@@ -492,13 +531,16 @@ export function parseExamPaper(
     const parsed = parseQuestion(rawQuestion, index, expected.pageCount);
     if (!parsed.ok) return fail(parsed.error);
     reviewNotes.push(...parsed.warnings);
-    const prompt = normalize(parsed.question.prompt);
+    const reconciled = reconcileDrawingPrompt(parsed.question, mode, examType);
+    if (reconciled.error) return fail(reconciled.error);
+    if (reconciled.note) reviewNotes.push(`Question ${index + 1}: ${reconciled.note}`.slice(0, LIMITS.note));
+    const prompt = normalize(reconciled.question.prompt);
     if (prompts.has(prompt)) reviewNotes.push(`Question ${index + 1} repeats an earlier prompt.`.slice(0, LIMITS.note));
-    const keyText = answerKey(parsed.question);
+    const keyText = answerKey(reconciled.question);
     if (keyText && keys.has(keyText)) reviewNotes.push(`Question ${index + 1} repeats an earlier answer.`.slice(0, LIMITS.note));
     prompts.add(prompt);
     if (keyText) keys.add(keyText);
-    questions.push({ id: `question-${questions.length + 1}`, ...parsed.question });
+    questions.push({ id: `question-${questions.length + 1}`, ...reconciled.question });
   }
   if (questions.length === 0) return fail("No questions in the response.");
 

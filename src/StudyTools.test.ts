@@ -507,6 +507,21 @@ describe("Test surface", () => {
     expect(onContinueInAskAI.mock.calls[0][0].transcript).toContain("[Test paper: Practice quiz");
   });
 
+  it("shows the next question's own clue", async () => {
+    const first = { ...mcq, hint: "Focus on the term on page 1." };
+    const second = { ...objective, hint: "Focus on the process on page 3." };
+    await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([first, second]) });
+    await click(button("Start quiz"));
+    await click(button("Hint"));
+    expect(container.textContent).toContain("Focus on the term on page 1.");
+    await click(button("Alpha"));
+    await click(button("Next question"));
+    await settle();
+    await click(button("Hint"));
+    expect(container.textContent).toContain("Focus on the process on page 3.");
+    expect(container.textContent).not.toContain("Focus on the term on page 1.");
+  });
+
   it("closes the hint when the next question appears", async () => {
     await mounting({ tab: "quiz", id: 1 }, { paper: paperFor([mcq, objective]) });
     await click(button("Start quiz"));
@@ -582,6 +597,34 @@ describe("Test surface", () => {
     expect(button("End")?.getAttribute("aria-label")).toBe("End");
     expect(button("Cancel")?.getAttribute("aria-label")).toBe("Cancel");
     expect(container.querySelector(".study-test-title")?.textContent).toBeTruthy();
+  });
+
+  it("offers a drawing canvas and paper-upload option for drawing questions", async () => {
+    const drawing: ExamQuestion = {
+      id: "question-drawing",
+      kind: "drawing",
+      section: "practical",
+      prompt: "Draw a logic diagram of a 4-bit ring counter using D flip-flops.",
+      page: 1,
+      source: "The passage describes the ring counter.",
+      marks: 20,
+      explanation: "A correct diagram shows four D flip-flops connected in a ring.",
+      rubricId: "drawing-general",
+      imageAnswer: true,
+    };
+    const examPaper = {
+      ...paperFor([drawing]),
+      mode: "exam" as const,
+      examType: "standard" as const,
+      blueprint: { objective: 0, theory: 0, practical: 1 },
+      totalMarks: 20,
+    };
+    await mounting({ tab: "exam", id: 1 }, { paper: examPaper });
+    await settle();
+    await click(button("Start examination"));
+    expect(container.querySelector('canvas[aria-label="Drawing answer canvas"]')).toBeTruthy();
+    expect(container.querySelector('input[aria-label="Upload drawing image"]')).toBeTruthy();
+    expect(button("Clear drawing")).toBeTruthy();
   });
 
   it("End scores and records the attempt, then opens review", async () => {
