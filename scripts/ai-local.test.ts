@@ -10,6 +10,7 @@ const catalog = require("../electron/model-catalog.cjs");
 const downloader = require("../electron/runtime-download.cjs");
 const local = require("../electron/local-runtime.cjs");
 const runtimeManager = require("../electron/runtime-manager.cjs");
+const promptBuilder = require("../electron/ai-prompt.cjs");
 
 const request = (overrides: Record<string, unknown> = {}) => ({
   id: "answer-1",
@@ -160,6 +161,35 @@ describe("local context budgets", () => {
     expect(text.length).toBeLessThan(50_000);
     expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
     expect(local.estimateTokens(body.messages) + body.max_tokens).toBeLessThanOrEqual(4096);
+  });
+
+  it("reports when the fixed prompt cannot fit the runtime context", () => {
+    const format = { kind: "exam", mode: "standard", examType: "standard", count: 3 };
+    const document = { name: "notes.pdf", text: "[Page 1]\nHello.\n\n", truncated: false, recognized: false, responseFormat: format };
+    const planned = local.planLocalRequest("m", document, [{ role: "user", content: "Generate" }], 1024, 4096);
+    expect(planned.fits).toBe(false);
+    expect(planned.promptTokens).toBeGreaterThan(400);
+    expect(planned.promptTokens + planned.max_tokens).toBeGreaterThan(planned.contextTokens - 128);
+  });
+
+  it("uses a compact exam prompt with clue guidance for local models", () => {
+    const format = { kind: "exam", mode: "standard", examType: "standard", count: 3 };
+    const full = promptBuilder.examInstructionsFor(format);
+    const compact = promptBuilder.examInstructionsFor(format, undefined, true);
+    expect(compact.length).toBeLessThan(full.length / 2);
+    expect(compact).toContain("hint");
+    expect(compact).toContain("without the answer");
+  });
+
+  it("warns before sending a local request that cannot fit free memory", () => {
+    expect(ai.localCapacityError({ bytes: 0, contextTokens: 8192 })).toBe("");
+    expect(ai.localCapacityError({ bytes: 10 * 1024 ** 3, contextTokens: 8192 })).toMatch(/Not enough free memory/);
+  });
+
+  it("turns an exceed-context response into actionable guidance", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ error: { code: 400, type: "exceed_context_size_error", message: "request exceeds the available context size" } }), { status: 400 }));
+    const runtime = local.createLocalRuntime({ fetch, endpoints: [{ kind: "ollama", baseUrl: "http://127.0.0.1:11434" }] });
+    await expect(ask(runtime, { contextTokens: 2048, maxOutputTokens: 1024 })).rejects.toThrow(/larger than this model's context window/);
   });
 });
 

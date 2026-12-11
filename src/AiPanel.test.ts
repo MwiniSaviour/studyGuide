@@ -28,6 +28,7 @@ import {
   documentText,
   documentTextForTurn,
   examEvidenceContext,
+  examContextTokensFor,
   examOutputTokens,
   examResponseFormat,
   groundedPartialPaper,
@@ -914,9 +915,13 @@ describe("renderer helper transitions", () => {
     expect(cloudModelFor("agy", "", [], [{ id: "claude-sonnet" }])).toBe("claude-sonnet");
   });
 
-  it("uses the offline model's real context window", () => {
+  it("uses the offline runtime's real context window", () => {
     expect(offlineContextTokensForAsk(null)).toBe(4096);
     expect(offlineContextTokensForAsk({ model: { contextTokens: 8192 } } as never)).toBe(8192);
+    expect(offlineContextTokensForAsk({ model: { contextTokens: 8192 }, runtime: { contextTokens: 2048 } } as never)).toBe(2048);
+    expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "bundled")).toBe(2048);
+    expect(examContextTokensFor(null, "bundled")).toBe(8192);
+    expect(examContextTokensFor({ runtime: { contextTokens: 2048 } } as never, "ollama")).toBe(8192);
   });
 
   it("keeps a page-only image context in history and only keeps the newest context", () => {

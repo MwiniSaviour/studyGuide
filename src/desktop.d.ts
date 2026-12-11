@@ -97,7 +97,7 @@ interface OfflineRuntimeStatus {
   modelState: "missing" | "ready" | "damaged" | "idle" | "downloading" | "resuming" | "verifying" | "error";
   partialBytes?: number;
   runtimeError?: string;
-  runtime: { state: string; baseUrl: string; token: string; modelPath: string; error: string };
+  runtime: { state: string; baseUrl: string; token: string; modelPath: string; contextTokens?: number; error: string };
 }
 
 interface ReadingActionResult { ok: boolean; error?: string }
@@ -179,6 +179,8 @@ interface StudyGuideAi {
     image?: string; document: { name: string; text: string; truncated: boolean; recognized: boolean;
       /** A bounded, already-ranked evidence pack: providers must not discard or reselect its passages. */
       contextPack?: boolean;
+      /** Use the short local-model instruction set to fit small context windows. */
+      localCompact?: boolean;
       /** Study activity requested by the renderer; removed from the reference text by the prompt builder. */
       responseFormat?:
         | { kind: "test" | "fill" | "definitions" | "mindmap" | "puzzle"; count: number }

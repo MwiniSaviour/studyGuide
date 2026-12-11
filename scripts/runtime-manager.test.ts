@@ -52,7 +52,7 @@ describe("bundled llama-server runtime", () => {
       retryDelayMs: 1,
     });
     await manager.ensureStarted();
-    expect(manager.status()).toMatchObject({ state: "ready", baseUrl: "http://127.0.0.1:43123", token: "token-1" });
+    expect(manager.status()).toMatchObject({ state: "ready", baseUrl: "http://127.0.0.1:43123", token: "token-1", contextTokens: 4096 });
     expect(spawn).toHaveBeenCalledTimes(1);
     expect(spawn.mock.calls[0][1]).toEqual(expect.arrayContaining(["--port", "43123", "--api-key", "token-1"]));
     await manager.stop();

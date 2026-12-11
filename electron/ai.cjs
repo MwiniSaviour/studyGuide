@@ -596,6 +596,7 @@ function validRequest(req) {
       && (req.webSearch.query === undefined || (typeof req.webSearch.query === "string" && req.webSearch.query.length <= 500))))
     && typeof req.document?.name === "string" && typeof req.document.text === "string" && typeof req.document.truncated === "boolean" && typeof req.document.recognized === "boolean"
     && (req.document.contextPack === undefined || typeof req.document.contextPack === "boolean")
+    && (req.document.localCompact === undefined || typeof req.document.localCompact === "boolean")
     && (req.document.responseFormat === undefined || validResponseFormat(req.document.responseFormat))
     && Array.isArray(req.messages) && req.messages.length > 0 && req.messages.length < 200
     && req.messages.every((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string"
@@ -628,6 +629,7 @@ function publicOfflineStatus({ totalRamBytes, model, status, runtime, phase = ""
       state: current.state ?? "stopped",
       baseUrl: current.baseUrl ?? "",
       modelPath: current.modelPath ?? "",
+      contextTokens: current.contextTokens ?? model?.contextTokens ?? 4096,
       error: current.error ?? "",
     },
   };
@@ -653,6 +655,17 @@ function createSelectionStore({ read, write, catalog = modelCatalog }) {
 
 function needsOfflineRuntimeRestart({ runtime, runtimeModel, runtimeBinary, runtimeContext, modelPath, binaryPath, contextTokens }) {
   return !runtime || runtimeModel !== modelPath || runtimeBinary !== binaryPath || runtimeContext !== contextTokens;
+}
+
+function localCapacityError({ bytes = 0, contextTokens = 4096 }) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  const kvBytes = 2 * 32 * 8 * 128 * contextTokens;
+  const needed = bytes + 500_000_000 + kvBytes;
+  const available = os.freemem();
+  if (available >= needed) return "";
+  const needMb = Math.ceil(needed / 1024 / 1024);
+  const haveMb = Math.floor(available / 1024 / 1024);
+  return `Not enough free memory for this local model: about ${needMb} MB is needed and ${haveMb} MB is available. Close other apps, narrow the request, or use a smaller model.`;
 }
 
 function offlineProgress(id, progress) {
@@ -748,12 +761,19 @@ function register(handle, send, { confirmLocal } = {}) {
     if (status.state !== "ready") throw new Error("The offline model is not installed yet.");
     try {
       const binary = await resolveOfflineBinary({ resourcesPath: offlineResources, userData: offlineUserData, fetch: localFetch });
-      const contextTokens = localBudget({
+      const availableBytes = os.freemem();
+      const budget = localBudget({
         model: model.id,
         bytes: model.sizeBytes,
         contextTokens: model.contextTokens,
-        availableBytes: os.freemem(),
-      }).contextTokens;
+        availableBytes,
+      });
+      if (!budget.ok) {
+        const needMb = Math.ceil(budget.totalBytes / 1024 / 1024);
+        const haveMb = Math.floor(availableBytes / 1024 / 1024);
+        throw new Error(`Not enough free memory for ${model.name}: about ${needMb} MB is needed and ${haveMb} MB is available. Close other apps or choose a smaller model.`);
+      }
+      const contextTokens = budget.contextTokens;
       if (needsOfflineRuntimeRestart({ runtime: !!offlineRuntime, runtimeModel: offlineRuntimeModel,
         runtimeBinary: offlineRuntimeBinary, runtimeContext: offlineRuntimeContext, modelPath: status.path,
         binaryPath: binary.path, contextTokens })) {
@@ -1009,8 +1029,13 @@ function register(handle, send, { confirmLocal } = {}) {
     active.set(req.id, controller);
     const emit = (text) => send("studyguide:ai-event", { id: req.id, type: "delta", text });
     const selected = { chatgpt: askChatGPT, claude: askClaude, agy: agy.ask, gemini: gemini.ask, openrouter: openRouter.ask, custom: customEndpoint.ask,
-      local: (input, emit, signal) => local.ask({ baseUrl: req.baseUrl, model: input.model, bytes: req.bytes, document: input.document,
-        messages: input.messages, contextTokens: input.contextTokens, maxOutputTokens: input.maxOutputTokens }, emit, signal),
+      local: (input, emit, signal) => {
+        const capacity = localCapacityError({ bytes: req.bytes, contextTokens: input.contextTokens });
+        if (capacity) throw new Error(capacity);
+        return local.ask({ baseUrl: req.baseUrl, model: input.model,
+bytes: req.bytes, document: input.document,
+        messages: input.messages, contextTokens: input.contextTokens, maxOutputTokens: input.maxOutputTokens }, emit, signal);
+      },
       bundled: async (input, emit, signal) => {
         const runtime = await ensureOfflineRuntime(input.model);
         const model = runtime.source === "ollama" ? runtime.model : (input.model || runtime.model);
@@ -1033,6 +1058,7 @@ function register(handle, send, { confirmLocal } = {}) {
       let document = { name, text, truncated, recognized };
       if (req.document.contextPack !== undefined) document.contextPack = req.document.contextPack;
       if (req.document.responseFormat !== undefined) document.responseFormat = req.document.responseFormat;
+      if (req.document.localCompact !== undefined) document.localCompact = req.document.localCompact;
       let native = false;
       if (mode === "endpoint") {
         const query = String(req.webSearch?.query ?? messages.at(-1)?.content ?? "").slice(0, 500);
@@ -1062,4 +1088,5 @@ function register(handle, send, { confirmLocal } = {}) {
 
 module.exports = { register, validRequest, validVisionRequest, canAskWithImage, IMAGE_UNSUPPORTED,
   publicOfflineStatus, offlineProgress, runtimeTokenFor, createOfflineDownloadQueue,
-  resolveOfflineBinary, selectFallbackOllama, resolveOfflineModel, createSelectionStore, needsOfflineRuntimeRestart };
+    resolveOfflineBinary, selectFallbackOllama, resolveOfflineModel, createSelectionStore, 
+needsOfflineRuntimeRestart, localCapacityError  };

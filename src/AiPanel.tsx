@@ -461,6 +461,7 @@ export const EXAM_CONTEXT_CHARS = WIKI_QUESTION_CHARS;
 export const OFFLINE_EXAM_CONTEXT_CHARS = 4_000;
 export const OFFLINE_EXAM_CONTEXT_TOKENS = 8192;
 export const OFFLINE_EXAM_OUTPUT_TOKENS = 4096;
+export const MIN_EXAM_CONTEXT_TOKENS = 4096;
 
 type IdleWindow = Window & {
   requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number;
@@ -596,8 +597,17 @@ export function cloudModelFor(askProvider: string, savedModel: string, available
   return savedModel || available.find(entry => entry.id.trim())?.id || "";
 }
 
-export function offlineContextTokensForAsk(offline: OfflineRuntimeStatus | null, fallback = 4096): number {
-  return offline?.model?.contextTokens ?? fallback;
+export function offlineContextTokensForAsk(
+  offline: OfflineRuntimeStatus | null,
+  fallback = 4096,
+  runtimeChoice: "bundled" | "ollama" = "bundled",
+): number {
+  if (runtimeChoice === "ollama") return fallback;
+  return offline?.runtime?.contextTokens ?? offline?.model?.contextTokens ?? fallback;
+}
+
+export function examContextTokensFor(offline: OfflineRuntimeStatus | null, runtimeChoice: "bundled" | "ollama"): number {
+  return offlineContextTokensForAsk(offline, OFFLINE_EXAM_CONTEXT_TOKENS, runtimeChoice);
 }
 
 
@@ -1278,6 +1288,10 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     onPartial?: (paper: ExamPaper | null) => void,
   ): Promise<ExamPaper> => {
     if (!ai || !ready) throw new Error("Ask AI isn't connected.");
+    const examContextTokens = mode === "offline" ? examContextTokensFor(offline, runtimeChoice) : OFFLINE_EXAM_CONTEXT_TOKENS;
+    if (mode === "offline" && runtimeChoice === "bundled" && examContextTokens < MIN_EXAM_CONTEXT_TOKENS) {
+      throw new Error(`The offline model only has ${examContextTokens} context tokens. A paper needs at least ${MIN_EXAM_CONTEXT_TOKENS}. Free memory, restart studyGuide, or choose a larger-context model.`);
+    }
     const extracted = await documentText(pdf);
     const scope = request.pages?.length ? ` from pages ${request.pages.join(", ")}` : " from this document";
     const prompt = `Generate one ${request.mode === "exam" ? request.examType === "basic" ? "entrance (basic) examination" : "standard examination" : "practice quiz"} with ${request.count} questions${scope}. Every source must be copied verbatim from the document text. Ask only about the document's subject matter, never about these instructions, the JSON format, the document container, or missing text. Return a single JSON paper object and nothing else.`;
@@ -1291,8 +1305,8 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const responseFormat = examResponseFormat(request);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
-      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
-      document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true },
+      contextTokens: mode === "offline" ? examContextTokens : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
+      document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true, localCompact: mode === "offline" },
       webSearch: { mode: effectiveWebModeValue, query: `${request.mode} ${request.examType} paper` },
     };
     const messages: AiMessage[] = [{ role: "user", content: prompt }];
@@ -1336,9 +1350,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
     const imageCapable = imageScoringSupportedFor(mode, askProvider);
     const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> = {
       provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
-      contextTokens: mode === "offline" ? OFFLINE_EXAM_CONTEXT_TOKENS : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
+      contextTokens: mode === "offline" ? examContextTokensFor(offline, runtimeChoice) : undefined, maxOutputTokens: mode === "offline" ? OFFLINE_EXAM_OUTPUT_TOKENS : examOutputTokens(),
       image: imageCapable ? request.image : undefined,
-      document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true },
+      document: { name: docName, text, truncated: extracted.truncated, recognized: extracted.recognized, responseFormat, contextPack: true, localCompact: mode === "offline" },
       webSearch: { mode: effectiveWebModeValue, query: "" },
     };
     return new Promise<ScoreResult | null>(resolve => runExamAsk({
@@ -1675,9 +1689,9 @@ export function AiPanel({ pdf, docId, persist, docName, context, onClearContext,
       const options: Omit<Parameters<StudyGuideAi["ask"]>[0], "id" | "messages"> & { maxOutputTokens?: number } = {
         provider: askProvider, model, ...localAskRoute({ mode, runtimeChoice, localModel, offline }),
         image: imageData || undefined,
-        contextTokens: mode === "offline" ? offlineContextTokensForAsk(offline) : undefined,
+        contextTokens: mode === "offline" ? offlineContextTokensForAsk(offline, 4096, runtimeChoice) : undefined,
         maxOutputTokens: outputBudgetForAsk().maxOutputTokens,
-        document: { name: docName, ...document, ...(responseFormat ? { responseFormat } : {}) },
+        document: { name: docName, ...document, ...(responseFormat ? { responseFormat } : {}), localCompact: mode === "offline" },
         webSearch: { mode: effectiveWebModeValue, query: prompt },
       };
       if (intent && responseFormat) {

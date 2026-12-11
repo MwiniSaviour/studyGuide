@@ -15,6 +15,13 @@ const HEAD_DIM = 128;
 const STOPWORDS = new Set(["the", "a", "an", "and", "or", "of", "for", "on", "in", "to", "is", "are", "what", "does", "do", "how", "why", "with", "about", "this", "that", "it", "as", "by"]);
 const VISION_INSTRUCTIONS = "Describe this page's charts, figures, tables and layout in at most 200 characters. Say 'Mostly text' when there is little to describe. Never invent content.";
 
+function friendlyLocalError(status, detail) {
+  if (/exceed_context_size_error|exceeds the available context size/i.test(detail)) {
+    return new Error("The document and prompt are larger than this model's context window. Narrow the page range, ask a shorter question, free memory, or use a larger-context model.");
+  }
+  return new Error(`The local runtime returned HTTP ${status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}.`);
+}
+
 function isLoopback(baseUrl) {
   if (typeof baseUrl !== "string" || baseUrl.length > 512) return false;
   let url;
@@ -164,14 +171,22 @@ function planLocalRequest(model, document, messages, contextTokens, maxOutputTok
     return chatMessages(model, source, kept, maxOutputTokens);
   };
   let planned = build();
-  let room = window - estimateTokens(planned) - OUTPUT_SAFETY_TOKENS;
+  let promptTokens = estimateTokens(planned);
+  let room = window - promptTokens - OUTPUT_SAFETY_TOKENS;
   while (room < MIN_OUTPUT_TOKENS && (kept.length > 1 || docChars > MIN_DOC_CHARS)) {
     if (kept.length > 1) kept = kept.slice(1);
     else docChars = Math.max(MIN_DOC_CHARS, Math.floor(docChars / 2));
     planned = build();
-    room = window - estimateTokens(planned) - OUTPUT_SAFETY_TOKENS;
+    promptTokens = estimateTokens(planned);
+    room = window - promptTokens - OUTPUT_SAFETY_TOKENS;
   }
-  return { messages: planned, max_tokens: Math.max(MIN_OUTPUT_TOKENS, Math.min(limit, room)) };
+  return {
+    messages: planned,
+    max_tokens: Math.max(MIN_OUTPUT_TOKENS, Math.min(limit, room)),
+    fits: room >= MIN_OUTPUT_TOKENS,
+    promptTokens,
+    contextTokens: window,
+  };
 }
 
 function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
@@ -222,6 +237,9 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       if (typeof model !== "string" || !model.trim()) throw new Error("Choose a local model first.");
       await makeRoom(baseUrl, model);
       const planned = planLocalRequest(model, document, messages, contextTokens, maxOutputTokens);
+      if (!planned.fits) {
+        throw new Error(`The local request needs about ${planned.promptTokens + MIN_OUTPUT_TOKENS} context tokens, but this model only has ${planned.contextTokens}. Free memory, use a larger-context model, or narrow the question.`);
+      }
       const endpoint = allowed.find(entry => entry.baseUrl === new URL(baseUrl).origin);
       const body = JSON.stringify({ model, stream: true, max_tokens: planned.max_tokens, messages: planned.messages,
         ...(endpoint?.kind !== "llama-server" ? { options: { num_ctx: contextTokens } } : {}) });
@@ -241,7 +259,7 @@ function createLocalRuntime({ fetch: fetchImpl, endpoints = [] }) {
       });
       if (!response.ok) {
         const detail = await response.text().catch(() => "");
-        throw new Error(`The local runtime returned HTTP ${response.status}${detail ? `: ${detail.slice(0, 180).trim()}` : ""}.`);
+        throw friendlyLocalError(response.status, detail);
       }
       try { await readAnswer("Local model", response, emit); }
       catch (error) { throw outputLimitError("Local model", error); }

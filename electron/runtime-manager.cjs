@@ -180,7 +180,7 @@ function createRuntimeManager({
     stop,
     touch() { if (state === "ready") scheduleIdle(); },
     status() {
-      return { state, baseUrl: state === "ready" ? baseUrl : "", token: sessionToken, modelPath, error };
+      return { state, baseUrl: state === "ready" ? baseUrl : "", token: sessionToken, modelPath, error, contextTokens };
     },
   };
 }
