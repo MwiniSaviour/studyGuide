@@ -1648,9 +1648,53 @@ kbd {
     var(--bg);
 }
 .library-inner {
+  position: relative;
   width: min(1120px, 100%);
   max-width: none;
-  padding: 28px clamp(22px, 5vw, 64px) 48px;
+  padding: 28px clamp(22px, 5vw, 64px) 48px clamp(130px, 15vw, 190px);
+}
+.welcome-sidebar {
+  position: absolute;
+  left: clamp(16px, 3vw, 42px);
+  top: 28px;
+  display: flex;
+  width: 100px;
+  flex-direction: column;
+  gap: 8px;
+}
+.welcome-sidebar button {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-3);
+  border-radius: 10px;
+  min-height: 42px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.welcome-sidebar button.active { border-color: var(--accent); color: var(--text); }
+.pay-panel { display: grid; gap: 18px; }
+.pay-panel-head h1 { margin: 6px 0 0; font-size: clamp(28px, 4vw, 44px); }
+.pay-card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 18px; display: grid; gap: 12px; }
+.pay-plans { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pay-plan { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-2); padding: 14px; display: flex; align-items: baseline; justify-content: space-between; color: var(--text); }
+.pay-plan.recommended { border-color: var(--accent); }
+.pay-plan strong, .pay-row strong { font-size: 14px; }
+.pay-plan span { color: var(--accent-text); }
+.pay-field { display: grid; gap: 5px; color: var(--text-3); font-size: 11px; }
+.pay-field input { border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); border-radius: 8px; padding: 8px 10px; font: inherit; }
+.pay-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pay-primary, .pay-secondary { border-radius: 8px; min-height: 36px; padding: 0 14px; font-size: 12px; font-weight: 650; }
+.pay-primary { background: var(--accent); color: var(--on-accent, #fff); }
+.pay-secondary { border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); }
+.pay-message { color: var(--text-3); font-size: 11px; }
+@media (max-width: 760px) {
+  .library-inner { padding: 86px 14px 30px; }
+  .welcome-sidebar { position: relative; left: auto; top: auto; width: 100%; flex-direction: row; }
+  .welcome-sidebar button { flex: 1; }
+  .pay-plans { grid-template-columns: 1fr; }
 }
 .library-topline,
 .library-brand,
@@ -3596,11 +3640,18 @@ html.phone .topbar-left .brand { display: none; }
   width: 48px;
   height: 48px;
   margin: 2px;
-  background: var(--surface);
-  color: var(--text);
+  background: #efe9df;
+  color: #1c1b19;
   border-color: var(--line-strong);
   opacity: 1;
   cursor: grabbing;
+}
+.phone-tools-dock.open .phone-tools-handle svg {
+  stroke-width: 2.2;
+}
+.app[data-night] .phone-tools-dock.open .phone-tools-handle {
+  background: var(--surface);
+  color: var(--text);
 }
 .phone-tools-fan {
   position: absolute;
@@ -3613,34 +3664,39 @@ html.phone .topbar-left .brand { display: none; }
 .phone-tools-fan::before {
   content: "";
   position: absolute;
-  left: -112px;
-  top: -112px;
-  width: 224px;
-  height: 224px;
+  left: -132px;
+  top: -132px;
+  width: 264px;
+  height: 264px;
   border-radius: 50%;
-  background: repeating-conic-gradient(from 0deg,
-    color-mix(in srgb, var(--surface) 88%, var(--text)) 0deg 27deg,
-    transparent 27deg 30deg);
+  background:
+    conic-gradient(from 0deg,
+      transparent 0deg var(--active-start),
+      #efe9df var(--active-start) var(--active-end),
+      transparent var(--active-end) 360deg),
+    repeating-conic-gradient(from 0deg,
+      color-mix(in srgb, var(--surface) 88%, var(--text)) 0deg 28.5deg,
+      transparent 28.5deg 30deg);
   clip-path: inset(0 0 50% 0);
-  -webkit-mask-image: radial-gradient(circle, transparent 0 34px, #000 35px);
-  mask-image: radial-gradient(circle, transparent 0 34px, #000 35px);
+  -webkit-mask-image: radial-gradient(circle, transparent 0 40px, #000 41px);
+  mask-image: radial-gradient(circle, transparent 0 40px, #000 41px);
   filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.28));
 }
 .phone-tools-fan button {
   position: absolute;
-  width: 66px;
-  height: 66px;
+  width: 68px;
+  height: 68px;
   display: grid;
   place-items: center;
   border: 0;
+  border-radius: 12px;
   background: transparent;
   color: var(--text-2);
   pointer-events: auto;
-  clip-path: polygon(36% 0, 64% 0, 100% 100%, 0 100%);
-  transform: translate(-50%, -50%) rotate(var(--rot));
+  transform: translate(-50%, -50%);
 }
 .phone-tools-fan button.on {
-  background: #efe9df;
+  background: transparent;
   color: #1c1b19;
 }
 .phone-tools-fan-content {
@@ -3648,7 +3704,6 @@ html.phone .topbar-left .brand { display: none; }
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  transform: rotate(var(--counter-rot)) translateY(8px);
 }
 .phone-tools-fan-content span {
   white-space: nowrap;

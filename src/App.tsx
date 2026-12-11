@@ -95,7 +95,7 @@ const TOOL_MODES: Record<Tool, number> = {
 
 const TOOLS: { id: Tool; icon: IconName; label: string; key: string }[] = [
   { id: "select", icon: "cursor", label: "Select", key: "V" },
-  { id: "highlight", icon: "highlight", label: "Highlight", key: "H" },
+  { id: "highlight", icon: "palette", label: "Highlight", key: "H" },
   { id: "ink", icon: "pen", label: "Draw", key: "D" },
   { id: "freetext", icon: "text", label: "Text", key: "T" },
 ];
@@ -132,6 +132,10 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
     { icon: "signature" as IconName, label: "Sign", active: false, select: onSign },
     { icon: "edit" as IconName, label: contentEditing ? "Exit edit mode" : "Edit mode", active: contentEditing, select: onEdit },
   ];
+  const activeIndex = Math.max(0, items.findIndex(item => item.active));
+  const activeCenter = (285 + activeIndex * 30) % 360;
+  const activeStart = activeCenter - 15;
+  const activeEnd = activeCenter + 15;
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     drag.current = { x: event.clientX, y: event.clientY, left: position.x, top: position.y, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -143,10 +147,10 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
     const dy = event.clientY - current.y;
     if (!current.moved && Math.hypot(dx, dy) < 5) return;
     current.moved = true;
-    const minX = Math.min(118, window.innerWidth / 2);
-    const maxX = Math.max(minX, window.innerWidth - 118);
+    const minX = Math.min(140, window.innerWidth / 2);
+    const maxX = Math.max(minX, window.innerWidth - 140);
     const x = Math.min(Math.max(minX, current.left + dx), maxX);
-    const y = Math.min(Math.max(112, current.top + dy), window.innerHeight - 96);
+    const y = Math.min(Math.max(150, current.top + dy), window.innerHeight - 96);
     setPosition({ x, y });
   };
   const onPointerUp = () => {
@@ -173,10 +177,14 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
         <Icon name={open ? "close" : "palette"} size={18} />
       </button>
       {open && (
-        <div className="phone-tools-fan" role="toolbar" aria-label="Editing tools">
+        <div
+          className="phone-tools-fan"
+          role="toolbar"
+          aria-label="Editing tools"
+          style={{ "--active-start": `${activeStart}deg`, "--active-end": `${activeEnd}deg` } as CSSProperties}
+        >
           {items.map((item, index) => {
             const angle = Math.PI + (index + 0.5) * Math.PI / items.length;
-            const rotation = 270 - angle * 180 / Math.PI;
             return (
               <button
                 key={item.label}
@@ -186,15 +194,13 @@ function PhoneToolsDock({ tools, tool, contentEditing, open, onOpenChange, onToo
                 aria-pressed={item.active}
                 title={item.label}
                 style={{
-                  left: Math.round(Math.cos(angle) * 112),
-                  top: Math.round(Math.sin(angle) * 112),
-                  "--rot": `${rotation}deg`,
-                  "--counter-rot": `${-rotation}deg`,
-                } as CSSProperties}
+                  left: Math.round(Math.cos(angle) * 132),
+                  top: Math.round(Math.sin(angle) * 132),
+                }}
                 onClick={() => { item.select(); onOpenChange(false); }}
               >
                 <span className="phone-tools-fan-content">
-                  <Icon name={item.icon} size={22} />
+                  <Icon name={item.icon} size={24} />
                   <span>{item.label}</span>
                 </span>
               </button>
