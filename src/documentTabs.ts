@@ -200,8 +200,10 @@ export class DocumentTabs {
     } else this.changed();
   }
   cycle(direction: number) {
-    const index = this.entries.findIndex(tab => tab.key === this.active);
-    this.select(this.entries[(index + direction + this.entries.length) % this.entries.length].key, true);
+    const selectable = this.entries.filter(tab => tab.name && !tab.closing);
+    if (!selectable.length) return;
+    const index = Math.max(0, selectable.findIndex(tab => tab.key === this.active));
+    this.select(selectable[(index + direction + selectable.length) % selectable.length].key, true);
   }
   async start() {
     const last = activeDocument();

@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Welcome } from "./Welcome";
+
+const insightsState = vi.hoisted(() => ({ value: null as Record<string, unknown> | null }));
+
+vi.mock("./study", async importOriginal => {
+  const actual = await importOriginal<typeof import("./study")>();
+  return {
+    ...actual,
+    studyInsights: () => (insightsState.value as never) ?? actual.studyInsights([], new Set()),
+  };
+});
+
+beforeAll(() => {
+  Object.assign(globalThis, { indexedDB: new IDBFactory(), IDBKeyRange });
+  Object.assign(window, {
+    studyGuideDesktop: {
+      getAppInfo: async () => ({ version: "" }),
+      onUpdateStatus: () => () => {},
+      chooseFolder: async () => null,
+    },
+  });
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root;
+let container: HTMLElement;
+
+beforeEach(() => {
+  insightsState.value = null;
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  document.body.innerHTML = "";
+});
+
+const mount = async () => {
+  await act(async () => {
+    root.render(createElement(Welcome, {
+      active: true,
+      onOpenUrl: vi.fn(),
+      onOpenRecent: vi.fn(),
+      onOpenCourseDocument: vi.fn(),
+      onImportToCourse: vi.fn(),
+      onImportUrlToCourse: vi.fn(),
+      onOpenCourseLink: vi.fn(),
+      onPickFolder: vi.fn(async () => null),
+      onImportFolder: vi.fn(async () => ({ imported: 0, skipped: 0 })),
+      onUpdateCourse: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onSample: vi.fn(),
+      loading: false,
+    }));
+  });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+};
+
+describe("library home page", () => {
+  it("keeps the library minimal when no study data exists", async () => {
+    await mount();
+    expect(container.textContent).toContain("studyGuide / Library");
+    expect(container.textContent).not.toContain("Learning at a glance");
+    expect(container.textContent).not.toContain("Keep readings, quizzes, and review progress together.");
+    expect(container.querySelectorAll(".library-kpi-empty")).toHaveLength(4);
+    expect(container.textContent).not.toContain("Collecting data");
+    expect(container.textContent).not.toContain("Start a session to track study time");
+    expect(container.textContent).not.toContain("Complete a quiz to build this measure");
+    expect(container.textContent).not.toContain("A short session starts your streak");
+    expect(container.textContent).not.toContain("No study time yet");
+    expect(container.textContent).not.toContain("Build your baseline");
+  });
+
+  it("renders the metric details when study data exists", async () => {
+    insightsState.value = {
+      minutesThisWeek: 92,
+      minutesLastWeek: 14,
+      daysThisWeek: 7,
+      currentStreak: 9,
+      readingPace: 20,
+      readingPaceLastWeek: 55,
+      quizAccuracy: 67,
+      quizAttempts: 6,
+      examAccuracy: null,
+      examByType: {},
+      criterionAverages: {},
+      imageScoringCount: 0,
+      reviewsThisWeek: 0,
+      dailyMinutes: ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"].map(label => ({ label, minutes: 13 })),
+    };
+    await mount();
+    expect(container.textContent).toContain("20pages / hr");
+    expect(container.textContent).toMatch(/-?\+?\d+% vs last week/);
+    expect(container.textContent).toContain("1h 32m");
+    expect(container.textContent).toContain("67%");
+    expect(container.textContent).toContain("Across 6 completed quizzes");
+    expect(container.textContent).toContain("9-day current streak");
+    expect(container.querySelectorAll(".library-kpi-empty")).toHaveLength(0);
+  });
+});

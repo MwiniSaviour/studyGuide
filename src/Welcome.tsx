@@ -104,6 +104,7 @@ interface Props {
   onPickFolder: () => Promise<FolderSelection | null>;
   onImportFolder: (courseId: string, selection: FolderSelection, selected: Set<string>) => Promise<{ imported: number; skipped: number }>;
   onUpdateCourse: (courseId: string, update: (course: StudyCourse) => StudyCourse) => void;
+  onOpenSettings: () => void;
   onSample: () => void;
   loading: boolean;
 }
@@ -398,6 +399,7 @@ export function Welcome({
   onImportFolder,
   onUpdateCourse,
   onOpenCourseLink,
+  onOpenSettings,
   onSample,
   loading,
 }: Props) {
@@ -563,6 +565,11 @@ export function Welcome({
     [studyActivities, courseDocumentIds]);
   const totalDueCards = [...progressByCourse.values()].reduce((sum, progress) => sum + progress.dueCards, 0);
   const maxDailyMinutes = Math.max(...insights.dailyMinutes.map(day => day.minutes), 0);
+  const hasReadingPace = insights.readingPace !== null;
+  const hasStudyTime = insights.minutesThisWeek > 0;
+  const hasQuizAccuracy = insights.quizAccuracy !== null;
+  const hasConsistency = insights.daysThisWeek > 0 || insights.currentStreak > 0;
+  const hasHealth = totalDueCards > 0 || (insights.quizAccuracy !== null && insights.quizAccuracy < 70) || insights.daysThisWeek > 0;
   const firstDueFile = courses.flatMap(course => course.documents).find(document => {
     const saved = studies.get(document.id);
     return saved?.flashcards.some(card => (card.reviews ?? (card.intervalDays > 0 ? 1 : 0)) > 0 &&
@@ -570,13 +577,14 @@ export function Welcome({
   });
 
   return (
-    <div className="welcome library-welcome">
+    <div className="welcome library-welcome" data-platform={window.studyGuideDesktop?.platform}>
       <div className="welcome-inner library-inner">
         <header className="library-topline">
           <div className="library-brand"><img className="library-brand-mark" src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" />studyGuide / Library</div>
           <nav className="library-quick-links" aria-label="Library actions">
             <button className="link" onClick={onOpenUrl} disabled={loading}><Icon name="link" size={14} /> Open from URL</button>
             <button className="link" onClick={onSample}><Icon name="file" size={14} /> Sample document</button>
+            <button className="link" onClick={onOpenSettings} aria-label="Settings"><Icon name="settings" size={14} /> Settings</button>
           </nav>
         </header>
 
@@ -584,7 +592,6 @@ export function Welcome({
           <div>
             <span className="library-eyebrow">YOUR STUDY DESK</span>
             <h1>Your course library</h1>
-            <p>Keep readings, quizzes, and review progress together.</p>
           </div>
           <button className="library-create-button" onClick={() => setCreating(value => !value)}>
             <Icon name="plus" size={16} /> Create course
@@ -604,72 +611,79 @@ export function Welcome({
         {error && <p className="library-error" role="alert">{error}</p>}
         {recentError && <p className="library-error" role="alert">{recentError}</p>}
 
-        <section className="library-analytics" aria-labelledby="library-analytics-title">
-          <div className="library-section-heading">
-            <div><h2 id="library-analytics-title">Learning at a glance</h2><span>Measured from your course study sessions</span></div>
-          </div>
+        <section className="library-analytics" aria-label="Study insights">
           <div className="library-kpi-grid">
             <article className="library-kpi-card">
               <span className="library-kpi-label">Reading pace</span>
-              <strong>{insights.readingPace === null ? "—" : Math.round(insights.readingPace)}<small>{insights.readingPace === null ? "Collecting data" : "pages / hr"}</small></strong>
-              <span className="library-kpi-detail" title="Based on focused reading time and pages viewed">
-                {insights.readingPace === null
-                  ? "Read 3 pages over 5 minutes to measure"
-                  : insights.readingPaceLastWeek === null
-                    ? "Not enough data from last week to compare"
-                    : compareWeeks(insights.readingPace, insights.readingPaceLastWeek)}
-              </span>
+              {hasReadingPace ? (
+                <>
+                  <strong>{Math.round(insights.readingPace!)}<small>pages / hr</small></strong>
+                  <span className="library-kpi-detail" title="Based on focused reading time and pages viewed">
+                    {insights.readingPaceLastWeek === null
+                      ? "Not enough data from last week to compare"
+                      : compareWeeks(insights.readingPace!, insights.readingPaceLastWeek)}
+                  </span>
+                </>
+              ) : <span className="library-kpi-empty">No data yet</span>}
             </article>
             <article className="library-kpi-card">
-              <span className="library-kpi-label">Study time · 7 days</span>
-              <strong>{insights.minutesThisWeek ? formatDuration(insights.minutesThisWeek) : "—"}</strong>
-              <span className="library-kpi-detail">{insights.minutesThisWeek
-                ? compareWeeks(insights.minutesThisWeek, insights.minutesLastWeek)
-                : "Start a session to track study time"}</span>
+              <span className="library-kpi-label">{hasStudyTime ? "Study time · 7 days" : "Study time"}</span>
+              {hasStudyTime ? (
+                <>
+                  <strong>{formatDuration(insights.minutesThisWeek)}</strong>
+                  <span className="library-kpi-detail">{compareWeeks(insights.minutesThisWeek, insights.minutesLastWeek)}</span>
+                </>
+              ) : <span className="library-kpi-empty">No data yet</span>}
             </article>
             <article className="library-kpi-card">
-              <span className="library-kpi-label">Quiz accuracy · 30 days</span>
-              <strong>{insights.quizAccuracy === null ? "—" : `${insights.quizAccuracy}%`}</strong>
-              <span className="library-kpi-detail">{insights.quizAttempts
-                ? `Across ${insights.quizAttempts} completed ${insights.quizAttempts === 1 ? "quiz" : "quizzes"}`
-                : "Complete a quiz to build this measure"}</span>
+              <span className="library-kpi-label">{hasQuizAccuracy ? "Quiz accuracy · 30 days" : "Quiz accuracy"}</span>
+              {hasQuizAccuracy ? (
+                <>
+                  <strong>{insights.quizAccuracy}%</strong>
+                  <span className="library-kpi-detail">Across {insights.quizAttempts} completed {insights.quizAttempts === 1 ? "quiz" : "quizzes"}</span>
+                </>
+              ) : <span className="library-kpi-empty">No data yet</span>}
             </article>
             <article className="library-kpi-card">
-              <span className="library-kpi-label">Consistency · 7 days</span>
-              <strong>{insights.daysThisWeek}<small>active {insights.daysThisWeek === 1 ? "day" : "days"}</small></strong>
-              <span className="library-kpi-detail">{insights.currentStreak
-                ? `${insights.currentStreak}-day current streak`
-                : "A short session starts your streak"}</span>
+              <span className="library-kpi-label">{hasConsistency ? "Consistency · 7 days" : "Consistency"}</span>
+              {hasConsistency ? (
+                <>
+                  <strong>{insights.daysThisWeek}<small>active {insights.daysThisWeek === 1 ? "day" : "days"}</small></strong>
+                  <span className="library-kpi-detail">{insights.currentStreak ? `${insights.currentStreak}-day current streak` : "No data last week to compare"}</span>
+                </>
+              ) : <span className="library-kpi-empty">No data yet</span>}
             </article>
           </div>
 
           <div className="library-insight-layout">
             <section className="library-week-chart" aria-labelledby="weekly-trend-title">
               <div className="library-chart-heading">
-                <div><h3 id="weekly-trend-title">Weekly study trend</h3><span>Time in reading, quizzes, and card review</span></div>
-                <strong>{insights.minutesThisWeek
-                  ? <>{formatDuration(insights.minutesThisWeek)} <small>this week</small></>
-                  : "No study time yet"}</strong>
+                <div>
+                  <h3 id="weekly-trend-title">Weekly study trend</h3>
+                  {hasStudyTime && <span>Time in reading, quizzes, and card review</span>}
+                </div>
+                {hasStudyTime
+                  ? <strong>{formatDuration(insights.minutesThisWeek)} <small>this week</small></strong>
+                  : <strong className="library-chart-empty">No data yet</strong>}
               </div>
-              <div className="library-chart" role="img" aria-label={`Study time over the last seven days: ${insights.dailyMinutes
-                .map(day => `${day.label} ${formatDuration(day.minutes)}`).join(", ")}`}>
-                {insights.dailyMinutes.map(day => (
-                  <div className="library-chart-day" key={day.label} title={`${day.label}: ${formatDuration(day.minutes)}`}>
-                    <div className="library-chart-column">
-                      <span style={{ height: maxDailyMinutes ? `${Math.max(6, day.minutes / maxDailyMinutes * 100)}%` : "0%" }} />
+              {hasStudyTime && (
+                <div className="library-chart" role="img" aria-label={`Study time over the last seven days: ${insights.dailyMinutes
+                  .map(day => `${day.label} ${formatDuration(day.minutes)}`).join(", ")}`}>
+                  {insights.dailyMinutes.map(day => (
+                    <div className="library-chart-day" key={day.label} title={`${day.label}: ${formatDuration(day.minutes)}`}>
+                      <div className="library-chart-column">
+                        <span style={{ height: maxDailyMinutes ? `${Math.max(6, day.minutes / maxDailyMinutes * 100)}%` : "0%" }} />
+                      </div>
+                      <small>{day.label}</small>
                     </div>
-                    <small>{day.label}</small>
-                  </div>
-                ))}
-              </div>
-              {maxDailyMinutes === 0 && (
-                <p className="library-chart-empty">Your reading and review sessions will build this trend.</p>
+                  ))}
+                </div>
               )}
             </section>
 
             <aside className={`library-learning-health${totalDueCards ? " needs-review" : ""}`}>
               <span className="library-health-eyebrow">LEARNING HEALTH</span>
-              {totalDueCards > 0 ? (
+              {!hasHealth ? <h3>No data yet</h3> : totalDueCards > 0 ? (
                 <>
                   <h3>{totalDueCards} {totalDueCards === 1 ? "review" : "reviews"} ready</h3>
                   <p>Reviewing cards you have already seen helps move them into long-term memory.</p>
@@ -689,12 +703,7 @@ export function Welcome({
                   <h3>Keep your rhythm</h3>
                   <p>You studied on {insights.daysThisWeek} of the last 7 days. A short spaced review tomorrow can help you retain more.</p>
                 </>
-              ) : (
-                <>
-                  <h3>Build your baseline</h3>
-                  <p>Read a course document, take a quiz, or review flashcards. studyGuide will use those sessions to show your learning trends.</p>
-                </>
-              )}
+              ) : null}
             </aside>
           </div>
         </section>

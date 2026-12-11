@@ -12,9 +12,10 @@ export function DocumentTabBar({ tabs, tabKey }: { tabs: ReaderContext["tabs"]; 
       if (tabs.keyboardFocus === tabKey) selected.current?.focus({ preventScroll: true });
     }
   }, [tabs.active, tabs.keyboardFocus, tabKey]);
+  const documents = tabs.all.filter(tab => tab.name);
   return <nav className="document-tabs" aria-label="Documents">
     <div className="document-tab-list" role="tablist" aria-label="Open documents">
-      {tabs.all.map(tab => {
+      {documents.map(tab => {
         const active = tab.key === tabKey;
         const name = tab.name || "Library";
         return <div key={tab.key} className={active ? "document-tab selected" : "document-tab"}>
@@ -24,7 +25,7 @@ export function DocumentTabBar({ tabs, tabKey }: { tabs: ReaderContext["tabs"]; 
             onKeyDown={event => {
               if (event.altKey || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
               event.preventDefault(); event.stopPropagation();
-              if (event.key === "Home" || event.key === "End") tabs.select(tabs.all[event.key === "Home" ? 0 : tabs.all.length - 1].key, true);
+              if (event.key === "Home" || event.key === "End") tabs.select(documents[event.key === "Home" ? 0 : documents.length - 1].key, true);
               else tabs.cycle(event.key === "ArrowRight" ? 1 : -1);
             }}>
             <Icon name={tab.name ? "file" : "book"} size={14} /><span>{name}</span>

@@ -167,12 +167,13 @@ try {
   assert.equal(await page.locator(".document-tabs").count(), 0);
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: /New tab/ }).click();
-  await docs.getByRole("tab", { name: "Library", selected: true }).waitFor();
-  assert.equal(await docs.getByRole("tab").count(), 2);
-  await docs.getByRole("button", { name: "Close Library" }).click();
+  await docs.getByRole("tab", { name: "studyGuide sample.pdf" }).waitFor();
+  assert.equal(await docs.getByRole("tab").count(), 1);
+  assert.equal(await docs.getByRole("tab", { name: "Library" }).count(), 0);
+  await docs.getByRole("tab", { name: "studyGuide sample.pdf" }).click();
   await page.locator(".doc-title", { hasText: "studyGuide sample.pdf" }).waitFor();
   assert.equal(await page.locator(".document-tabs").count(), 0);
-  console.log("ok  the tab strip appears for a second tab and disappears when one remains");
+  console.log("ok  the library is the main page and the tab strip only shows documents");
 
   const sidebarToggle = page.getByRole("button", { name: /Toggle sidebar/ });
   const sidebarWasOpen = await sidebarToggle.getAttribute("aria-pressed") === "true";
