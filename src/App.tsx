@@ -281,7 +281,12 @@ function saveBlob(blob: Blob, name: string) {
 export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs; tabKey: number; upgradeNotes: Release[] }) {
   const headerRef = useRef<HTMLElement>(null);
   const active = useSyncExternalStore(tabs.subscribe, () => tabs.active === tabKey);
-  const multipleTabs = useSyncExternalStore(tabs.subscribe, () => tabs.all.length > 1);
+  const activeDocumentTab = useSyncExternalStore(tabs.subscribe, () => tabs.all.some(tab => tab.key === tabs.active && !!tab.name));
+  const multipleTabs = useSyncExternalStore(tabs.subscribe, () => {
+    const documents = tabs.all.filter(tab => tab.name).length;
+    const libraryVisible = !tabs.all.some(tab => tab.key === tabs.active && !!tab.name);
+    return documents > 1 || (documents > 0 && libraryVisible);
+  });
   const containerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<PDFViewer | null>(null);
@@ -378,8 +383,12 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
     return Number.isFinite(value) && value > 0 ? Math.min(720, Math.max(300, value)) : 380;
   });
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
-  const [phone] = useState(() => document.documentElement.classList.contains("phone"));
+  const [nativePhone] = useState(() => document.documentElement.classList.contains("phone"));
+  const phone = nativePhone || (!/Electron/.test(navigator.userAgent) && windowWidth <= 760);
   const [phoneToolsOpen, setPhoneToolsOpen] = useState(false);
+  useEffect(() => {
+    document.documentElement.classList.toggle("phone", phone);
+  }, [phone]);
   useEffect(() => {
     const onResize = () => setWindowWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
@@ -2113,6 +2122,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   return (
     <div
       className="app"
+      data-library={!doc || undefined}
+      data-platform={window.studyGuideDesktop?.platform}
       data-focus={focus || undefined}
       data-sidebar={(sidebar && !!doc && !focus) || undefined}
       data-night={night || undefined}
@@ -2224,8 +2235,8 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
       )}
       {!focus && multipleTabs && <DocumentTabBar tabs={tabs} tabKey={tabKey} />}
 
-      <div className="body" id="reader-panel" role={!focus && multipleTabs ? "tabpanel" : undefined}
-        aria-labelledby={!focus && multipleTabs ? "selected-document-tab" : undefined}>
+      <div className="body" id="reader-panel" role={!focus && activeDocumentTab ? "tabpanel" : undefined}
+        aria-labelledby={!focus && activeDocumentTab ? "selected-document-tab" : undefined}>
         {doc && (
           <Sidebar
             key={doc.pdf.loadingTask.docId}
@@ -2544,6 +2555,7 @@ export default function App({ tabs, tabKey, upgradeNotes }: { tabs: DocumentTabs
   onImportFolder={importFolderToCourse}
   onUpdateCourse={updateCourse}
   onOpenCourseLink={openCourseLink}
+  onOpenSettings={() => { setSettingsSection("General"); setDialog("settings"); }}
         onSample={() => tabs.open([{ kind: "sample", name: "studyGuide sample.pdf" }])} loading={loading} />}
 
       {loading && doc && <div className="loading-bar" />}
