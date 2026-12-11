@@ -84,8 +84,9 @@ export async function checkOpenRouter(app, page) {
       mode: "quiz", examType: "basic", title: "Practice quiz", instructions: "Answer all.",
       blueprint: { objective: 3, theory: 0, practical: 0 }, totalMarks: 3,
       questions: [1, 2, 3].map(n => ({
-        kind: "objective", section: "objective", prompt: `Question ${n}?`, page: 2,
-        source: "Terns nest along the coast.", marks: 1, explanation: "The document says so.", answer: "Along the coast",
+        kind: "objective", section: "objective", prompt: `Question ${n}?`, page: n === 1 ? 1 : 2,
+        source: n === 1 ? "Field notes" : "Terns nest along the coast.", marks: 1,
+        explanation: "The document says so.", answer: n === 1 ? "Field notes" : "Along the coast",
       })),
     };
     const setPaper = paper => app.evaluate((_electron, value) => {
@@ -107,8 +108,8 @@ export async function checkOpenRouter(app, page) {
       questions: [
         { kind: "objective", section: "objective", prompt: "Where do terns nest?", page: 2,
           source: "Terns nest along the coast.", marks: 1, explanation: "The document says so.", answer: "Along the coast" },
-        { kind: "theory", section: "theory", prompt: "Explain the nesting habit?", page: 2,
-          source: "Terns nest along the coast.", marks: 10, explanation: "Use the document.", criteria: ["Knowledge", "Expression"] },
+        { kind: "theory", section: "theory", prompt: "Explain the field notes title?", page: 1,
+          source: "Field notes", marks: 10, explanation: "Use the document.", criteria: ["Knowledge", "Expression"] },
       ],
     });
     await panel.getByRole("button", { name: "Practice examination" }).click();

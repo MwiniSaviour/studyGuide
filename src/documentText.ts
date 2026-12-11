@@ -43,4 +43,18 @@ export function pagesFromDocumentText(text: string, pages: number[] | null | und
   }).join("");
 }
 
+export function spreadDocumentText(text: string, maxChars: number, pages?: number[] | null): string {
+  if (pages?.length) return pagesFromDocumentText(text, pages).slice(0, Math.max(0, maxChars));
+  const blocks = text.split(/(?=\[Page \d+\]\n)/).flatMap(block => {
+    const match = /^\[Page (\d+)\]\n([\s\S]*)$/.exec(block);
+    return match ? [{ page: Number(match[1]), body: match[2] }] : [];
+  });
+  if (!blocks.length) return text.slice(0, Math.max(0, maxChars));
+  const slots = Math.min(blocks.length, 12, Math.max(3, Math.floor(maxChars / 320)));
+  const pageChars = Math.max(220, Math.floor(maxChars / slots) - 20);
+  const selected = Array.from({ length: slots }, (_, index) =>
+    blocks[Math.round(index * (blocks.length - 1) / Math.max(1, slots - 1))]);
+  return selected.map(({ page, body }) => `[Page ${page}]\n${body.trim().slice(0, pageChars)}`).join("\n\n").slice(0, maxChars);
+}
+
 export { MAX_DOC_CHARS };
