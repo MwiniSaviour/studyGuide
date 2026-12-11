@@ -1675,7 +1675,7 @@ kbd {
   align-items: center;
 }
 .library-topline {
-  justify-content: flex-end;
+  justify-content: space-between;
   min-height: 34px;
   padding-bottom: 20px;
   border-bottom: 1px solid var(--line);
@@ -3563,6 +3563,7 @@ html.phone .topbar-right {
 }
 html.phone .topbar-right-spacer { display: none; }
 html.phone .topbar-right .pomodoro { justify-self: center; }
+html.phone .topbar-left .brand { display: none; }
 .phone-tools-dock {
   position: fixed;
   z-index: 60;
