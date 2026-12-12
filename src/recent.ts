@@ -3,6 +3,7 @@
 import type { VisualNote } from "./visualNotes";
 import type { StudyInteraction } from "./studyInteractionSchema";
 import type { SavedDiscussion } from "./discussionNotes";
+import { sha256Hex } from "./sha256";
 
 export interface RecentFile {
   id: string;
@@ -79,8 +80,10 @@ export async function contentKey(data: Uint8Array) {
   // Up to 2 MiB the old key already hashed every byte. Larger sampled keys cannot prove
   // which file owns old notes or chat, even if a file with the same sample is still in Recent.
   const prefix = data.byteLength <= 2 * 1024 * 1024 ? "sha256:" : "sha256-full:";
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data as Uint8Array<ArrayBuffer>));
-  return prefix + Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("") + ":" + data.byteLength;
+  const digest = typeof crypto !== "undefined" && crypto.subtle
+    ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data as Uint8Array<ArrayBuffer>)), (b) => b.toString(16).padStart(2, "0")).join("")
+    : sha256Hex(data);
+  return prefix + digest + ":" + data.byteLength;
 }
 
 async function migrateRecent(database: IDBDatabase) {

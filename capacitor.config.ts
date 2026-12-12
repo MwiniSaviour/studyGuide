@@ -4,6 +4,17 @@ const config: CapacitorConfig = {
   appId: "app.studyguide.reader.phone",
   appName: "studyGuide",
   webDir: "dist",
+  backgroundColor: "#171717",
+  server: {
+    androidScheme: "https",
+    cleartext: false,
+  },
+  android: {
+    allowMixedContent: false,
+  },
+  ios: {
+    contentInset: "always",
+  },
   bundledWebRuntime: false,
 };
 
