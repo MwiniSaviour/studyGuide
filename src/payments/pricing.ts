@@ -1,15 +1,20 @@
-export type PlanKind = "monthly" | "annual" | "custom" | "subscription";
+export type PlanKind = "six-months" | "annual" | "custom" | "subscription";
 
 export const MONTH_MS = 30 * 86_400_000;
 export const TRIAL_MS = 7 * 86_400_000;
 export const MONTH_PRICE_PESEWAS = 500;
+export const SILVER_PRICE_PESEWAS = 3000;
 export const ANNUAL_PRICE_PESEWAS = 5000;
 
 export function monthsToPricePesewas(months: number): number {
-  return Math.max(0, Math.floor(months)) * MONTH_PRICE_PESEWAS;
+  const count = Math.max(0, Math.floor(months));
+  if (count === 6) return SILVER_PRICE_PESEWAS;
+  if (count === 12) return ANNUAL_PRICE_PESEWAS;
+  return count * MONTH_PRICE_PESEWAS;
 }
 
 export function planPricePesewas(kind: PlanKind, months = 1): number {
+  if (kind === "six-months") return SILVER_PRICE_PESEWAS;
   if (kind === "annual") return ANNUAL_PRICE_PESEWAS;
   if (kind === "custom") return monthsToPricePesewas(months);
   return MONTH_PRICE_PESEWAS;

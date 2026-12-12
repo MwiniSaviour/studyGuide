@@ -18,6 +18,6 @@ describe("payment config", () => {
   });
 
   it("defaults to the shared Scalmint host", () => {
-    expect(readPaymentConfig(settings({})).baseUrl).toBe("https://scaldive.scalmint.com");
+    expect(readPaymentConfig(settings({})).baseUrl).toBe("https://www.scalmint.com");
   });
 });

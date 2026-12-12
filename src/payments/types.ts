@@ -22,7 +22,7 @@ export interface VerifyResult {
 }
 
 export interface PlanSelection {
-  kind: "monthly" | "annual" | "custom" | "subscription";
+  kind: "six-months" | "annual" | "custom" | "subscription";
   months: number;
   amountPesewas: number;
 }

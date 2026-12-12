@@ -9,7 +9,7 @@ export interface PaymentConfig {
 export function readPaymentConfig(read: (key: string) => string | null = readSetting): PaymentConfig {
   const baseUrl = read("studyguide:payments-api")
     || import.meta.env.VITE_PAYMENTS_SHARED_API_BASE_URL
-    || "https://scaldive.scalmint.com";
+    || "https://www.scalmint.com";
   const keyText = read("studyguide:payments-key") || import.meta.env.VITE_PAYMENTS_LICENSE_PUBLIC_KEY || "";
   let licenseKeyJwk: JsonWebKey | null = null;
   try {

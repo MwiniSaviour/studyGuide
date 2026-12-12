@@ -2,15 +2,14 @@ import { describe, expect, it } from "vitest";
 import { extendExpiry, monthsToPricePesewas, planPricePesewas, trialDay } from "./pricing";
 
 describe("Paystack pricing", () => {
-  it("charges GH5 per fixed 30-day month", () => {
-    expect(monthsToPricePesewas(1)).toBe(500);
-    expect(monthsToPricePesewas(12)).toBe(6000);
+  it("prices the silver six-month card at GH30", () => {
     expect(monthsToPricePesewas(6)).toBe(3000);
+    expect(planPricePesewas("six-months")).toBe(3000);
   });
 
-  it("discounts twelve months to GH50", () => {
+  it("prices the gold one-year card at GH50", () => {
     expect(planPricePesewas("annual")).toBe(5000);
-    expect(planPricePesewas("monthly")).toBe(500);
+    expect(monthsToPricePesewas(12)).toBe(5000);
   });
 
   it("extends expiry by fixed months from the later of now or current expiry", () => {

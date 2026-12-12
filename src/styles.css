@@ -1651,53 +1651,97 @@ kbd {
   position: relative;
   width: min(1120px, 100%);
   max-width: none;
-  padding: 28px clamp(22px, 5vw, 64px) 48px clamp(130px, 15vw, 190px);
+  padding: 28px clamp(22px, 5vw, 64px) 48px;
 }
-.welcome-sidebar {
-  position: absolute;
-  left: clamp(16px, 3vw, 42px);
-  top: 28px;
-  display: flex;
-  width: 100px;
-  flex-direction: column;
-  gap: 8px;
+.library-subscription {
+  color: var(--text);
+  background: none;
+  border: 0;
+  font-family: "Segoe Script", "Brush Script MT", cursive;
+  font-size: 20px;
+  letter-spacing: -0.04em;
+  padding: 0 4px;
 }
-.welcome-sidebar button {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--text-3);
-  border-radius: 10px;
-  min-height: 42px;
-  padding: 0 10px;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.welcome-sidebar button.active { border-color: var(--accent); color: var(--text); }
+.library-subscription:hover { color: var(--accent-text); }
 .trial-reminder { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 10px; padding: 9px 12px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text); font-size: 12px; }
 .pay-panel { display: grid; gap: 18px; }
 .pay-panel-head h1 { margin: 6px 0 0; font-size: clamp(28px, 4vw, 44px); }
-.pay-card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 18px; display: grid; gap: 12px; }
-.pay-plans { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.pay-plan { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-2); padding: 14px; display: flex; align-items: baseline; justify-content: space-between; color: var(--text); }
-.pay-plan.recommended { border-color: var(--accent); }
-.pay-plan strong, .pay-row strong { font-size: 14px; }
-.pay-plan span { color: var(--accent-text); }
+.pay-card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 18px; display: grid; gap: 16px; }
+.pay-card-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.pay-card-option {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border-radius: 18px;
+  min-height: 210px;
+  padding: 18px;
+  display: grid;
+  align-content: space-between;
+  gap: 14px;
+  text-align: left;
+  box-shadow: 0 14px 34px -20px rgba(0, 0, 0, 0.55);
+  transition: transform 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+.pay-card-option:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 18px 38px -18px rgba(0, 0, 0, 0.55); }
+.pay-card-option:disabled { opacity: 0.6; }
+.pay-card-option.silver { background: linear-gradient(135deg, #f7f9fb 0%, #c6ced8 48%, #7e8996 100%); color: #1b2027; }
+.pay-card-option.gold { background: linear-gradient(135deg, #fff0b8 0%, #d5ae3c 52%, #8d6a0e 100%); color: #241b06; }
+.pay-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.pay-card-brand { font-weight: 700; letter-spacing: -0.03em; font-size: 15px; }
+.pay-card-tier { font-size: 11px; font-weight: 750; letter-spacing: 0.22em; }
+.pay-card-chip {
+  width: 46px;
+  height: 34px;
+  border-radius: 6px;
+  border: 1px solid rgba(60, 50, 20, 0.35);
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.42) 0 8px, rgba(120, 105, 55, 0.28) 8px 9px),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.32) 0 9px, rgba(120, 105, 55, 0.24) 9px 10px),
+    linear-gradient(135deg, #f4e4a4, #b79a3e);
+}
+.pay-card-waves {
+  position: absolute;
+  top: 62px;
+  right: 18px;
+  width: 28px;
+  height: 28px;
+  border-right: 2px solid currentColor;
+  border-radius: 50%;
+  opacity: 0.72;
+}
+.pay-card-waves::before, .pay-card-waves::after {
+  content: "";
+  position: absolute;
+  border-right: 2px solid currentColor;
+  border-radius: 50%;
+}
+.pay-card-waves::before { inset: 3px 5px 3px 5px; }
+.pay-card-waves::after { inset: 7px 9px 7px 9px; }
+.pay-card-number { font-family: ui-monospace, monospace; font-size: 20px; letter-spacing: 0.12em; }
+.pay-card-foot { display: flex; align-items: end; justify-content: space-between; gap: 12px; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; }
+.pay-card-valid { text-align: right; font-size: 9px; line-height: 1.25; opacity: 0.78; }
+.pay-card-globe {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  width: 42px;
+  height: 26px;
+  border-radius: 50%;
+  opacity: 0.22;
+  background: radial-gradient(ellipse at 35% 45%, currentColor 0 3px, transparent 4px),
+    radial-gradient(ellipse at 60% 65%, currentColor 0 5px, transparent 6px),
+    radial-gradient(ellipse at 50% 50%, transparent 0 11px, currentColor 12px 13px, transparent 14px);
+}
 .pay-field { display: grid; gap: 5px; color: var(--text-3); font-size: 11px; }
 .pay-field input { border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); border-radius: 8px; padding: 8px 10px; font: inherit; }
 .pay-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.pay-primary, .pay-secondary { border-radius: 8px; min-height: 36px; padding: 0 14px; font-size: 12px; font-weight: 650; }
-.pay-primary { background: var(--accent); color: var(--on-accent, #fff); }
-.pay-secondary { border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); }
+.pay-secondary { border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); border-radius: 8px; min-height: 36px; padding: 0 14px; font-size: 12px; font-weight: 650; }
 .pay-message { color: var(--text-3); font-size: 11px; }
 .pay-checkout { position: fixed; inset: 24px; z-index: 60; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); display: grid; grid-template-rows: auto 1fr; gap: 8px; padding: 12px; }
 .pay-checkout iframe { border: 0; width: 100%; height: 100%; background: var(--surface); }
 @media (max-width: 760px) {
-  .library-inner { padding: 86px 14px 30px; }
-  .welcome-sidebar { position: relative; left: auto; top: auto; width: 100%; flex-direction: row; }
-  .welcome-sidebar button { flex: 1; }
-  .pay-plans { grid-template-columns: 1fr; }
+  .library-inner { padding: 18px 14px 30px; }
+  .library-quick-links { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .pay-card-options { grid-template-columns: 1fr; }
 }
 .library-topline,
 .library-brand,

@@ -584,10 +584,6 @@ export function Welcome({
   return (
     <div className="welcome library-welcome" data-platform={window.studyGuideDesktop?.platform}>
       <div className="welcome-inner library-inner">
-        <nav className="welcome-sidebar" aria-label="Welcome sections">
-          <button className={welcomeView === "dashboard" ? "active" : ""} onClick={() => setWelcomeView("dashboard")}>Dashboard</button>
-          <button className={welcomeView === "pay" ? "active" : ""} onClick={() => setWelcomeView("pay")}>Pay</button>
-        </nav>
         {welcomeView === "dashboard" ? (
         <>
         {payments.enabled && payments.trialDay >= 5 && payments.status.startsWith("Trial") && !trialReminderClosed && (
@@ -602,6 +598,7 @@ export function Welcome({
             <button className="link" onClick={onOpenUrl} disabled={loading}><Icon name="link" size={14} /> Open from URL</button>
             <button className="link" onClick={onSample}><Icon name="file" size={14} /> Sample document</button>
             <button className="link" onClick={onOpenSettings} aria-label="Settings"><Icon name="settings" size={14} /> Settings</button>
+            <button className="library-subscription" onClick={() => setWelcomeView("pay")}>Subscription</button>
           </nav>
         </header>
 

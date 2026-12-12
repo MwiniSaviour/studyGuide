@@ -6,6 +6,8 @@ const ALLOWED_ORIGINS = new Set([
   "https://js.paystack.co",
   "https://scaldive.scalmint.com",
   "https://flash.scalmint.com",
+  "https://www.scalmint.com",
+  "https://scalmint.com",
 ]);
 
 export function isCheckoutUrlAllowed(url: string): boolean {

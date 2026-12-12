@@ -6,7 +6,7 @@ Date: 2026-12-11
 
 studyGuide ships as an Electron desktop app and a Capacitor Android app. The user wants a single paid entitlement that can be bought from either platform and restored on the other, with a 7-day free trial and Paystack checkout inside the app (iframe/webview), not an external browser.
 
-Paystack secrets exist in the Scalmint/Flash ecosystem, not in this repository. The shared API pattern is the Flash app under `C:\Users\pc\Desktop\New folder (2)`: server-only Paystack secret, public key endpoint, transaction initialize, and verify endpoint. Its canonical production host is `https://scaldive.scalmint.com` (alias `https://flash.scalmint.com`). This project consumes that shared API and never stores a Paystack secret.
+Paystack secrets exist in the Scalmint/Flash ecosystem, not in this repository. The shared API pattern is the Flash app under `C:\Users\pc\Desktop\New folder (2)`: server-only Paystack secret, public key endpoint, transaction initialize, and verify endpoint. The canonical shared payment API is implemented in the ScalMint Next.js app (not the Hono ScalMart backend), at `https://www.scalmint.com`. This project consumes that shared API and never stores a Paystack secret.
 
 ## Goals
 
@@ -32,7 +32,7 @@ Paystack secrets exist in the Scalmint/Flash ecosystem, not in this repository. 
 
 ### Shared API base
 
-`PAYSTACK_SHARED_API_BASE_URL` defaults to `https://scaldive.scalmint.com` in production and may be overridden for development.
+`PAYSTACK_SHARED_API_BASE_URL` defaults to `https://www.scalmint.com` in production and may be overridden for development.
 
 The shared API owns:
 

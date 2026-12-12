@@ -863,15 +863,14 @@ body[data-stage="ascent"] .rail-dot {
 }
 
 .pricing-head { display: grid; gap: 16px; }
-.pricing-row { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 54px; border-top: 1px solid var(--line); }
-.pricing-row > div { display: grid; gap: 8px; padding: 26px 24px; border-right: 1px solid var(--line); }
-.pricing-row > div:last-child { border-right: 0; }
-.pricing-row strong { font-family: "Bodoni Moda", Georgia, serif; font-size: clamp(1.6rem, 3vw, 2.6rem); font-weight: 600; }
-.pricing-row span { color: var(--muted); font-size: 0.85rem; }
+.pricing-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; margin-top: 54px; }
+.pricing-row > div { display: grid; gap: 14px; padding: 30px; min-height: 180px; align-content: end; border-radius: 18px; box-shadow: 0 20px 40px -28px rgba(0, 0, 0, 0.55); }
+.pricing-row .silver { background: linear-gradient(135deg, #f7f9fb 0%, #c6ced8 48%, #7e8996 100%); color: #1b2027; }
+.pricing-row .gold { background: linear-gradient(135deg, #fff0b8 0%, #d5ae3c 52%, #8d6a0e 100%); color: #241b06; }
+.pricing-row strong { font-family: "Bodoni Moda", Georgia, serif; font-size: clamp(1.6rem, 3vw, 2.6rem); font-weight: 600; letter-spacing: 0.16em; }
+.pricing-row span { font-size: 0.85rem; font-weight: 600; }
 @media (max-width: 860px) {
   .pricing-row { grid-template-columns: 1fr; margin-top: 36px; }
-  .pricing-row > div { border-right: 0; border-bottom: 1px solid var(--line); }
-  .pricing-row > div:last-child { border-bottom: 0; }
 }
 
 .faq-grid {

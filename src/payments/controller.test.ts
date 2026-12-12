@@ -19,7 +19,7 @@ function store(): EntitlementStorage & { values: Record<string, string> } {
 function api(overrides: Partial<CheckoutIntent> = {}) {
   const intent: CheckoutIntent = {
     accessCode: "AC", authorizationUrl: "https://paystack.test/checkout",
-    reference: "SG-1", amountPesewas: 500, ...overrides,
+    reference: "SG-1", amountPesewas: 3000, ...overrides,
   };
   return createSharedPaymentsApi({
     baseUrl: "https://api.test",
@@ -35,12 +35,12 @@ function api(overrides: Partial<CheckoutIntent> = {}) {
   });
 }
 
-const plan: PlanSelection = { kind: "monthly", months: 1, amountPesewas: 500 };
+const plan: PlanSelection = { kind: "six-months", months: 6, amountPesewas: 3000 };
 
 describe("payment controller", () => {
   it("stores a verified license after checkout", async () => {
     const target = store();
-    const result: VerifyResult = { status: "success", reference: "SG-1", amountPesewas: 500, license: "jws" };
+    const result: VerifyResult = { status: "success", reference: "SG-1", amountPesewas: 3000, license: "jws" };
     const controller = createPaymentController({
       api: api(), store: target, verify: async () => claims,
       openCheckout: async () => result, now: () => 1,

@@ -66,20 +66,23 @@ const mount = async () => {
 };
 
 describe("library home page", () => {
-  it("shows dashboard and pay navigation on the welcome screen", async () => {
+  it("shows a subscription action after settings without a sidebar", async () => {
     await mount();
-    const sidebar = container.querySelector(".welcome-sidebar");
-    expect(sidebar?.textContent).toContain("Dashboard");
-    expect(sidebar?.textContent).toContain("Pay");
-    expect(container.textContent).toContain("Your course library");
+    expect(container.querySelector(".welcome-sidebar")).toBeNull();
+    const settings = [...container.querySelectorAll("button")].find(button => button.textContent?.includes("Settings"));
+    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    expect(settings).toBeTruthy();
+    expect(subscription).toBeTruthy();
+    expect(settings!.compareDocumentPosition(subscription!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("switches the welcome content to the pay panel", async () => {
+  it("opens the gold and silver subscription cards", async () => {
     await mount();
-    const pay = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Pay");
-    expect(pay).toBeTruthy();
-    await act(async () => { (pay as HTMLButtonElement).click(); });
-    expect(container.textContent).toContain("GH5");
+    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    await act(async () => { (subscription as HTMLButtonElement).click(); });
+    expect(container.querySelector(".pay-card-option.silver")).toBeTruthy();
+    expect(container.querySelector(".pay-card-option.gold")).toBeTruthy();
+    expect(container.textContent).toContain("GH30");
     expect(container.textContent).toContain("GH50");
     expect(container.textContent).not.toContain("Your course library");
   });
@@ -101,8 +104,8 @@ describe("library home page", () => {
     localStorage.setItem("studyguide:payments-enabled", "1");
     localStorage.setItem("studyguide:payments-key", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
     await mount();
-    const pay = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Pay");
-    await act(async () => { (pay as HTMLButtonElement).click(); });
+    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    await act(async () => { (subscription as HTMLButtonElement).click(); });
     expect(container.textContent).not.toContain("Payments are not available yet");
     expect(container.textContent).toContain("Trial day");
     localStorage.clear();
