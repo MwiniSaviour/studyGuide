@@ -968,6 +968,7 @@ try {
     await page.getByRole("menuitem", { name: /New tab/ }).click();
     await page.window.locator('iframe.document-reader[title="Library"]').waitFor();
     const wordChoosing = page.waitForEvent("filechooser");
+    await page.locator("body").click({ position: { x: 12, y: 12 } });
     await page.keyboard.press("ControlOrMeta+o");
     await (await wordChoosing).setFiles(docx);
     // Stops at a conversion error too, and shows what each converter said.
