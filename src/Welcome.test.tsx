@@ -86,9 +86,22 @@ describe("library home page", () => {
     expect(container.textContent).toContain("GH30");
     expect(container.textContent).toContain("GH50");
     expect(container.querySelectorAll(".pay-now")).toHaveLength(2);
+    expect(container.querySelectorAll(".pay-card-waves svg")).toHaveLength(2);
     expect(container.textContent).not.toMatch(/\d{2} · \d{2}/);
     expect(container.textContent).toMatch(/\d{4}-\d{2}-\d{2} – \d{4}-\d{2}-\d{2}/);
     expect(container.textContent).not.toContain("Your course library");
+  });
+
+  it("places the reference field directly below email as a gold strip", async () => {
+    await mount();
+    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    await act(async () => { (subscription as HTMLButtonElement).click(); });
+    const fields = [...container.querySelectorAll(".pay-field")];
+    expect(fields[0].textContent).toContain("Email");
+    expect(fields[1].textContent).toContain("Reference");
+    expect(fields[0].className).toContain("gold-field");
+    expect(fields[1].className).toContain("gold-field");
+    expect(fields[0].querySelector("input")?.getAttribute("type")).toBe("email");
   });
 
   it("returns to the welcome page from the subscription breadcrumb", async () => {

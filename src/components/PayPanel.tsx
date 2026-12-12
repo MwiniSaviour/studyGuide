@@ -2,6 +2,16 @@ import { useState } from "react";
 import { planPricePesewas, validityRange } from "../payments/pricing";
 import type { PlanSelection } from "../payments/types";
 
+function ContactlessIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+      <path d="M6.5 7.5a7 7 0 0 1 0 9" />
+      <path d="M10.5 4.5a12 12 0 0 1 0 15" />
+      <path d="M14.5 1.5a17 17 0 0 1 0 21" />
+    </svg>
+  );
+}
+
 export interface PayPanelProps {
   status: string;
   message?: string;
@@ -32,14 +42,17 @@ export function PayPanel({
         <h1>{status}</h1>
       </div>
       <div className="pay-card">
-        <label className="pay-field">Email
+        <label className="pay-field gold-field">Email
           <input type="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" />
+        </label>
+        <label className="pay-field gold-field">Reference
+          <input value={reference} onChange={event => setReference(event.target.value)} placeholder="SG-..." />
         </label>
         <div className="pay-card-options">
           <div className="pay-card-option silver">
             <span className="pay-card-top"><span className="pay-card-tier">SILVER</span><span className="pay-card-brand">studyGuide</span></span>
             <span className="pay-card-chip" aria-hidden="true" />
-            <span className="pay-card-waves" aria-hidden="true" />
+            <span className="pay-card-waves" aria-hidden="true"><ContactlessIcon /></span>
             <span className="pay-card-valid">
               <small>VALID THRU</small>
               <span className="pay-card-number">{validityRange(6)}</span>
@@ -53,7 +66,7 @@ export function PayPanel({
           <div className="pay-card-option gold">
             <span className="pay-card-top"><span className="pay-card-tier">GOLD</span><span className="pay-card-brand">studyGuide</span></span>
             <span className="pay-card-chip" aria-hidden="true" />
-            <span className="pay-card-waves" aria-hidden="true" />
+            <span className="pay-card-waves" aria-hidden="true"><ContactlessIcon /></span>
             <span className="pay-card-valid">
               <small>VALID THRU</small>
               <span className="pay-card-number">{validityRange(12)}</span>
@@ -65,9 +78,6 @@ export function PayPanel({
             <span className="pay-card-globe" aria-hidden="true" />
           </div>
         </div>
-        <label className="pay-field">Reference
-          <input value={reference} onChange={event => setReference(event.target.value)} placeholder="SG-..." />
-        </label>
         <div className="pay-row">
           <button className="pay-secondary" disabled={busy || !email || !reference}
             onClick={() => onRestore?.(email, reference)}>Restore</button>
