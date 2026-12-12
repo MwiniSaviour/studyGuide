@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { planPricePesewas } from "../payments/pricing";
+import { planPricePesewas, validityRange } from "../payments/pricing";
 import type { PlanSelection } from "../payments/types";
 
 export interface PayPanelProps {
@@ -8,11 +8,15 @@ export interface PayPanelProps {
   busy?: boolean;
   onPay?: (plan: PlanSelection, email: string) => void;
   onRestore?: (email: string, reference: string) => void;
+  onBack?: () => void;
   checkoutUrl?: string;
   onCloseCheckout?: () => void;
 }
 
-export function PayPanel({ status, message = "", busy = false, onPay, onRestore, checkoutUrl = "", onCloseCheckout }: PayPanelProps) {
+export function PayPanel({
+  status, message = "", busy = false, onPay, onRestore, onBack,
+  checkoutUrl = "", onCloseCheckout,
+}: PayPanelProps) {
   const [email, setEmail] = useState("");
   const [reference, setReference] = useState("");
 
@@ -22,6 +26,7 @@ export function PayPanel({ status, message = "", busy = false, onPay, onRestore,
 
   return (
     <section className="pay-panel" aria-label="Subscription">
+      <button className="pay-breadcrumb" onClick={onBack}>← Back to library</button>
       <div className="pay-panel-head">
         <span className="library-eyebrow">YOUR ACCESS</span>
         <h1>{status}</h1>
@@ -31,22 +36,34 @@ export function PayPanel({ status, message = "", busy = false, onPay, onRestore,
           <input type="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" />
         </label>
         <div className="pay-card-options">
-          <button className="pay-card-option silver" disabled={busy || !email} onClick={() => pay("six-months", 6)}>
-            <span className="pay-card-top"><span className="pay-card-brand">studyGuide</span><span className="pay-card-tier">SILVER</span></span>
+          <div className="pay-card-option silver">
+            <span className="pay-card-top"><span className="pay-card-tier">SILVER</span><span className="pay-card-brand">studyGuide</span></span>
             <span className="pay-card-chip" aria-hidden="true" />
             <span className="pay-card-waves" aria-hidden="true" />
-            <span className="pay-card-number">30 · 06</span>
-            <span className="pay-card-foot"><span>6 MONTHS · GH30</span><span className="pay-card-valid">VALID<br />6 MONTHS</span></span>
+            <span className="pay-card-valid">
+              <small>VALID THRU</small>
+              <span className="pay-card-number">{validityRange(6)}</span>
+            </span>
+            <span className="pay-card-foot">
+              <span>6 MONTHS · GH30</span>
+              <button className="pay-now" disabled={busy || !email} onClick={() => pay("six-months", 6)}>Pay Now</button>
+            </span>
             <span className="pay-card-globe" aria-hidden="true" />
-          </button>
-          <button className="pay-card-option gold" disabled={busy || !email} onClick={() => pay("annual", 12)}>
-            <span className="pay-card-top"><span className="pay-card-brand">studyGuide</span><span className="pay-card-tier">GOLD</span></span>
+          </div>
+          <div className="pay-card-option gold">
+            <span className="pay-card-top"><span className="pay-card-tier">GOLD</span><span className="pay-card-brand">studyGuide</span></span>
             <span className="pay-card-chip" aria-hidden="true" />
             <span className="pay-card-waves" aria-hidden="true" />
-            <span className="pay-card-number">50 · 12</span>
-            <span className="pay-card-foot"><span>1 YEAR · GH50</span><span className="pay-card-valid">VALID<br />1 YEAR</span></span>
+            <span className="pay-card-valid">
+              <small>VALID THRU</small>
+              <span className="pay-card-number">{validityRange(12)}</span>
+            </span>
+            <span className="pay-card-foot">
+              <span>1 YEAR · GH50</span>
+              <button className="pay-now" disabled={busy || !email} onClick={() => pay("annual", 12)}>Pay Now</button>
+            </span>
             <span className="pay-card-globe" aria-hidden="true" />
-          </button>
+          </div>
         </div>
         <label className="pay-field">Reference
           <input value={reference} onChange={event => setReference(event.target.value)} placeholder="SG-..." />

@@ -24,6 +24,12 @@ export function extendExpiry(expiryMs: number, months: number, nowMs: number): n
   return Math.max(expiryMs, nowMs) + Math.max(0, Math.floor(months)) * MONTH_MS;
 }
 
+export function validityRange(months: number, fromMs = Date.now()): string {
+  const from = new Date(fromMs).toISOString().slice(0, 10);
+  const to = new Date(fromMs + Math.max(0, Math.floor(months)) * MONTH_MS).toISOString().slice(0, 10);
+  return `${from} – ${to}`;
+}
+
 export function trialDay(firstLaunchMs: number, nowMs: number): number {
   if (!Number.isFinite(firstLaunchMs) || firstLaunchMs < 0) return 8;
   return Math.min(8, Math.floor(Math.max(0, nowMs - firstLaunchMs) / 86_400_000) + 1);

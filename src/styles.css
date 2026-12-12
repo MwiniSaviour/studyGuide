@@ -1653,25 +1653,26 @@ kbd {
   max-width: none;
   padding: 28px clamp(22px, 5vw, 64px) 48px;
 }
-.library-subscription {
-  color: var(--text);
+.trial-reminder { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 10px; padding: 9px 12px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text); font-size: 12px; }
+.pay-panel { display: grid; gap: 14px; }
+.pay-breadcrumb {
+  justify-self: start;
+  color: var(--text-3);
   background: none;
   border: 0;
-  font-family: "Segoe Script", "Brush Script MT", cursive;
-  font-size: 20px;
-  letter-spacing: -0.04em;
-  padding: 0 4px;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
-.library-subscription:hover { color: var(--accent-text); }
-.trial-reminder { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 10px; padding: 9px 12px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text); font-size: 12px; }
-.pay-panel { display: grid; gap: 18px; }
+.pay-breadcrumb:hover { color: var(--accent-text); }
 .pay-panel-head h1 { margin: 6px 0 0; font-size: clamp(28px, 4vw, 44px); }
 .pay-card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 18px; display: grid; gap: 16px; }
 .pay-card-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .pay-card-option {
   position: relative;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border: 1px solid rgba(0, 0, 0, 0.28);
   border-radius: 18px;
   min-height: 210px;
   padding: 18px;
@@ -1679,24 +1680,21 @@ kbd {
   align-content: space-between;
   gap: 14px;
   text-align: left;
-  box-shadow: 0 14px 34px -20px rgba(0, 0, 0, 0.55);
-  transition: transform 0.18s var(--ease), box-shadow 0.18s var(--ease);
+  box-shadow: 0 16px 36px -20px rgba(0, 0, 0, 0.7);
 }
-.pay-card-option:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 18px 38px -18px rgba(0, 0, 0, 0.55); }
-.pay-card-option:disabled { opacity: 0.6; }
-.pay-card-option.silver { background: linear-gradient(135deg, #f7f9fb 0%, #c6ced8 48%, #7e8996 100%); color: #1b2027; }
-.pay-card-option.gold { background: linear-gradient(135deg, #fff0b8 0%, #d5ae3c 52%, #8d6a0e 100%); color: #241b06; }
+.pay-card-option.silver { background: linear-gradient(135deg, #f3f6fa 0%, #aab5c3 46%, #596473 100%); color: #080c11; }
+.pay-card-option.gold { background: linear-gradient(135deg, #fff5c4 0%, #e4bb3b 46%, #a07608 100%); color: #120c01; }
 .pay-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.pay-card-brand { font-weight: 700; letter-spacing: -0.03em; font-size: 15px; }
-.pay-card-tier { font-size: 11px; font-weight: 750; letter-spacing: 0.22em; }
+.pay-card-brand { font-weight: 800; letter-spacing: -0.03em; font-size: 15px; }
+.pay-card-tier { font-size: 12px; font-weight: 800; letter-spacing: 0.2em; }
 .pay-card-chip {
   width: 46px;
   height: 34px;
   border-radius: 6px;
-  border: 1px solid rgba(60, 50, 20, 0.35);
-  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.42) 0 8px, rgba(120, 105, 55, 0.28) 8px 9px),
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.32) 0 9px, rgba(120, 105, 55, 0.24) 9px 10px),
-    linear-gradient(135deg, #f4e4a4, #b79a3e);
+  border: 1px solid rgba(0, 0, 0, 0.42);
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.5) 0 8px, rgba(90, 76, 34, 0.35) 8px 9px),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.42) 0 9px, rgba(90, 76, 34, 0.3) 9px 10px),
+    linear-gradient(135deg, #f7e9b0, #a98b2f);
 }
 .pay-card-waves {
   position: absolute;
@@ -1706,7 +1704,7 @@ kbd {
   height: 28px;
   border-right: 2px solid currentColor;
   border-radius: 50%;
-  opacity: 0.72;
+  opacity: 0.9;
 }
 .pay-card-waves::before, .pay-card-waves::after {
   content: "";
@@ -1716,9 +1714,22 @@ kbd {
 }
 .pay-card-waves::before { inset: 3px 5px 3px 5px; }
 .pay-card-waves::after { inset: 7px 9px 7px 9px; }
-.pay-card-number { font-family: ui-monospace, monospace; font-size: 20px; letter-spacing: 0.12em; }
-.pay-card-foot { display: flex; align-items: end; justify-content: space-between; gap: 12px; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; }
-.pay-card-valid { text-align: right; font-size: 9px; line-height: 1.25; opacity: 0.78; }
+.pay-card-valid { position: absolute; left: 18px; top: 104px; display: grid; gap: 4px; }
+.pay-card-valid small { font-size: 8px; font-weight: 800; letter-spacing: 0.18em; }
+.pay-card-number { font-family: ui-monospace, monospace; font-size: 15px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; }
+.pay-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; }
+.pay-now {
+  border-radius: 999px;
+  background: #0d1117;
+  color: #fff;
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+}
+.pay-now:hover:not(:disabled) { background: #1f2937; }
+.pay-now:disabled { opacity: 0.45; }
 .pay-card-globe {
   position: absolute;
   right: 16px;

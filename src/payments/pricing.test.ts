@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extendExpiry, monthsToPricePesewas, planPricePesewas, trialDay } from "./pricing";
+import { extendExpiry, monthsToPricePesewas, planPricePesewas, trialDay, validityRange } from "./pricing";
 
 describe("Paystack pricing", () => {
   it("prices the silver six-month card at GH30", () => {
@@ -10,6 +10,12 @@ describe("Paystack pricing", () => {
   it("prices the gold one-year card at GH50", () => {
     expect(planPricePesewas("annual")).toBe(5000);
     expect(monthsToPricePesewas(12)).toBe(5000);
+  });
+
+  it("formats the validity period as a from-to date range", () => {
+    const from = Date.UTC(2026, 11, 12);
+    expect(validityRange(6, from)).toBe("2026-12-12 – 2027-06-10");
+    expect(validityRange(12, from)).toBe("2026-12-12 – 2027-12-07");
   });
 
   it("extends expiry by fixed months from the later of now or current expiry", () => {

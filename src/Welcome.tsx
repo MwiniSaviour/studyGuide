@@ -598,7 +598,7 @@ export function Welcome({
             <button className="link" onClick={onOpenUrl} disabled={loading}><Icon name="link" size={14} /> Open from URL</button>
             <button className="link" onClick={onSample}><Icon name="file" size={14} /> Sample document</button>
             <button className="link" onClick={onOpenSettings} aria-label="Settings"><Icon name="settings" size={14} /> Settings</button>
-            <button className="library-subscription" onClick={() => setWelcomeView("pay")}>Subscription</button>
+            <button className="link" onClick={() => setWelcomeView("pay")}>Subscription</button>
           </nav>
         </header>
 
@@ -807,7 +807,7 @@ export function Welcome({
         ) : (
           <PayPanel status={payments.status} message={payments.message} busy={payments.busy}
             onPay={(plan, email) => void payments.pay(plan, email)} onRestore={(email, reference) => void payments.restore(email, reference)}
-            checkoutUrl={payments.checkoutUrl} onCloseCheckout={payments.closeCheckout} />
+            onBack={() => setWelcomeView("dashboard")} checkoutUrl={payments.checkoutUrl} onCloseCheckout={payments.closeCheckout} />
         )}
       </div>
     </div>
