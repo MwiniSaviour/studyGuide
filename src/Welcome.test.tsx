@@ -74,6 +74,8 @@ describe("library home page", () => {
     expect(settings).toBeTruthy();
     expect(subscription).toBeTruthy();
     expect(subscription!.className).toContain("link");
+    expect(subscription!.querySelector("svg")).toBeTruthy();
+    expect(subscription!.getAttribute("aria-label")).toBe("Subscription");
     expect(settings!.compareDocumentPosition(subscription!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

@@ -9,15 +9,15 @@ describe("payment config", () => {
       "studyguide:payments-api": "https://api.test",
       "studyguide:payments-key": JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }),
       "studyguide:payments-enabled": "1",
-    }));
+    }), {});
     expect(config).toMatchObject({ enabled: true, baseUrl: "https://api.test" });
   });
 
   it("stays disabled without a license key", () => {
-    expect(readPaymentConfig(settings({ "studyguide:payments-enabled": "1" })).enabled).toBe(false);
+    expect(readPaymentConfig(settings({ "studyguide:payments-enabled": "1" }), {}).enabled).toBe(false);
   });
 
   it("defaults to the shared Scalmint host", () => {
-    expect(readPaymentConfig(settings({})).baseUrl).toBe("https://www.scalmint.com");
+    expect(readPaymentConfig(settings({}), {}).baseUrl).toBe("https://www.scalmint.com");
   });
 });

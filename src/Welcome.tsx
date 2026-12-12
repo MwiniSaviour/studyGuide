@@ -598,7 +598,9 @@ export function Welcome({
             <button className="link" onClick={onOpenUrl} disabled={loading}><Icon name="link" size={14} /> Open from URL</button>
             <button className="link" onClick={onSample}><Icon name="file" size={14} /> Sample document</button>
             <button className="link" onClick={onOpenSettings} aria-label="Settings"><Icon name="settings" size={14} /> Settings</button>
-            <button className="link" onClick={() => setWelcomeView("pay")}>Subscription</button>
+            <button className="link" aria-label="Subscription" title="Subscription" onClick={() => setWelcomeView("pay")}>
+              <Icon name="subscription" size={14} /> Subscription
+            </button>
           </nav>
         </header>
 
