@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { planPricePesewas, validityRange } from "../payments/pricing";
 import type { PlanSelection } from "../payments/types";
 
@@ -29,6 +29,17 @@ export function PayPanel({
 }: PayPanelProps) {
   const [email, setEmail] = useState("");
   const [reference, setReference] = useState("");
+  const [online, setOnline] = useState(() => typeof navigator === "undefined" ? true : navigator.onLine);
+
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
 
   const pay = (kind: "six-months" | "annual", months: number) => {
     onPay?.({ kind, months, amountPesewas: planPricePesewas(kind, months) }, email);
@@ -37,6 +48,7 @@ export function PayPanel({
   return (
     <section className="pay-panel" aria-label="Subscription">
       <button className="pay-breadcrumb" onClick={onBack}>← Back to library</button>
+      {!online && <p className="pay-offline" role="status">You're offline. Connect to pay or restore.</p>}
       <div className="pay-panel-head">
         <span className="library-eyebrow">YOUR ACCESS</span>
         <h1>{status}</h1>
@@ -59,7 +71,7 @@ export function PayPanel({
             </span>
             <span className="pay-card-foot">
               <span>6 MONTHS · GH30</span>
-              <button className="pay-now" disabled={busy || !email} onClick={() => pay("six-months", 6)}>Pay Now</button>
+              <button className="pay-now" disabled={!online || busy || !email} onClick={() => pay("six-months", 6)}>Pay Now</button>
             </span>
             <span className="pay-card-globe" aria-hidden="true" />
           </div>
@@ -73,13 +85,13 @@ export function PayPanel({
             </span>
             <span className="pay-card-foot">
               <span>1 YEAR · GH50</span>
-              <button className="pay-now" disabled={busy || !email} onClick={() => pay("annual", 12)}>Pay Now</button>
+              <button className="pay-now" disabled={!online || busy || !email} onClick={() => pay("annual", 12)}>Pay Now</button>
             </span>
             <span className="pay-card-globe" aria-hidden="true" />
           </div>
         </div>
         <div className="pay-row">
-          <button className="pay-secondary" disabled={busy || !email || !reference}
+          <button className="pay-secondary" disabled={!online || busy || !email || !reference}
             onClick={() => onRestore?.(email, reference)}>Restore</button>
           <span className="pay-message" role="status">{message}</span>
         </div>

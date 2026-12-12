@@ -116,6 +116,20 @@ describe("library home page", () => {
     expect(container.textContent).toContain("Your course library");
   });
 
+  it("warns when offline and disables checkout", async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    await mount();
+    const subscription = [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Subscription");
+    await act(async () => { (subscription as HTMLButtonElement).click(); });
+    const email = container.querySelector('input[type="email"]') as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(email, "learner@example.com");
+    await act(async () => { email.dispatchEvent(new Event("input", { bubbles: true })); });
+    expect(container.textContent).toContain("You're offline");
+    expect([...container.querySelectorAll(".pay-now")].every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+  });
+
   it("shows a trial reminder from day five", async () => {
     localStorage.setItem("studyguide:payments-enabled", "1");
     localStorage.setItem("studyguide:payments-key", JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }));
