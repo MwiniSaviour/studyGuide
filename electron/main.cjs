@@ -8,7 +8,7 @@ const { pathToFileURL } = require("node:url");
 const { autoUpdater } = require("electron-updater");
 const ai = require("./ai.cjs");
 const speech = require("./speech.cjs");
-const { registerPayments } = require("./payments.cjs");
+
 const { captureWebpage } = require("./webpage.cjs");
 const { guardSession, resolveDestination } = require("./network.cjs");
 const { safePdfName } = require("./filenames.cjs");
@@ -36,7 +36,11 @@ const isAppUrl = (url) => {
 
 // Sent as a response header on app:// (see csp.cjs). The page never needs the network here: PDFs are
 // read from disk, and "Open a link" downloads happen in this process.
-const CSP = csp({ connect: "'self' data: blob:" });
+const CSP = csp({
+  connect: "'self' data: blob: https://api.paystack.co https://checkout.paystack.com",
+  script: ["https://js.paystack.co"],
+  frame: ["https://checkout.paystack.com", "https://js.paystack.co"],
+});
 
 function isTrustedSender(event) {
   if (!win || event.sender !== win.webContents) return false;
@@ -629,7 +633,6 @@ if (!app.requestSingleInstanceLock()) {
     ai.register(handle, (channel, payload) => win?.webContents.send(channel, payload), { confirmLocal: (url, addresses) => confirmLocalAddress(url, addresses) });
   speech.register(handle, (channel, payload) => win?.webContents.send(channel, payload));
     registerPrinting(handle, () => win);
-    registerPayments(handle, () => win);
 
 
     handle("studyguide:ready", () => {

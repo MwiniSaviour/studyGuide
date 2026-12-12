@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { readPaymentConfig } from "./config";
 import { pollVerification } from "./checkout";
+import { openPaystackInline } from "./inlineCheckout";
 import { createPaymentController } from "./controller";
 import { loadState, type EntitlementStorage } from "./entitlement";
 import { verifyLicense } from "./license";
@@ -21,7 +22,6 @@ function statusText(status: string, day: number): string {
 export function usePayments() {
   const config = useMemo(() => readPaymentConfig(), []);
   const api = useMemo(() => config.enabled ? createSharedPaymentsApi({ baseUrl: config.baseUrl }) : null, [config]);
-  const [checkoutUrl, setCheckoutUrl] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [access, setAccess] = useState({ status: "trial", trialDay: 1 });
@@ -34,16 +34,12 @@ export function usePayments() {
       verify: token => verifyLicense(token, config.licenseKeyJwk!, {
         nowMs: Date.now(), highWaterMs: loadState(browserStore, Date.now()).licenseHighWaterMs,
       }),
-      openCheckout: async intent => {
-        const desktop = window.studyGuideDesktop?.payments;
-        if (desktop) {
-          await desktop.openCheckout(intent.authorizationUrl);
-        } else {
-          setCheckoutUrl(intent.authorizationUrl);
-        }
-        const result = await pollVerification(reference => api.verify(reference), intent.reference);
-        setCheckoutUrl("");
-        return result;
+      openCheckout: async (intent, email) => {
+        const key = await api.publicKey();
+        if (!key) return null;
+        const paid = await openPaystackInline(window, key, email, intent);
+        if (!paid) return null;
+        return pollVerification(reference => api.verify(reference), intent.reference);
       },
     });
   }, [api, config]);
@@ -77,5 +73,5 @@ export function usePayments() {
   }, [controller, refresh]);
 
   const status = controller ? statusText(access.status, access.trialDay) : "Payments are not available yet";
-  return { enabled: !!controller, status, trialDay: access.trialDay, message, busy, checkoutUrl, pay, restore, closeCheckout: () => setCheckoutUrl("") };
+  return { enabled: !!controller, status, trialDay: access.trialDay, message, busy, pay, restore };
 }

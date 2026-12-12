@@ -9,7 +9,7 @@ export interface PaymentControllerOptions {
   api: SharedApi;
   store: EntitlementStorage;
   verify: LicenseVerifier;
-  openCheckout: (intent: CheckoutIntent) => Promise<VerifyResult | null>;
+  openCheckout: (intent: CheckoutIntent, email: string) => Promise<VerifyResult | null>;
   now?: () => number;
 }
 
@@ -32,7 +32,7 @@ export function createPaymentController(options: PaymentControllerOptions) {
         kind: plan.kind === "subscription" ? "subscription" : "one-time",
       });
       if (!intent) return "Payment could not start";
-      const result = await options.openCheckout(intent);
+      const result = await options.openCheckout(intent, email);
       if (!result || result.status !== "success") return "Payment not verified";
       if (result.amountPesewas !== null && result.amountPesewas !== intent.amountPesewas) return "Amount mismatch";
       if (!result.license) return "Payment not verified";

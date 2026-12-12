@@ -809,7 +809,7 @@ export function Welcome({
         ) : (
           <PayPanel status={payments.status} message={payments.message} busy={payments.busy}
             onPay={(plan, email) => void payments.pay(plan, email)} onRestore={(email, reference) => void payments.restore(email, reference)}
-            onBack={() => setWelcomeView("dashboard")} checkoutUrl={payments.checkoutUrl} onCloseCheckout={payments.closeCheckout} />
+            onBack={() => setWelcomeView("dashboard")} />
         )}
       </div>
     </div>

@@ -3621,6 +3621,14 @@ html.phone .version-panel {
   width: 52vw;
   max-width: 52vw;
 }
+/* The closed phone sidebar is still a flex item. Its negative margin must match
+   its real width, or it pushes the stage sideways and off-centers the page. */
+html.phone .sidebar {
+  margin-left: calc(-1 * max(52vw, 180px));
+}
+html.phone .app[data-sidebar] .sidebar {
+  margin-left: 0;
+}
 html.phone .ai-panel {
   width: 78vw;
   max-width: 78vw;

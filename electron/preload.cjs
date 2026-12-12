@@ -72,9 +72,7 @@ contextBridge.exposeInMainWorld("studyGuideDesktop", {
   checkForUpdates: () => ipcRenderer.send("studyguide:check-update"),
   getAutoUpdateEnabled: () => ipcRenderer.invoke("studyguide:auto-update-setting"),
   setAutoUpdateEnabled: (enabled) => ipcRenderer.invoke("studyguide:set-auto-update-setting", enabled),
-  payments: {
-    openCheckout: (url) => ipcRenderer.invoke("studyguide:payments-checkout", url),
-  },
+
   ai: {
     status: () => ipcRenderer.invoke("studyguide:ai-status"),
     signInChatGPT: () => ipcRenderer.invoke("studyguide:ai-chatgpt-signin"),

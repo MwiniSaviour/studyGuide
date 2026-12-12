@@ -19,13 +19,10 @@ export interface PayPanelProps {
   onPay?: (plan: PlanSelection, email: string) => void;
   onRestore?: (email: string, reference: string) => void;
   onBack?: () => void;
-  checkoutUrl?: string;
-  onCloseCheckout?: () => void;
 }
 
 export function PayPanel({
   status, message = "", busy = false, onPay, onRestore, onBack,
-  checkoutUrl = "", onCloseCheckout,
 }: PayPanelProps) {
   const [email, setEmail] = useState("");
   const [reference, setReference] = useState("");
@@ -96,12 +93,6 @@ export function PayPanel({
           <span className="pay-message" role="status">{message}</span>
         </div>
       </div>
-      {checkoutUrl && (
-        <div className="pay-checkout">
-          <button className="pay-secondary" onClick={onCloseCheckout}>Close</button>
-          <iframe src={checkoutUrl} title="Secure payment" referrerPolicy="no-referrer" />
-        </div>
-      )}
     </section>
   );
 }
